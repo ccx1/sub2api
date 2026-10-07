@@ -2375,6 +2375,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	useUpstreamTokenCost bool,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	ctx = withOpenAIProxyQuarantineTransport(ctx, requiredTransport)
+	ctx = withAstraSchedulingProxyRequest(ctx, requestedModel, !requireCompact && requiredImageCapability == "" && (requiredCapability == "" || requiredCapability == OpenAIEndpointCapabilityResponses))
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	ctx = s.withOpenAIGroupPrivacyRequirement(ctx, groupID)
 	// 分组利润控制：唯一文本调度入口的防御性装门。handler 文本
@@ -2432,7 +2433,8 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				decision.StickySessionHit = true
 				decision.SelectedAccountID = selection.Account.ID
 				decision.SelectedAccountType = selection.Account.Type
-				if hydrateErr := ResolveRandomProxyFromSource(ctx, selection.Account, s.accountRepo); hydrateErr != nil {
+				selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
+				if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 					if selection.ReleaseFunc != nil {
 						selection.ReleaseFunc()
 						selection.ReleaseFunc = nil
@@ -2547,7 +2549,8 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	if err != nil || selection == nil || selection.Account == nil {
 		return selection, decision, err
 	}
-	if hydrateErr := ResolveRandomProxyFromSource(ctx, selection.Account, s.accountRepo); hydrateErr != nil {
+	selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
+	if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 		if selection.ReleaseFunc != nil {
 			selection.ReleaseFunc()
 			selection.ReleaseFunc = nil

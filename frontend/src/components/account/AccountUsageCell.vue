@@ -214,10 +214,13 @@
           {{ antigravityTierLabel }}
         </span>
         <!-- 不合格账户警告图标 -->
-        <span
+        <HelpTooltip
           v-if="hasIneligibleTiers"
-          class="group relative cursor-help"
+          class="!ml-0"
+          width-class="w-80"
+          :aria-label="t('admin.accounts.ineligibleWarning')"
         >
+          <template #trigger>
           <svg
             class="h-3.5 w-3.5 text-red-500"
             fill="currentColor"
@@ -229,12 +232,9 @@
               clip-rule="evenodd"
             />
           </svg>
-          <span
-            class="pointer-events-none absolute left-0 top-full z-50 mt-1 w-80 whitespace-normal break-words rounded bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-          >
+          </template>
             {{ t('admin.accounts.ineligibleWarning') }}
-          </span>
-        </span>
+        </HelpTooltip>
       </div>
 
       <!-- Forbidden state (403) -->
@@ -489,9 +489,8 @@
           {{ geminiAuthTypeLabel }}
         </span>
         <!-- Help icon -->
-        <span
-          class="group relative cursor-help"
-        >
+        <HelpTooltip class="!ml-0" width-class="w-80" :aria-label="t('admin.accounts.gemini.quotaPolicy.title')">
+          <template #trigger>
           <svg
             class="h-3.5 w-3.5 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
             fill="currentColor"
@@ -503,9 +502,7 @@
               clip-rule="evenodd"
             />
           </svg>
-          <span
-            class="pointer-events-none absolute left-0 top-full z-50 mt-1 w-80 whitespace-normal break-words rounded bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-          >
+          </template>
             <div class="font-semibold mb-1">{{ t('admin.accounts.gemini.quotaPolicy.title') }}</div>
             <div class="mb-2 text-gray-300">{{ t('admin.accounts.gemini.quotaPolicy.note') }}</div>
             <div class="space-y-1">
@@ -517,8 +514,7 @@
                 </a>
               </div>
             </div>
-          </span>
-        </span>
+        </HelpTooltip>
       </div>
 
       <!-- Usage data or unlimited flow -->
@@ -678,6 +674,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import { adminAPI } from '@/api/admin'
 import type { Account, AccountUsageInfo, GeminiCredentials, WindowStats } from '@/types'
 import { buildOpenAIUsageRefreshKey } from '@/utils/accountUsageRefresh'

@@ -407,7 +407,8 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 		return nil
 	}
-	if err := ResolveRandomProxyFromSource(ctx, account, s.accountRepo); err != nil {
+	account, err = resolveAstraSourceTestProxy(ctx, account, s.accountRepo)
+	if err != nil {
 		if disableErr := DisableRandomProxyAccountOnUnavailable(ctx, account, s.accountRepo, err); disableErr != nil {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Random proxy unavailable: %v; disable account: %v", err, disableErr))
 		}

@@ -72,6 +72,10 @@ func (s *SharedPoolService) setSharedEnabled(ctx context.Context, userID, id int
 			if err != nil {
 				return err
 			}
+			groupIDs, err = s.prepareSharedAdmissionState(ctx, a, &state, groupIDs)
+			if err != nil {
+				return err
+			}
 			if len(groupIDs) > 0 {
 				state.GroupIDs = &groupIDs
 			}

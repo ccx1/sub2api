@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
+
+enableAutoUnmount(afterEach)
+
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }
+}
 
 function getTooltipElement(): HTMLDivElement {
   const tooltip = document.body.querySelector('[role="tooltip"]')
@@ -13,6 +19,7 @@ function getTooltipElement(): HTMLDivElement {
 
 describe('HelpTooltip', () => {
   afterEach(() => {
+    vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
 
@@ -106,5 +113,109 @@ describe('HelpTooltip', () => {
     expect(tooltip.style.display).toBe('none')
 
     wrapper.unmount()
+  })
+
+  it.each([
+    { left: 2, top: 12, expectedLeft: 8, expectedTop: 40 },
+    { left: 370, top: 200, expectedLeft: 82, expectedTop: 112 },
+  ])('clamps a phone tooltip at the viewport edge: $left', async (position) => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(844)
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(700)
+    const wrapper = mount(HelpTooltip, { attachTo: document.body, props: { content: 'details' } })
+    const trigger = wrapper.get('[role="button"]')
+    const tooltip = getTooltipElement()
+    vi.spyOn(trigger.element, 'getBoundingClientRect').mockReturnValue(rect(position.left, position.top, 20, 20))
+    vi.spyOn(tooltip, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 300, 80))
+
+    await trigger.trigger('mouseenter')
+    await nextTick()
+
+    expect(tooltip.parentElement).toBe(document.body)
+    expect(tooltip.classList.contains('fixed')).toBe(true)
+    expect(tooltip.style.left).toBe(`${position.expectedLeft}px`)
+    expect(tooltip.style.top).toBe(`${position.expectedTop}px`)
+    expect(tooltip.style.visibility).toBe('visible')
+  })
+
+  it('repositions fixed content when its scroll container or viewport changes', async () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+    const wrapper = mount(HelpTooltip, { attachTo: document.body, props: { content: 'details' } })
+    const trigger = wrapper.get('[role="button"]')
+    const tooltip = getTooltipElement()
+    const bounds = vi.spyOn(trigger.element, 'getBoundingClientRect').mockReturnValue(rect(400, 200, 20, 20))
+    vi.spyOn(tooltip, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 300, 80))
+    await trigger.trigger('mouseenter')
+    await nextTick()
+    expect(tooltip.style.left).toBe('260px')
+
+    bounds.mockReturnValue(rect(600, 300, 20, 20))
+    document.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.left).toBe('460px')
+    expect(tooltip.style.top).toBe('212px')
+    bounds.mockReturnValue(rect(700, 300, 20, 20))
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(tooltip.style.left).toBe('560px')
+  })
+
+  it('toggles hover help on touch without synthetic mouse events dismissing it', async () => {
+    const wrapper = mount(HelpTooltip, { attachTo: document.body, props: { content: 'touch details' } })
+    const trigger = wrapper.get('[role="button"]')
+    const tooltip = getTooltipElement()
+    await trigger.trigger('pointerenter', { pointerType: 'touch' })
+    await trigger.trigger('mouseenter')
+    expect(tooltip.style.display).toBe('none')
+    await trigger.trigger('pointerdown', { pointerType: 'touch' })
+    await trigger.trigger('click')
+    await trigger.trigger('mouseleave')
+    expect(tooltip.style.display).not.toBe('none')
+
+    tooltip.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+    await trigger.trigger('click')
+    expect(tooltip.style.display).toBe('none')
+    await trigger.trigger('click')
+    document.body.click()
+    await nextTick()
+    expect(tooltip.style.display).toBe('none')
+  })
+
+  it('supports focus, keyboard activation, scrollable content and Escape with unique descriptions', async () => {
+    const host = mount({
+      components: { HelpTooltip },
+      template: '<div><HelpTooltip><a href="#details">Details</a></HelpTooltip><HelpTooltip content="Second" trigger="click" /></div>',
+    }, { attachTo: document.body })
+    const first = host.findAllComponents(HelpTooltip)[0]!
+    const second = host.findAllComponents(HelpTooltip)[1]!
+    const trigger = first.get('[role="button"]')
+    const secondTrigger = second.get('[role="button"]')
+    const tooltip = getTooltipElement()
+    expect(trigger.attributes('tabindex')).toBe('0')
+    expect(trigger.attributes('aria-controls')).not.toBe(secondTrigger.attributes('aria-controls'))
+    ;(trigger.element as HTMLElement).focus()
+    await nextTick()
+    expect(trigger.attributes('aria-describedby')).toBe(tooltip.id)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    const scrollable = tooltip.querySelector('[tabindex="0"]') as HTMLElement
+    expect(document.activeElement).toBe(scrollable)
+    expect(scrollable.classList.contains('overflow-y-auto')).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(trigger.element)
+    expect(tooltip.style.display).toBe('none')
+    expect(trigger.attributes('aria-describedby')).toBeUndefined()
+
+    await secondTrigger.trigger('keydown', { key: 'Enter' })
+    expect(secondTrigger.attributes('aria-expanded')).toBe('true')
+    await secondTrigger.trigger('keydown', { key: ' ' })
+    expect(secondTrigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('focusin')
+    await trigger.trigger('focusout', { relatedTarget: document.body })
+    expect(tooltip.style.display).toBe('none')
   })
 })

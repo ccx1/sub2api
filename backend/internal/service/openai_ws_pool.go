@@ -71,21 +71,22 @@ func (e *openAIWSDialError) Unwrap() error {
 
 type openAIWSAcquireRequest struct {
 	AnchorScope string
-	Account *Account
-	WSURL   string
-	Headers http.Header
+	Account     *Account
+	WSURL       string
+	Headers     http.Header
 	// HeadersFactory is evaluated inside dialConn. It exists so credentials
 	// whose authorization is per-dial (Agent Identity) are never cached in
 	// lastAcquire or delayed prewarm state.
-	HeadersFactory      func(context.Context, http.Header) (http.Header, error)
-	BindHandshake       func(http.Header) *openAIWSTurnBinding
-	CheckBinding        func(context.Context, *openAIWSTurnBinding) error
-	CodexTicketReceipt  *openAICodexTicketWSReceipt
-	CookieMode          string
-	CookiePolicyScope   string
-	CookiePolicyCurrent func(context.Context) string
-	ProxyURL            string
-	PreferredConnID     string
+	HeadersFactory       func(context.Context, http.Header) (http.Header, error)
+	BindHandshake        func(http.Header) *openAIWSTurnBinding
+	CheckBinding         func(context.Context, *openAIWSTurnBinding) error
+	CodexTicketReceipt   *openAICodexTicketWSReceipt
+	CookieMode           string
+	CookiePolicyScope    string
+	CookiePolicyCurrent  func(context.Context) string
+	ProxyURL             string
+	ExplicitDirectEgress bool
+	PreferredConnID      string
 	// ForceNewConn: 强制本次获取新连接（避免复用导致连接内续链状态互相污染）。
 	ForceNewConn bool
 	// ForcePreferredConn: 强制本次只使用 PreferredConnID，禁止漂移到其它连接。
@@ -329,12 +330,12 @@ type openAIWSConn struct {
 	// unusable 表示空闲期收到数据被判为脏连接：持有令牌不再借出，由池在锁外关闭。
 	unusable atomic.Bool
 
-	waiters       atomic.Int32
-	createdAtNano atomic.Int64
-	lastUsedNano  atomic.Int64
+	waiters         atomic.Int32
+	createdAtNano   atomic.Int64
+	lastUsedNano    atomic.Int64
 	anchorUntilNano atomic.Int64
-	prewarmed     atomic.Bool
-	leasedBefore  atomic.Bool
+	prewarmed       atomic.Bool
+	leasedBefore    atomic.Bool
 }
 
 func newOpenAIWSConn(id string, _ int64, ws openAIWSClientConn, handshakeHeaders http.Header) *openAIWSConn {

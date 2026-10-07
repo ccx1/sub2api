@@ -145,6 +145,9 @@ func AstraTargetValidationCacheAllowed(ctx context.Context) bool {
 	return allowed
 }
 func astraSetupError(err error) string {
+	if AstraProbeFailureNonRetryable(err.Error()) || err.Error() == "astra_rotation_proxy_unavailable" || err.Error() == "astra_rotation_source_not_random" {
+		return err.Error()
+	}
 	switch err.Error() {
 	case "astra_rotation_cooling", "astra_rotation_unavailable", "astra_rotation_use_once", "astra_rotation_no_nodes", "astra_rotation_node_unavailable", "astra_rotation_exhausted", "answer_mismatch", "upstream_test_failed", "no_qualified_source_route", "source_probe_cooldown", "configuration_changed", "cookie_pool_disabled", "target_probe_degraded", "target_route_changed", "target_probe_failed", "target_validation_in_progress", "preparation_in_progress":
 		return err.Error()

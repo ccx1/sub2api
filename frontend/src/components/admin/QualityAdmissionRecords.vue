@@ -32,6 +32,8 @@ const columns = ['account', 'status', 'progress', 'reason', 'checked', 'next', '
 function date(value?: string | null) { return value ? new Date(value).toLocaleString() : '—' }
 function tone(status: string) {
   if (status === 'admitted') return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+  if (['continuous_checking', 'rechecking'].includes(status)) return 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300'
+  if (['continuous_failed', 'downgraded'].includes(status)) return 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
   if (status === 'standby') return 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-300'
   if (['failed', 'conflict'].includes(status)) return 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
   return 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-gray-300'

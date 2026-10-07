@@ -346,6 +346,8 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	// A copied credential must be reviewed before it can share live traffic with its source.
 	duplicate.Schedulable = false
+	duplicate.Extra = maps.Clone(duplicate.Extra)
+	delete(duplicate.Extra, QualityAdmissionPrecheckExtraKey)
 	if s.accountDuplicateRepo == nil {
 		return nil, errors.New("account duplicate repository is not configured")
 	}
@@ -598,14 +600,26 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := s.prepareAccountCreationOptions(ctx, account, input); err != nil {
 		return nil, err
 	}
-	if err := s.accountRepo.Create(ctx, account); err != nil {
+	account.GroupIDs = append([]int64(nil), groupIDs...)
+	if err := prepareAccountAdmission(ctx, s.accountRepo, account); err != nil {
 		return nil, err
 	}
-
-	// 绑定分组
-	if len(groupIDs) > 0 {
-		if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
+	groupIDs = account.GroupIDs
+	if err := ValidateObserverGroupBindings(ctx, groupIDs); err != nil {
+		return nil, err
+	}
+	prechecked, err := createAccountAdmission(ctx, s.accountRepo, account)
+	if err != nil {
+		return nil, err
+	}
+	if !prechecked {
+		if err := s.accountRepo.Create(ctx, account); err != nil {
 			return nil, err
+		}
+		if len(groupIDs) > 0 {
+			if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
+				return nil, err
+			}
 		}
 	}
 

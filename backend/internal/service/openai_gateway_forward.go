@@ -61,6 +61,7 @@ func shouldUseAstraManagedTicket(s *OpenAIGatewayService, ctx context.Context, a
 
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, resultErr error) {
+	ctx = astraBorrowingForwardContext(ctx, account)
 	ctx = WithOpenAIExcelBPSRouting(ctx, body)
 	if astraSchedulingAppliesToRequest(s.cfg.AstraRouting(ctx), account, gjson.GetBytes(body, "model").String(), getOpenAIGroupIDFromContext(c)) {
 		if err := s.checkAstraSchedulingRoute(ctx, account); err != nil {
@@ -84,6 +85,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, markOpenAIInitialAdmissionError(admissionErr)
 	}
 	account = latest
+	if AstraBorrowingRequiredFromContext(ctx) && !s.astraSchedulingUsesBorrowedProxy(ctx, account, astraSchedulingProxyRequest{model: extractOpenAICodexTicketModel(body), allowed: !isOpenAIResponsesCompactPath(c)}) {
+		return nil, ErrAstraProxyLeaseChanged
+	}
 	if shouldUseAstraManagedTicket(s, ctx, account, extractOpenAICodexTicketModel(body)) {
 		ctx = WithAstraManagedTicket(ctx)
 	}

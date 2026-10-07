@@ -9,7 +9,7 @@ export default {
   "skippedCount": "跳过 {count} 次",
   "conflictChecks": "哪些检查会阻止自动恢复？",
   "title": "质量运维",
-  "description": "定时检测账户回答质量，答错后移出指定分组或关闭调度。每个账户只配置一条规则。",
+  "description": "定时巡检与按分组质检分流，管理账号质量、入组和恢复。",
   "refresh": "刷新",
   "create": "新建检测规则",
   "edit": "编辑规则",

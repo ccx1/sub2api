@@ -35,6 +35,7 @@ const (
 	OpenAICodexStateFailureUnsupported      = "unsupported"
 	OpenAICodexStateFailureAccountError     = "account_error"
 	OpenAICodexStateFailureRateLimited      = "rate_limited"
+	OpenAICodexStateFailureQuotaExhausted   = "quota_exhausted"
 	OpenAICodexStateFailureModelUnsupported = "model_unsupported"
 	OpenAICodexStateFailureUpstreamError    = "upstream_error"
 	OpenAICodexStateFailureNetworkError     = "network_error"
@@ -88,6 +89,7 @@ type openAICodexStateShot struct {
 	// streamErr 非空表示 200 但回复流没有完整跑完（上游过载、额度用尽等流内失败）。
 	streamErr error
 	detail    string
+	failure   string
 }
 
 // ProbeOpenAICodexState 用两发极小请求判断账号是否降智：
@@ -269,7 +271,11 @@ func (r *OpenAICodexStateProbeResult) shotUsable(ctx context.Context, step strin
 	switch {
 	case shot.status == http.StatusOK:
 		if shot.streamErr != nil {
-			r.fail(OpenAICodexStateFailureStreamError, step+"返回 200 但回复流没有正常结束（上游过载或额度用尽等），本次无法判断", shot.detail)
+			failure := shot.failure
+			if failure == "" {
+				failure = OpenAICodexStateFailureStreamError
+			}
+			r.fail(failure, step+"返回 200 但回复流没有正常结束（上游过载或额度用尽等），本次无法判断", shot.detail)
 			return false
 		}
 		return true
@@ -410,7 +416,9 @@ func fireOpenAICodexStateShotRequest(ctx context.Context, headers http.Header, m
 	}
 	out.model = openAICodexStateStreamModel(data)
 	if out.streamErr = validateCodexProbeResponse(data); out.streamErr != nil {
-		out.detail = openAICodexStateDetail(openAICodexStateStreamErrorPayload(data))
+		payload := openAICodexStateStreamErrorPayload(data)
+		out.failure = openAICodexStateStructuredFailure(payload)
+		out.detail = openAICodexStateDetail(payload)
 	}
 	return out, nil
 }

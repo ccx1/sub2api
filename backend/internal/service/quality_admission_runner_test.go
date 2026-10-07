@@ -200,6 +200,20 @@ func TestQualityAdmissionIncorrectJudgmentIsPreserved(t *testing.T) {
 	require.Equal(t, "judge", result.Judgment.ModelID)
 }
 
+func TestQualityAdmissionUnknownRetainsProbeFailureReason(t *testing.T) {
+	for _, message := range []string{"native_quality_model_mismatch", "upstream HTTP 503", "context deadline exceeded"} {
+		t.Run(message, func(t *testing.T) {
+			s, claim, _ := admissionRunnerFixture()
+			s.runProbe = func(context.Context, int64, string, *PelicanTestConfig) (*ScheduledTestResult, error) {
+				return &ScheduledTestResult{Status: "failed", ErrorMessage: message}, nil
+			}
+			result := s.executeClaim(context.Background(), claim)
+			require.Equal(t, "unknown", result.Verdict)
+			require.Equal(t, message, result.Reason)
+		})
+	}
+}
+
 func TestQualityAdmissionWorkersClaimOnceAndStopCancels(t *testing.T) {
 	s, claim, slots := admissionRunnerFixture()
 	started := make(chan struct{})

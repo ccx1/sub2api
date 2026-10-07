@@ -9,13 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 type astraTargetValidation struct {
-	node                         mihomo.AstraNode
+	node                         service.AstraSourceProxyLease
 	key                          [32]byte
 	cookieFingerprint            [32]byte
 	proxyFingerprint             [32]byte
@@ -83,12 +82,15 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 			return nil, zero, proxy, release, errors.New("astra_rotation_node_unavailable")
 		}
 		var err error
-		proxy, release, err = s.acquireNode(req.Context(), route.node)
+		proxy, release, err = s.acquireNode(req.Context(), route.node, id)
 		if err != nil {
-			return nil, zero, proxy, release, err
+			return nil, zero, proxy, release, service.ErrAstraProxyLeaseChanged
 		}
 		identityProxy = route.node.Identity
 		req = astraFreshRequest(req)
+		if route.node.Proxy == nil {
+			req = req.Clone(service.WithRegionalEgressBypass(req.Context()))
+		}
 	}
 	identity := []string{cookie.Value, identityProxy, req.Header.Get("Authorization"), req.Header.Get("ChatGPT-Account-ID"), req.Header.Get("User-Agent"), req.Header.Get("Originator"), req.Header.Get("Version"), req.Header.Get("X-Codex-Turn-State")}
 	fingerprint, _ := json.Marshal(profile)
@@ -115,13 +117,13 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 	probe := req.Clone(service.WithHTTPUpstreamRedirectsDisabled(ctx))
 	replaceCodexGatewayCookie(probe, cookie)
 	result := service.ProbeOpenAICodexStateRoute(ctx, s.delegate, probe, proxy, id, n, profile)
-	passed := result.Verdict == service.OpenAICodexStateHealthy
-	reason := "target_probe_failed"
-	if result.Verdict == service.OpenAICodexStateDegraded {
-		reason = "target_probe_degraded"
+	if req.Context().Err() != nil {
+		return nil, key, proxy, release, req.Context().Err()
 	}
-	if result.Failure == "route_changed" {
-		reason = "target_route_changed"
+	passed := result.Verdict == service.OpenAICodexStateHealthy
+	reason := service.AstraProbeFailureReason(result)
+	if pool.config.RotateNodes && s.proxyResolver.ValidateAstraSourceProxy(req.Context(), &route.node, 0) != nil {
+		return nil, key, proxy, release, service.ErrAstraProxyLeaseChanged
 	}
 
 	if s.current(req.Context()) != pool {
@@ -159,7 +161,9 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 		nodeStore.MarkTarget(cookie.Value, id, passed, reason, time.Now(), expires, time.Now().Add(15*time.Second))
 	}
 	if !passed {
-		pool.rememberTargetFailure(id, pool.targetChecks[id])
+		if !service.AstraProbeFailureNonRetryable(reason) {
+			pool.rememberTargetFailure(id, pool.targetChecks[id])
+		}
 		return nil, key, proxy, release, errors.New(reason)
 	}
 	return cookie, key, proxy, release, nil
@@ -205,6 +209,9 @@ func (s *astraRoutingUpstream) VerifyAstraGatewayTargetWithTLS(ctx context.Conte
 }
 func (s *astraRoutingUpstream) CodexGatewayPinWSRequest(ctx context.Context, headers http.Header, proxy string, id int64, n int) (string, string, func(), error) {
 	pool := s.current(ctx)
+	if service.AstraBorrowingRequiredFromContext(ctx) && (pool == nil || !pool.config.RotateNodes || !pool.config.IPAffinity || !containsTarget(pool.config.TargetAccountIDs, id)) {
+		return "", proxy, func() {}, service.ErrAstraProxyLeaseChanged
+	}
 	if pool == nil || !containsTarget(pool.config.TargetAccountIDs, id) {
 		return "", proxy, func() {}, nil
 	}

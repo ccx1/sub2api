@@ -918,6 +918,7 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.C
 // selectAccountForModelWithExclusionsStickyHit 与 selectAccountForModelWithExclusions 相同，
 // 另返回账号是否来自粘性会话命中。
 func (s *OpenAIGatewayService) selectAccountForModelWithExclusionsStickyHit(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability, preferLowUpstreamRate bool) (*Account, bool, error) {
+	ctx = withAstraSchedulingProxyRequest(ctx, requestedModel, !requireCompact && (requiredCapability == "" || requiredCapability == OpenAIEndpointCapabilityResponses))
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
 		slog.Warn("channel pricing restriction blocked request",
@@ -1155,6 +1156,7 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability OpenAIEndpointCapability, useUpstreamTokenCost bool) (*AccountSelectionResult, error) {
+	ctx = withAstraSchedulingProxyRequest(ctx, requestedModel, !requireCompact && (requiredCapability == "" || requiredCapability == OpenAIEndpointCapabilityResponses))
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
 		slog.Warn("channel pricing restriction blocked request",
@@ -1786,7 +1788,8 @@ func (s *OpenAIGatewayService) hydrateSelectedAccount(ctx context.Context, accou
 			return nil, fmt.Errorf("selected openai account %d not found during hydration", account.ID)
 		}
 	}
-	if err := ResolveRandomProxyFromSource(ctx, hydrated, s.accountRepo); err != nil {
+	hydrated = cloneOpenAICodexTicketAccount(hydrated)
+	if err := s.resolveSelectedOpenAIProxy(ctx, hydrated); err != nil {
 		return nil, err
 	}
 	return hydrated, nil

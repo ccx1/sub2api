@@ -35,6 +35,10 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	lastFailureReason string,
 	agentTaskRecoveryTried *bool,
 ) (returnResult *OpenAIForwardResult, returnErr error) {
+	ctx = astraBorrowingForwardContext(ctx, account)
+	if AstraBorrowingRequiredFromContext(ctx) && codexWSAnchorFromContext(ctx) == nil {
+		return nil, errors.New("astra_ws_anchor_required")
+	}
 	ctx = WithRegionalEgressBypassForAccount(ctx, account)
 	if anchor := codexWSAnchorFromContext(ctx); anchor != nil {
 		var cancel context.CancelFunc
@@ -170,6 +174,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 	}
 	anchor := codexWSAnchorFromContext(ctx)
+	if err := s.validateAstraPinnedWSRoute(ctx, account.ID, anchor); err != nil {
+		return nil, err
+	}
 	if anchor != nil && anchor.previousID != "" {
 		preferredConnID = anchor.connID
 	}
@@ -234,6 +241,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 
 	acquireCtx, acquireCancel := context.WithTimeout(ctx, s.openAIWSAcquireTimeout())
 	defer acquireCancel()
+	validateBorrowedHandshake := anchor != nil && s.cfg.AstraRouting(ctx).CookiePool.RotateNodes
 
 	acquireReq := openAIWSAcquireRequest{
 		Account:            account,
@@ -253,6 +261,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 				return nil, err
 			}
 			// 票据已在构建握手头时按快照注入（CodexTicketReceipt），这里只做发送前准入复核。
+			if err := s.validateAstraWSHandshakeRoute(factoryCtx, account.ID, anchor, validateBorrowedHandshake); err != nil {
+				return nil, err
+			}
 			if anchor != nil && anchor.cookie != "" {
 				replaceCodexWSAnchorCookie(headers, anchor.cookie)
 			}
@@ -325,6 +336,10 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 		anchor.proxyURL = acquireReq.ProxyURL
 	}
+	if AstraBorrowingRequiredFromContext(ctx) && (anchor == nil || anchor.cookie == "") {
+		return nil, errors.New("astra_ws_anchor_required")
+	}
+	s.applyAstraWSBorrowedEgress(ctx, anchor, &acquireReq)
 	defer func() {
 		if errors.Is(returnErr, errOpenAIWSRouteAffinityUnavailable) {
 			model := canonicalOpenAIAccountSchedulingModel(account, originalModel)
@@ -463,7 +478,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 	}
 
-	if err := ValidateRandomProxyForReuse(ctx, account, s.accountRepo); err != nil {
+	if err := s.validateAstraSchedulingWSProxy(ctx, account, anchor); err != nil {
 		lease.MarkBroken()
 		return nil, err
 	}

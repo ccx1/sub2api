@@ -64,6 +64,10 @@ func (r *sharedPoolRepository) CreateSharedAccount(ctx context.Context, a *servi
 		return err
 	}
 	defer tx.Rollback()
+	admission, err := fenceAccountAdmission(ctx, tx.Client(), a, a.GroupIDs)
+	if err != nil {
+		return err
+	}
 	if err = validateSharedInitialGroups(ctx, tx.Client(), a); err != nil {
 		return err
 	}
@@ -84,6 +88,9 @@ func (r *sharedPoolRepository) CreateSharedAccount(ctx context.Context, a *servi
 		if _, err = tx.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(id).SetPriority(a.Priority).Save(ctx); err != nil {
 			return err
 		}
+	}
+	if err = persistAdmissionPrecheckCandidate(ctx, tx.Client(), a.ID, admission); err != nil {
+		return err
 	}
 	if err = enqueueSchedulerOutbox(ctx, tx.Client(), service.SchedulerOutboxEventAccountChanged, &a.ID, nil, buildSchedulerGroupPayload(a.GroupIDs)); err != nil {
 		return err

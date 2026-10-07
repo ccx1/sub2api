@@ -82,6 +82,5 @@ func scanAdmissionAvailableMember(rows *sql.Rows, policy *service.QualityAdmissi
 		return false, err
 	}
 	return a.IsOpenAIOAuth() && !a.IsShadow() && a.IsSchedulable() &&
-		(a.ExpiresAt == nil || time.Now().Before(*a.ExpiresAt)) && (!requirePrivacy || a.IsPrivacySet()) &&
-		a.IsModelSupportedInGroup(&policy.TargetGroupID, policy.ModelID) && groupModels.Allows(policy.ModelID), nil
+		(a.ExpiresAt == nil || time.Now().Before(*a.ExpiresAt)) && (!requirePrivacy || a.IsPrivacySet()), nil
 }

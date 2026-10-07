@@ -28,6 +28,9 @@ func (r *sharedPoolRepository) SetSharedAccountState(ctx context.Context, id int
 		return err
 	}
 	defer tx.Rollback()
+	if err = lockAdmissionPrecheck(ctx, tx, state.AdmissionPrecheck); err != nil {
+		return err
+	}
 	if err = lockSharedAccount(ctx, tx, state.OwnerID, id); err != nil {
 		return err
 	}
@@ -69,6 +72,18 @@ func (r *sharedPoolRepository) SetSharedAccountState(ctx context.Context, id int
 		ids := append([]int64(nil), state.DefaultGroupIDs...)
 		groups = &ids
 	}
+	if state.AdmissionPrecheck != nil {
+		if groups == nil || assigned || len(oldGroups) != 0 || !consented || enabled == nil || !*enabled {
+			return admissionPrecheckStale()
+		}
+		if err = validateAdmissionPrecheck(ctx, tx, state.AdmissionPrecheck, *groups); err != nil {
+			return err
+		}
+		patch, err = admissionStatePatch(patch, state.AdmissionPrecheck)
+		if err != nil {
+			return err
+		}
+	}
 	if state.Priority != nil {
 		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET priority=$2 WHERE id=$1`, id, *state.Priority); err != nil {
 			return err
@@ -79,7 +94,7 @@ func (r *sharedPoolRepository) SetSharedAccountState(ctx context.Context, id int
 	}
 	if groups != nil {
 		assignment := sharedGroupAssignment{ids: *groups, consented: consented,
-			manual: state.OwnerID == 0 && state.GroupIDs != nil, tierOverride: state.SubscriptionTier}
+			manual: state.OwnerID == 0 && state.GroupIDs != nil && state.AdmissionPrecheck == nil, tierOverride: state.SubscriptionTier}
 		if err = assignSharedGroups(ctx, tx, id, assignment); err != nil {
 			return err
 		}
@@ -104,6 +119,9 @@ func (r *sharedPoolRepository) SetSharedAccountState(ctx context.Context, id int
         - CASE WHEN $2::jsonb->'shared_pool_subscription_tier'='null'::jsonb THEN 'shared_pool_subscription_tier' ELSE '' END,updated_at=NOW()
         FROM shared_pool_accounts s WHERE a.id=$1 AND s.account_id=a.id`, id, patch)
 	if err != nil {
+		return err
+	}
+	if err = persistAdmissionPrecheckCandidate(ctx, tx, id, state.AdmissionPrecheck); err != nil {
 		return err
 	}
 	if groups != nil {

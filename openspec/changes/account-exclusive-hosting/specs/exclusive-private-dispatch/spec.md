@@ -1,11 +1,12 @@
 ## Purpose
 
-规定私有分组的自动创建、保护与分类展示，以及私有分组请求的准入、免计费、并发、代理约束和到期处理，保证独享账号只服务号主本人。
+规定私有分组的自动创建、保护与分类展示，以及本人业务请求的准入、免计费、并发、代理约束和到期处理。账号可同时属于质检阶段组；系统质检与优选来源借票遵循独立规格，不开放对外业务调用。
 
 ## ADDED Requirements
 
 ### Requirement: 按用户与平台自动创建私有分组
 用户在某平台首次激活独享时，系统 MUST 在激活事务内创建私有分组（`is_exclusive=true`、`is_shared_pool=false`、`subscription_type=standard`、`exclusive_owner_user_id=用户ID`），并加入该用户的可用分组。同一用户同一平台 MUST 只有一个私有分组，后续激活 MUST 复用。
+账号 MUST 能同时绑定该私有组与质检规则的当前阶段组；私有组唯一性 MUST NOT 被解释为账号只能属于一个分组。
 
 #### Scenario: 首次激活
 - **WHEN** 用户首次在 openai 平台激活独享
@@ -17,6 +18,11 @@
 
 ### Requirement: 私有分组受保护
 私有分组 MUST NOT 被删除，MUST NOT 修改 `is_shared_pool`、`is_exclusive`、`subscription_type`、`platform`、`exclusive_owner_user_id`，MUST NOT 设置 fallback 分组，MUST NOT 授权给 owner 以外的用户，MUST NOT 绑定 owner 名下独享账号以外的账号。管理员 MAY 停用分组或修改模型映射等不影响归属的配置。
+质检的追加、替换、失败分流和恢复 MUST 保留有效私有关系，MUST NOT 将其记录为规则可撤回的关系。权益结束后旧质检快照 MUST NOT 恢复该关系。
+
+#### Scenario: 独享账号入选优选组
+- **WHEN** 账号质检合格并获得优选名额
+- **THEN** 账号 MUST 同时关联本人私有组与优选组，前者供本人业务使用，后者仅赋予受控借票来源资格
 
 #### Scenario: 管理员绑定他人账号
 - **WHEN** 管理员尝试把其它用户或平台自有的账号绑定到私有分组
@@ -42,7 +48,7 @@
 
 #### Scenario: 管理员为账号选择分组
 - **WHEN** 管理员在账号编辑中选择绑定分组
-- **THEN** 可选项 MUST 只包含平台分组
+- **THEN** 普通可选项 MUST 只包含平台分组；独享账号的私有组 MUST 单独只读展示并保留，质检阶段组 MUST 通过受控质检入口管理
 
 #### Scenario: 用户创建 API Key
 - **WHEN** 已激活独享的用户创建 API Key
@@ -53,7 +59,7 @@
 
 #### Scenario: 撤销后缓存尚未失效
 - **WHEN** 管理员已撤销激活，但某个实例的本地缓存仍认为权益有效
-- **THEN** 该实例 MUST 在收到撤销通知后立即失效缓存，且最长延迟 MUST NOT 超过缓存有效期
+- **THEN** 新业务请求 MUST 在出站前读取最新权益并拒绝；收到 outbox 后 MUST 失效候选缓存，MUST NOT 将缓存 TTL 当作撤销宽限期
 
 #### Scenario: 到期后 worker 尚未执行
 - **WHEN** 账号独享已到期但到期 worker 尚未解绑
@@ -63,9 +69,9 @@
 - **WHEN** 非 owner 用户的 API Key 请求落在该私有分组（例如数据异常）
 - **THEN** 准入 MUST 否决全部账号
 
-#### Scenario: 独享账号出现在非私有分组
-- **WHEN** 调度器在非私有分组选中一个带有效独享权益的账号
-- **THEN** 准入 MUST 否决该账号
+#### Scenario: 优选组普通业务选中独享账号
+- **WHEN** 普通业务请求通过优选组或其它非私有分组选中独享账号，包括号主本人通过平台 Key 调用
+- **THEN** 准入 MUST 否决该业务候选；系统质检与来源借票 MUST 使用各自服务端内部入口，MUST NOT 把来源资格传给普通转发
 
 ### Requirement: 私有号不可用时返回无可用账号
 私有分组内所有账号都被否决或不可调度时，系统 MUST 返回 503 与标准 `No available accounts` 错误，MUST NOT 回退到任何其它分组或共享池。
@@ -124,7 +130,7 @@
 - **THEN** 系统 MUST 返回 `EXCLUSIVE_PROXY_NOT_PURCHASED`，MUST NOT 自动切换为平台随机代理
 
 ### Requirement: 到期收尾
-到期 worker MUST 定期把已到期且未收尾的独享账号从私有分组解绑、清除调度镜像并通知调度器，并把 `service_expires_at` 已过的兑换码状态置为 expired。私有分组 MUST 保留，用户已有 API Key MUST 不失效。worker 延迟 MUST NOT 导致超期使用（由准入实时校验保证）。
+到期 worker MUST 从私有组解绑已到期账号，结束质检租约、撤回规则拥有的阶段关系和借票资格，清除镜像并通知调度器，兑换码置为 expired。人工分组冲突 MUST 保留审计并停止使用，不自动转为共享。私有组与既有 Key MUST 保留。worker 延迟 MUST NOT 导致超期业务调用或借票路由复用。
 
 #### Scenario: 同一兑换码的账号同时收尾
 - **WHEN** 一个兑换码的 `service_expires_at` 到达，它激活的账号 A、B 都未删除
@@ -132,11 +138,11 @@
 
 #### Scenario: 撤销后私有分组保留
 - **WHEN** 管理员撤销用户在某平台唯一的独享账号
-- **THEN** 私有分组 MUST 保留，用户已有 API Key MUST 不失效，用新码重新激活后 MUST 可直接使用
+- **THEN** 私有分组与 Key MUST 保留；重新激活并满足最终确定的私有请求准入策略后 MUST 可继续使用
 
 #### Scenario: 到期后用新码重新激活
 - **WHEN** 账号到期被解绑后，用户用另一个有效兑换码重新激活
-- **THEN** 账号 MUST 重新绑定到原私有分组，已有 API Key MUST 无需修改即可继续使用
+- **THEN** 账号 MUST 重新绑定到原私有组并进入合法质检流程；满足私有请求准入后，已有 Key MUST 无需修改即可继续使用
 
 #### Scenario: 到期提醒
 - **WHEN** 账号独享距离到期不足 3 天

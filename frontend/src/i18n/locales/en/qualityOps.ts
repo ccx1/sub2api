@@ -9,7 +9,7 @@ export default {
   "skippedCount": "{count} skipped",
   "conflictChecks": "Which checks can prevent restoration?",
   "title": "Quality operations",
-  "description": "Test account answers on a schedule, then remove selected groups or disable scheduling on a wrong answer. One rule per account.",
+  "description": "Manage account quality, group admission and recovery through scheduled checks and quality-based group routing.",
   "refresh": "Refresh",
   "create": "Create test rule",
   "edit": "Edit rule",

@@ -23,6 +23,20 @@ type admissionPGFixture struct {
 }
 
 func newAdmissionPGFixture(t *testing.T) *admissionPGFixture {
+	f := newAdmissionPGDatabase(t)
+	f.migrate(t, "266_quality_admission_rules.sql")
+	f.migrate(t, "267_quality_admission_continuous.sql")
+	policy := service.DefaultQualityAdmissionPolicy()
+	policy.Enabled, policy.TargetGroupID, policy.ModelID = true, 2, "gpt-5.5"
+	policy.SourceGroupID, policy.FailureMode, policy.Name = 1, "original", "测试规则"
+	policy.RequiredPasses, policy.MaxAttempts, policy.MaxMembers = 2, 5, 2
+	var err error
+	f.policy, err = f.repo.SavePolicy(context.Background(), &policy)
+	require.NoError(t, err)
+	return f
+}
+
+func newAdmissionPGDatabase(t *testing.T) *admissionPGFixture {
 	t.Helper()
 	dsn := os.Getenv("QUALITY_ADMISSION_TEST_POSTGRES_URL")
 	if dsn == "" {
@@ -51,26 +65,28 @@ func newAdmissionPGFixture(t *testing.T) *admissionPGFixture {
 	})
 	_, err = db.Exec(admissionFixtureDDL)
 	require.NoError(t, err)
-	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "265_quality_admission.sql"))
-	require.NoError(t, err)
-	_, err = db.Exec(string(migration))
-	require.NoError(t, err)
 	f := &admissionPGFixture{db: db, repo: NewQualityAdmissionRepository(db).(*qualityAdmissionRepository)}
-	policy := service.DefaultQualityAdmissionPolicy()
-	policy.Enabled, policy.TargetGroupID, policy.ModelID = true, 2, "gpt-5.5"
-	policy.RequiredPasses, policy.MaxAttempts, policy.MaxMembers = 2, 5, 2
-	f.policy, err = f.repo.SavePolicy(context.Background(), &policy)
-	require.NoError(t, err)
+	f.migrate(t, "265_quality_admission.sql")
 	return f
+}
+
+func (f *admissionPGFixture) migrate(t *testing.T, name string) {
+	t.Helper()
+	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+	require.NoError(t, err)
+	f.exec(t, string(migration))
 }
 
 const admissionFixtureDDL = `
 CREATE TABLE users (id BIGINT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'active',deleted_at TIMESTAMPTZ);
 INSERT INTO users(id) VALUES(1);
+CREATE TABLE shared_pool_settings(id INTEGER PRIMARY KEY,default_group_ids JSONB NOT NULL DEFAULT '{"openai":[3]}',
+ subscription_group_ids JSONB NOT NULL DEFAULT '{"openai":{"pro":[2,3]}}');
+INSERT INTO shared_pool_settings(id) VALUES(1);
 CREATE TABLE accounts (
  id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL DEFAULT 'fixture',platform TEXT NOT NULL DEFAULT 'openai',type TEXT NOT NULL DEFAULT 'oauth',
  status TEXT NOT NULL DEFAULT 'active',schedulable BOOLEAN NOT NULL DEFAULT TRUE,priority INTEGER NOT NULL DEFAULT 50,
- credentials JSONB NOT NULL DEFAULT '{"access_token":"fixture-only"}',extra JSONB NOT NULL DEFAULT '{}',parent_account_id BIGINT,
+ credentials JSONB NOT NULL DEFAULT '{"access_token":"fixture-only","plan_type":"pro"}',extra JSONB NOT NULL DEFAULT '{}',parent_account_id BIGINT,
  expires_at TIMESTAMPTZ,auto_pause_on_expired BOOLEAN NOT NULL DEFAULT TRUE,rate_limit_reset_at TIMESTAMPTZ,
  overload_until TIMESTAMPTZ,temp_unschedulable_until TIMESTAMPTZ,deleted_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
 CREATE TABLE groups (

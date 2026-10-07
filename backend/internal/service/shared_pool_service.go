@@ -88,6 +88,9 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	if err := s.prepareSharedDispatch(ctx, cfg, a, in.DispatchConsent); err != nil {
 		return nil, err
 	}
+	if err := prepareAccountAdmission(ctx, s.accounts, a); err != nil {
+		return nil, err
+	}
 	persist := func() error { return s.repo.CreateSharedAccount(ctx, a, userID, fingerprint) }
 	if in.ProtectionEnabled {
 		err = s.protection.CreateProtectedAccount(ctx, a, persist)
@@ -243,7 +246,7 @@ func (s *SharedPoolService) AdminSetAccountState(ctx context.Context, id int64, 
 	if state.Priority != nil && (*state.Priority < 0 || *state.Priority > 100) {
 		return infraerrors.BadRequest("INVALID_SHARED_PRIORITY", "共享账号优先级须为0至100")
 	}
-	if state.OwnerID != 0 || state.DispatchConsent != nil || state.DefaultGroupIDs != nil {
+	if state.OwnerID != 0 || state.DispatchConsent != nil || state.DefaultGroupIDs != nil || state.AdmissionPrecheck != nil {
 		return infraerrors.Forbidden("SHARED_STATE_FORBIDDEN", "管理员不能代替账号所有者授权")
 	}
 	if state.SubscriptionTier == nil && (state.Enabled == nil || !*state.Enabled) {
@@ -281,6 +284,10 @@ func (s *SharedPoolService) AdminSetAccountState(ctx context.Context, id int64, 
 			return err
 		}
 		groupIDs, err := s.initialSharedGroups(ctx, settings, account)
+		if err != nil {
+			return err
+		}
+		groupIDs, err = s.prepareSharedAdmissionState(ctx, account, &state, groupIDs)
 		if err != nil {
 			return err
 		}

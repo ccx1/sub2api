@@ -23,6 +23,7 @@ type codexWSAnchorKey struct {
 type codexWSAnchorEntry struct {
 	responseID, connID string
 	proxyURL           string
+	cookie             string
 	expires            time.Time
 }
 type codexWSAnchorStore struct {
@@ -117,6 +118,7 @@ func (s *OpenAIGatewayService) prepareCodexWSAnchor(ctx context.Context, c *gin.
 	if previous != "" {
 		turn.connID = entry.connID
 		turn.proxyURL = entry.proxyURL
+		turn.cookie = entry.cookie
 
 	}
 	if previous == "" {
@@ -152,6 +154,7 @@ func (s *OpenAIGatewayService) prepareCodexWSAnchor(ctx context.Context, c *gin.
 		entry.responseID = result.ResponseID
 		entry.connID = turn.connID
 		entry.proxyURL = turn.proxyURL
+		entry.cookie = turn.cookie
 		store.entries[key] = entry
 	}
 	return context.WithValue(ctx, codexWSAnchorContextKey{}, turn), finish, nil

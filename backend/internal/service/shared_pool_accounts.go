@@ -108,6 +108,8 @@ type SharedPoolAccountState struct {
 	Priority         *int
 	// DefaultGroupIDs 仅用于首次开启时自动分配，事务内不得覆盖已有分配。
 	DefaultGroupIDs []int64
+	// AdmissionPrecheck 仅由服务端首次启用路径生成，与首次分组关系同时持久化。
+	AdmissionPrecheck *QualityAdmissionPrecheck
 }
 
 type SharedPoolAccountView struct {

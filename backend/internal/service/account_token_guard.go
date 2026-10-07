@@ -1054,9 +1054,13 @@ func (s *AccountTokenGuardService) persistStates(states []AccountTokenGuardState
 			failures++
 		}
 	}
-	// Do not delete states outside this cycle. MaxProbePerCycle deliberately
-	// makes a cycle partial, so pruning here would erase the historical result
-	// of every account that was not selected in this wave.
+	// 巡检只是部分账号快照，回收必须以 accounts 的删除状态为准。
+	if cleaner, ok := s.repo.(interface{ PruneDeletedAccountStates(context.Context) error }); ok {
+		if err := cleaner.PruneDeletedAccountStates(storeCtx); err != nil {
+			slog.Warn("account_token_guard_orphan_prune_failed", "error", err)
+			failures++
+		}
+	}
 	if err := s.repo.PruneEvents(storeCtx, time.Now().Add(-14*24*time.Hour)); err != nil {
 		slog.Warn("account_token_guard_event_prune_failed", "error", err)
 		failures++

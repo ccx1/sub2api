@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -24,8 +23,7 @@ import (
 // their snapshot; removed candidates cannot re-populate the new pool.
 type astraRoutingUpstream struct {
 	rotationCache   astraRotationCache
-	listNodes       func() ([]mihomo.AstraNode, error)
-	pinNode         func(context.Context, mihomo.AstraNode) (string, func(), error)
+	proxyResolver   service.AstraSourceProxyResolver
 	prepareMu       sync.Mutex
 	preparer        func(context.Context, int64) error
 	retryAfter      time.Time
@@ -60,7 +58,7 @@ func (s *astraRoutingUpstream) current(ctx context.Context) *codexGatewayPinUpst
 	}
 	if s.pool == nil || s.revision != string(encoded) {
 		s.revision = string(encoded)
-		s.pool = &codexGatewayPinUpstream{rotationCache: &s.rotationCache, delegate: s.delegate, config: settings.CookiePool, historyRecorder: s.historyRecorder}
+		s.pool = &codexGatewayPinUpstream{rotationCache: &s.rotationCache, proxyResolver: s.proxyResolver, delegate: s.delegate, config: settings.CookiePool, historyRecorder: s.historyRecorder}
 	}
 	return s.pool
 }
@@ -71,8 +69,17 @@ func (s *astraRoutingUpstream) DoWithTLS(r *http.Request, p string, a int64, n i
 	if r != nil && service.IsNativeQualityProbe(r.Context()) {
 		return s.delegate.DoWithTLS(r, p, a, n, f)
 	}
+	if r != nil && service.AstraBorrowingRequiredFromContext(r.Context()) {
+		pool := s.current(r.Context())
+		if pool == nil || !pool.config.RotateNodes || !pool.config.IPAffinity || !slices.Contains(pool.config.TargetAccountIDs, a) || !codexGatewayPinRequest(r) || !codexGatewayPinAstra(r) {
+			return nil, service.ErrAstraProxyLeaseChanged
+		}
+	}
 	if r != nil && !service.IsOpenAICodexStateProbeRequest(r.Context()) && codexGatewayPinRequest(r) {
 		if pool := s.current(r.Context()); pool != nil {
+			if service.AstraBorrowingRequiredFromContext(r.Context()) && (!pool.config.RotateNodes || !pool.config.IPAffinity || !slices.Contains(pool.config.TargetAccountIDs, a)) {
+				return nil, service.ErrAstraProxyLeaseChanged
+			}
 			if slices.Contains(pool.config.TargetAccountIDs, a) && codexGatewayPinAstra(r) {
 				if service.AstraManagedTicketFromContext(r.Context()) {
 					return nil, errors.New("astra_ticket_route_incompatible")
@@ -83,18 +90,27 @@ func (s *astraRoutingUpstream) DoWithTLS(r *http.Request, p string, a int64, n i
 				}
 				if cookie == nil {
 					release()
+					if service.AstraBorrowingRequiredFromContext(r.Context()) {
+						return nil, service.ErrAstraProxyLeaseChanged
+					}
 					return s.delegate.DoWithTLS(r, p, a, n, f)
 				}
 				r = r.Clone(service.WithHTTPUpstreamRedirectsDisabled(r.Context()))
 				replaceCodexGatewayCookie(r, cookie)
 				if pool.config.RotateNodes {
 					r = astraFreshRequest(r)
+					if effectiveProxy == "" {
+						r = r.Clone(service.WithRegionalEgressBypass(r.Context()))
+					}
 				}
 				resp, err := s.delegate.DoWithTLS(r, effectiveProxy, a, n, f)
 				return attachAstraLease(resp, err, release)
 			}
 			return pool.DoWithTLS(r, p, a, n, f)
 		}
+	}
+	if r != nil && service.AstraBorrowingRequiredFromContext(r.Context()) {
+		return nil, service.ErrAstraProxyLeaseChanged
 	}
 	return s.delegate.DoWithTLS(r, p, a, n, f)
 }

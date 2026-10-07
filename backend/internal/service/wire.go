@@ -4,14 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"os"
-	"path/filepath"
-	"strings"
-	"sync"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -306,31 +302,15 @@ func ProvideAccountTestService(
 	if provider, ok := httpUpstream.(AstraGatewayRuntimeProvider); ok {
 		provider.SetAstraGatewayPreparer(service.prepareAstraGatewaySource)
 	}
-	var managedMihomoMu sync.Mutex
-	var managedMihomo *mihomo.Manager
-	dataRoot := strings.TrimSpace(os.Getenv("DATA_DIR"))
-	if dataRoot == "" {
-		dataRoot = strings.TrimSpace(cfg.Pricing.DataDir)
-	}
-	if dataRoot == "" {
-		dataRoot = "./data"
-	}
-	ensureMihomo := func(settings config.AstraRoutingSettings) {
-		if !settings.CookiePool.RotateNodes {
-			return
-		}
-		managedMihomoMu.Lock()
-		defer managedMihomoMu.Unlock()
-		if managedMihomo == nil {
-			managedMihomo = mihomo.New(filepath.Join(dataRoot, "mihomo"))
+	if runtime, ok := httpUpstream.(AstraSourceProxyRuntime); ok {
+		if resolver, ok := accountRepo.(AstraSourceProxyResolver); ok {
+			runtime.SetAstraSourceProxyResolver(resolver)
 		}
 	}
 	settingService.SetAstraRoutingOnSaved(func(settings config.AstraRoutingSettings) {
-		ensureMihomo(settings)
 		service.StartAstraAutomaticSetup(settings)
 	})
 	if savedAstra, err := settingService.GetAstraRouting(context.Background()); err == nil {
-		ensureMihomo(savedAstra)
 		service.StartAstraAutomaticSetup(savedAstra)
 	}
 	if recorder, ok := httpUpstream.(AstraGatewayHistoryRecorder); ok {
@@ -351,11 +331,6 @@ func ProvideAccountTestService(
 	openAIGatewayService.stopAstraSetup = func() {
 		stopScheduling()
 		service.StopAstraAutomaticSetup()
-		managedMihomoMu.Lock()
-		if managedMihomo != nil {
-			managedMihomo.Close()
-		}
-		managedMihomoMu.Unlock()
 	}
 	return service
 }

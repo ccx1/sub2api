@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AstraGatewayRuntime from '../AstraGatewayRuntime.vue'
-const mocks = vi.hoisted(() => ({ get: vi.fn(), test: vi.fn(), exists: vi.fn() }))
+import zh from '@/i18n/locales/zh/admin/astraGateway'
+import en from '@/i18n/locales/en/admin/astraGateway'
+const mocks = vi.hoisted(() => ({ get: vi.fn(), test: vi.fn(), exists: vi.fn(), translate: vi.fn() }))
 vi.mock('@/api/admin/astraGateway', () => ({ getAstraGatewayRuntime: mocks.get, testAstraGateway: mocks.test }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: mocks.exists }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: mocks.translate, te: mocks.exists }) }))
 const settings = { cookie_pool: { enabled: true, source_account_ids: [299], target_account_ids: [300] }, ws_session: { enabled: true, account_ids: [300] }, revision: 'one' }
 function snapshot() { return { generated_at: new Date().toISOString(), revision: 'one', sources: [{ account_id: 299, state: 'ready', reason: 'qualified', expires_at: new Date(Date.now() + 120000).toISOString(), gateway: 'chat.gateway.unified-196.api.openai.com' }], targets: [{ account_id: 300, reason: 'route_available' }], ws: [{ account_id: 300, ready: false, reason: 'account_disabled', active_sessions: 0 }], ready_routes: 1, preparing: false } }
-beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); mocks.exists.mockReturnValue(true); mocks.get.mockResolvedValue(snapshot()); mocks.test.mockResolvedValue({ action: 'prepare', success: true, reason: 'success', duration_ms: 1000 }) })
+beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); mocks.exists.mockReturnValue(true); mocks.translate.mockImplementation((key: string) => key); mocks.get.mockResolvedValue(snapshot()); mocks.test.mockResolvedValue({ action: 'prepare', success: true, reason: 'success', duration_ms: 1000 }) })
 afterEach(() => vi.useRealTimers())
 describe('Astra gateway runtime', () => {
   it('never shows a countdown for failed or unverified routes', async () => {
@@ -33,6 +35,18 @@ describe('Astra gateway runtime', () => {
     expect(w.text()).toContain('admin.astraGateway.selectionInvalid')
     expect(w.text()).toContain('astra_group_unknown_reason')
     expect(w.text()).not.toContain('admin.astraGateway.reasons.astra_group_unknown_reason')
+    w.unmount()
+  })
+  it.each([['zh', zh.astraGateway], ['en', en.astraGateway]])('renders random-proxy failures and the WS requirement in %s', async (_locale, messages) => {
+    const codes = ['astra_rotation_proxy_unavailable', 'astra_rotation_source_not_random', 'source_probe_auth_failed', 'source_probe_rate_limited', 'source_probe_quota_exhausted', 'source_probe_unsupported', 'target_probe_auth_failed', 'target_probe_rate_limited', 'target_probe_quota_exhausted', 'astra_ws_anchor_required'] as const
+    mocks.translate.mockImplementation((key: string) => messages.reasons[key.replace('admin.astraGateway.reasons.', '') as keyof typeof messages.reasons] || key)
+    mocks.exists.mockImplementation((key: string) => Object.prototype.hasOwnProperty.call(messages.reasons, key.replace('admin.astraGateway.reasons.', '')))
+    mocks.get.mockResolvedValue({ ...snapshot(), ready_routes: 0, targets: codes.map((reason, i) => ({ account_id: 300 + i, reason })) })
+    const w = mount(AstraGatewayRuntime, { props: { settings, dirty: false } }); await flushPromises()
+    for (const code of codes) {
+      expect(w.text()).toContain(messages.reasons[code])
+      expect(w.text()).not.toContain(code)
+    }
     w.unmount()
   })
   it('labels a recorded busy result as history without claiming a test is still running', async () => {

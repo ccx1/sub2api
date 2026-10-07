@@ -6,25 +6,28 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 type astraSourceEgress struct {
-	node  mihomo.AstraNode
+	node  service.AstraSourceProxyLease
 	proxy string
 }
 type astraSourceEgressKey struct{}
 type astraRotationBudgetKey struct{}
 type astraRotationTargetKey struct{}
 type astraRotationBudget struct {
-	remaining int
-	seen      map[string]bool
+	remaining      int
+	attempts       int
+	seen           map[string]bool
+	proxyIDs       []int64
+	exits          []string
+	blockedSources map[int64]bool
 }
 
 func astraNodeLimit(pool *codexGatewayPinUpstream) int {
@@ -33,195 +36,47 @@ func astraNodeLimit(pool *codexGatewayPinUpstream) int {
 	}
 	return 3
 }
-func (s *astraRoutingUpstream) availableNodes() ([]mihomo.AstraNode, error) {
-	if s.listNodes != nil {
-		return s.listNodes()
-	}
-	return mihomo.AstraNodes()
+func newAstraRotationBudget(pool *codexGatewayPinUpstream) *astraRotationBudget {
+	return &astraRotationBudget{remaining: astraNodeLimit(pool), seen: map[string]bool{}, blockedSources: map[int64]bool{}}
 }
-func (s *astraRoutingUpstream) acquireNode(ctx context.Context, node mihomo.AstraNode) (string, func(), error) {
-	if s.pinNode != nil {
-		return s.pinNode(ctx, node)
+func (b *astraRotationBudget) exclude(node service.AstraSourceProxyLease) {
+	if b.seen[node.Identity] {
+		return
 	}
-	return mihomo.PinAstraNode(ctx, node)
+	b.seen[node.Identity] = true
+	if node.Proxy != nil {
+		b.proxyIDs = append(b.proxyIDs, node.Proxy.ID)
+	}
+	if node.ExitIdentity != "" {
+		b.exits = append(b.exits, node.ExitIdentity)
+	}
 }
 
-// prepareMu serializes cursor/budget advancement. A candidate always records the
-// node identity which actually produced its Cookie; account proxy rows are untouched.
-func (s *astraRoutingUpstream) prepareRotatedSource(ctx context.Context, pool *codexGatewayPinUpstream) error {
-	if cookie, _ := pool.currentCookie("/backend-api/codex/responses", time.Now()); cookie != nil {
-		return nil
+func (b *astraRotationBudget) allowOtherSource(node service.AstraSourceProxyLease) {
+	delete(b.seen, node.Identity)
+	if node.Proxy != nil {
+		b.proxyIDs = slices.DeleteFunc(append([]int64(nil), b.proxyIDs...), func(id int64) bool { return id == node.Proxy.ID })
 	}
-	if s.preparer == nil {
-		return errors.New("source_preparer_unavailable")
+	b.exits = slices.DeleteFunc(append([]string(nil), b.exits...), func(exit string) bool { return exit == node.ExitIdentity })
+}
+func (s *astraRoutingUpstream) SetAstraSourceProxyResolver(resolver service.AstraSourceProxyResolver) {
+	s.prepareMu.Lock()
+	defer s.prepareMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proxyResolver = resolver
+	if s.pool != nil {
+		s.pool.proxyResolver = resolver
 	}
-	pool.mu.Lock()
-	retryAfter := pool.rotationRetryAfter
-	pool.mu.Unlock()
-	if time.Now().Before(retryAfter) {
-		return errors.New("source_probe_cooldown")
+}
+func (s *astraRoutingUpstream) acquireNode(ctx context.Context, node service.AstraSourceProxyLease, accountID int64) (string, func(), error) {
+	if s.proxyResolver == nil {
+		return "", func() {}, service.ErrAstraProxyUnavailable
 	}
-	target, _ := ctx.Value(astraRotationTargetKey{}).(int64)
-	if pool.rotationCache != nil && pool.rotationCache.sourceSearchPaused(target, time.Now()) {
-		return errors.New("astra_rotation_cooling")
+	if err := s.proxyResolver.ValidateAstraSourceProxy(ctx, &node, accountID); err != nil {
+		return "", func() {}, err
 	}
-	nodes, err := s.availableNodes()
-	if err != nil {
-		return err
-	}
-	if len(nodes) == 0 {
-		return errors.New("astra_rotation_no_nodes")
-	}
-	budget, _ := ctx.Value(astraRotationBudgetKey{}).(*astraRotationBudget)
-	if budget == nil {
-		budget = &astraRotationBudget{remaining: astraNodeLimit(pool), seen: map[string]bool{}}
-	}
-	eligible := false
-	s.preparing.Store(true)
-	defer s.preparing.Store(false)
-	for scanned := 0; scanned < len(nodes) && budget.remaining > 0; scanned++ {
-		node := nodes[pool.nodeCursor%len(nodes)]
-		pool.nodeCursor++
-		if budget.seen[node.Identity] || pool.nodeCooling(node, "", target, time.Now()) || pool.sourcesCooling(node.Identity, time.Now()) {
-			continue
-		}
-		eligible = true
-		budget.seen[node.Identity] = true
-		budget.remaining--
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if s.current(ctx) != pool {
-			return errors.New("configuration_changed")
-		}
-		proxy, release, pinErr := s.acquireNode(ctx, node)
-		if pinErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if s.current(ctx) == pool && pool.rotationCache != nil {
-				for _, id := range pool.config.SourceAccountIDs {
-					pool.rotationCache.rejectSource(id, node.Identity, time.Now())
-				}
-			}
-			continue
-		}
-		var repeatedCoolingHost atomic.Bool
-		success := func() bool {
-			defer release()
-			probe := func(id int64, probeCtx context.Context) bool {
-				if probeCtx.Err() != nil {
-					return false
-				}
-				if pool.rotationCache != nil && pool.rotationCache.sourceCooling(id, node.Identity, time.Now()) {
-					return false
-				}
-				started := time.Now()
-				err := s.preparer(probeCtx, id)
-				if probeCtx.Err() != nil {
-					return false
-				}
-				if err != nil {
-					pool.recordSourceReason(id, started, nil, false, "source_test_failed")
-				}
-				if cookie, source := pool.currentCookie("/backend-api/codex/responses", time.Now()); cookie != nil {
-					pool.mu.Lock()
-					route := pool.routes[source]
-					pool.mu.Unlock()
-					host := astraRoutingHost(cookie.Value)
-					if pool.rotationCache != nil {
-						pool.rotationCache.observe(route.node.Identity, host, time.Now())
-					}
-					if pool.nodeCooling(route.node, host, target, time.Now()) {
-						repeatedCoolingHost.Store(true)
-						pool.mu.Lock()
-						delete(pool.routes, source)
-						pool.activeSource = 0
-						status := pool.statuses[source]
-						status.State = "waiting"
-						status.Reason = "astra_rotation_cooling"
-						pool.statuses[source] = status
-						pool.mu.Unlock()
-						return false
-					}
-					return true
-				}
-				if pool.rotationCache != nil {
-					pool.rotationCache.rejectSource(id, node.Identity, time.Now())
-				}
-				return false
-			}
-			// With three or more configured donors, probe them concurrently so one
-			// slow or degraded donor does not block the backup candidates. Existing
-			// two-account configurations retain their deterministic serial order.
-			if len(pool.config.SourceAccountIDs) <= 2 {
-				for _, id := range pool.config.SourceAccountIDs {
-					if ctx.Err() != nil || s.current(ctx) != pool {
-						return false
-					}
-					probeCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-					probeCtx = context.WithValue(probeCtx, astraSourceEgressKey{}, astraSourceEgress{node: node, proxy: proxy})
-					ok := probe(id, probeCtx)
-					cancel()
-					if ok {
-						return true
-					}
-				}
-				return false
-			}
-			probeCtx, cancelAll := context.WithCancel(ctx)
-			defer cancelAll()
-			results := make(chan bool, len(pool.config.SourceAccountIDs))
-			var wg sync.WaitGroup
-			for _, id := range pool.config.SourceAccountIDs {
-				if pool.rotationCache != nil && pool.rotationCache.sourceCooling(id, node.Identity, time.Now()) {
-					continue
-				}
-				wg.Add(1)
-				go func(id int64) {
-					defer wg.Done()
-					child, cancel := context.WithTimeout(probeCtx, 45*time.Second)
-					child = context.WithValue(child, astraSourceEgressKey{}, astraSourceEgress{node: node, proxy: proxy})
-					results <- probe(id, child)
-					cancel()
-				}(id)
-			}
-			go func() { wg.Wait(); close(results) }()
-			ok := false
-			for result := range results {
-				if result {
-					ok = true
-					cancelAll()
-				}
-			}
-			return ok
-		}()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if s.current(ctx) != pool {
-			return errors.New("configuration_changed")
-		}
-		if success {
-			pool.mu.Lock()
-			pool.rotationRetryAfter = time.Time{}
-			pool.mu.Unlock()
-			return nil
-		}
-		if repeatedCoolingHost.Load() {
-			if pool.rotationCache != nil {
-				pool.rotationCache.pauseSourceSearch(target, time.Now())
-			}
-			return errors.New("astra_rotation_cooling")
-		}
-	}
-	if !eligible {
-		return errors.New("astra_rotation_cooling")
-	}
-	pool.mu.Lock()
-	pool.rotationRetryAfter = time.Now().Add(15 * time.Second)
-	pool.mu.Unlock()
-	return errors.New("astra_rotation_exhausted")
+	return node.URL(), func() {}, nil
 }
 
 func (s *astraRoutingUpstream) targetRoute(req *http.Request, proxy string, id int64, n int, profile *tlsfingerprint.Profile) (*http.Cookie, [32]byte, string, func(), error) {
@@ -231,12 +86,12 @@ func (s *astraRoutingUpstream) targetRoute(req *http.Request, proxy string, id i
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), 180*time.Second)
 	defer cancel()
-	budget := &astraRotationBudget{remaining: astraNodeLimit(pool), seen: map[string]bool{}}
+	budget := newAstraRotationBudget(pool)
 	if _, source := pool.currentCookie(req.URL.Path, time.Now()); source != 0 {
 		pool.mu.Lock()
 		node := pool.routes[source].node
 		pool.mu.Unlock()
-		budget.seen[node.Identity] = true
+		budget.exclude(node)
 		budget.remaining--
 	}
 	req = req.Clone(context.WithValue(context.WithValue(ctx, astraRotationTargetKey{}, id), astraRotationBudgetKey{}, budget))

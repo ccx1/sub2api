@@ -306,6 +306,9 @@ const (
 // CheckErrorPolicy 检查自定义错误码和临时不可调度规则。
 // 自定义错误码开启时覆盖后续所有逻辑（包括临时不可调度）。
 func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) ErrorPolicyResult {
+	if isAnthropicSafeguardPolicy403(account, statusCode, responseBody) {
+		return ErrorPolicySkipped
+	}
 	if account.IsGrok() && isGrokContentPolicyRejection(statusCode, responseBody) {
 		return ErrorPolicySkipped
 	}
@@ -348,6 +351,10 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 // handleUpstreamErrorAfterStreakReset keeps account policy handling shared with
 // the OpenAI gateway, which resets the streak before its early-return policies.
 func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, requestedModel ...string) (shouldDisable bool) {
+	// 内容安全拒绝只属于当前请求，不能计入账号保护或触发自定义停调规则。
+	if isAnthropicSafeguardPolicy403(account, statusCode, responseBody) {
+		return false
+	}
 	if account.IsGrok() && (isGrokContentPolicyRejection(statusCode, responseBody) || grokSkipsForbiddenHealth(account, statusCode, responseBody)) {
 		return false
 	}
@@ -1126,6 +1133,16 @@ func (s *RateLimitService) handleOpenAI403(ctx context.Context, account *Account
 		"threshold", openAI403DisableThreshold,
 	)
 	return true
+}
+
+// 仅匹配 Anthropic 明确的请求级拒绝，其他 403 仍走账号处罚链。
+func isAnthropicSafeguardPolicy403(account *Account, statusCode int, body []byte) bool {
+	if account == nil || account.Platform != PlatformAnthropic || statusCode != http.StatusForbidden {
+		return false
+	}
+	normalized := strings.ToLower(string(body))
+	return strings.Contains(normalized, "this request was blocked by safe guard policy") ||
+		strings.Contains(normalized, "this request was blocked by safeguard policy")
 }
 
 // isCloudflareBotBlockResponse reports Cloudflare's WAF bot-signature response

@@ -4,7 +4,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -93,7 +92,7 @@ func (c *astraRotationCache) blockedUntil(target int64, node, host string, now t
 	}
 	return a
 }
-func (p *codexGatewayPinUpstream) nodeCooling(node mihomo.AstraNode, host string, target int64, now time.Time) bool {
+func (p *codexGatewayPinUpstream) nodeCooling(node service.AstraSourceProxyLease, host string, target int64, now time.Time) bool {
 	if p.rotationCache == nil {
 		return false
 	}

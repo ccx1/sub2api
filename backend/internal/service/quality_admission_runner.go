@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -145,7 +146,7 @@ func (s *QualityAdmissionService) executeClaim(parent context.Context, claim *Qu
 	cfg := admissionProbeConfig(claim.Policy)
 	probe, err := s.runProbe(WithNativeQualityProbe(ctx), account.ID, claim.Policy.ModelID, cfg)
 	if err != nil || probe == nil || probe.Status != "success" || ctx.Err() != nil {
-		result.Reason = "probe_request_failed"
+		result.Reason = admissionProbeFailure(ctx, probe, err)
 		return result
 	}
 	return s.gradeAdmissionProbe(ctx, account.ID, cfg, probe)
@@ -158,7 +159,9 @@ func (s *QualityAdmissionService) gradeAdmissionProbe(ctx context.Context, accou
 	judgeCtx := context.WithValue(WithQualityProbe(ctx), nativeQualityProbeKey{}, false)
 	judgment := s.judgeProbe(judgeCtx, accountID, cfg, probe.ResponseText)
 	if judgment == nil || ctx.Err() != nil {
-		result.Reason = "judge_unavailable"
+		if ctx.Err() != nil {
+			result.Reason = "judge_unavailable: " + ctx.Err().Error()
+		}
 		return result
 	}
 	result.Judgment, result.Reason = judgment, judgment.Reason
@@ -166,6 +169,25 @@ func (s *QualityAdmissionService) gradeAdmissionProbe(ctx context.Context, accou
 		result.Verdict = judgment.Verdict
 	}
 	return result
+}
+
+func admissionProbeFailure(ctx context.Context, probe *ScheduledTestResult, err error) string {
+	reason := "probe_request_failed"
+	switch {
+	case probe != nil && strings.TrimSpace(probe.ErrorMessage) != "":
+		reason = probe.ErrorMessage
+	case err != nil:
+		reason += ": " + err.Error()
+	case ctx.Err() != nil:
+		reason += ": " + ctx.Err().Error()
+	case probe == nil:
+		reason = "probe_empty_result"
+	}
+	runes := []rune(reason)
+	if len(runes) > 2000 {
+		reason = string(runes[:2000])
+	}
+	return reason
 }
 
 func admissionProbeConfig(p QualityAdmissionPolicy) *PelicanTestConfig {

@@ -4,20 +4,28 @@
       <h3 class="text-base font-semibold">{{ t('qualityAdmission.policy') }}</h3>
       <label class="flex items-center gap-2 text-sm font-medium"><input :checked="modelValue.enabled" type="checkbox" data-testid="admission-enabled" @change="change('enabled', checked($event))" />{{ t('qualityAdmission.enabled') }}</label>
     </div>
+    <QualityAdmissionRoutingFields :model-value="modelValue" :groups="groups" @update:model-value="emit('update:modelValue', $event)" />
     <div class="grid gap-4 md:grid-cols-2">
-      <label class="space-y-1.5"><span>{{ t('qualityAdmission.targetGroup') }}</span>
-        <select :value="modelValue.target_group_id" data-testid="admission-target" class="input" @change="change('target_group_id', numeric($event))">
-          <option :value="0">{{ t('qualityAdmission.selectGroup') }}</option>
-          <option v-if="modelValue.target_group_id && !targetGroups.some(g => g.id === modelValue.target_group_id)" :value="modelValue.target_group_id" disabled>{{ t('qualityAdmission.unavailableGroup', { id: modelValue.target_group_id }) }}</option>
-          <option v-for="group in targetGroups" :key="group.id" :value="group.id">{{ group.name }} #{{ group.id }}</option>
-        </select><small>{{ t('qualityAdmission.targetHint') }}</small>
-      </label>
       <label v-for="field in admissionNumericFields" :key="field.key" class="space-y-1.5"><span>{{ t(`qualityAdmission.fields.${field.key}`) }}</span>
         <input :value="modelValue[field.key]" type="number" :min="field.min" :max="field.max" step="1" :data-testid="`admission-${field.key}`" class="input" @input="change(field.key, numeric($event))" />
         <small>{{ t('qualityAdmission.range', { min: field.min, max: field.max }) }}</small>
       </label>
     </div>
     <p class="hint">{{ t('qualityAdmission.capacityHint') }}</p>
+    <fieldset class="space-y-3 border-y border-gray-200 py-5 dark:border-dark-700">
+      <legend class="mb-1 text-base font-semibold">{{ t('qualityAdmission.continuous.title') }}</legend>
+      <label class="flex items-start gap-2 text-sm font-medium">
+        <input :checked="modelValue.continuous_check_enabled" type="checkbox" data-testid="admission-continuous-check" @change="change('continuous_check_enabled', checked($event))" />
+        <span>{{ t('qualityAdmission.continuous.enabled') }}<small class="mt-1">{{ t('qualityAdmission.continuous.enabledHint') }}</small></span>
+      </label>
+      <div v-if="modelValue.continuous_check_enabled" class="grid gap-4 md:grid-cols-2">
+        <label v-for="field in continuousAdmissionNumericFields" :key="field.key" class="space-y-1.5"><span>{{ t(`qualityAdmission.fields.${field.key}`) }}</span>
+          <input :value="modelValue[field.key]" type="number" :min="field.min" :max="field.max" step="1" :data-testid="`admission-${field.key}`" class="input" @input="change(field.key, numeric($event))" />
+          <small>{{ t('qualityAdmission.range', { min: field.min, max: field.max }) }}<template v-if="field.key === 'continuous_max_attempts'"> · {{ t('qualityAdmission.continuous.unlimitedHint') }}</template></small>
+        </label>
+      </div>
+      <p class="hint">{{ t('qualityAdmission.continuous.behaviorHint') }}</p>
+    </fieldset>
     <fieldset class="space-y-2.5"><legend class="mb-2 text-sm font-medium">{{ t('qualityAdmission.mode') }}</legend>
       <label v-for="mode in ['append', 'replace'] as const" :key="mode" class="flex cursor-pointer items-start gap-3 rounded-lg border p-3" :class="modelValue.membership_mode === mode ? 'border-primary-400 bg-primary-50/40 dark:border-primary-600 dark:bg-primary-950/20' : 'border-gray-200 dark:border-dark-700'">
         <input type="radio" name="admission-membership" :value="mode" :checked="modelValue.membership_mode === mode" :data-testid="`admission-${mode}`" class="mt-0.5" @change="change('membership_mode', mode)" />
@@ -57,14 +65,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { admissionNumericFields, type QualityAdmissionPolicy } from '@/api/admin/qualityAdmission'
+import { admissionNumericFields, continuousAdmissionNumericFields, type QualityAdmissionPolicy } from '@/api/admin/qualityAdmission'
 import type { AdminGroup, QualityJudgeConfig } from '@/types'
+import QualityAdmissionRoutingFields from './QualityAdmissionRoutingFields.vue'
 
 const props = defineProps<{ modelValue: QualityAdmissionPolicy; disabled: boolean; groups: AdminGroup[]; models: string[]; judgeModels: string[] }>()
 const emit = defineEmits<{ 'update:modelValue': [value: QualityAdmissionPolicy] }>()
 const { t } = useI18n()
 const activeGroups = computed(() => props.groups.filter(group => group.status === 'active'))
-const targetGroups = computed(() => activeGroups.value.filter(group => group.platform === 'openai' && group.subscription_type === 'standard'))
 const value = (event: Event) => (event.target as HTMLInputElement).value
 const numeric = (event: Event) => Number(value(event))
 const checked = (event: Event) => (event.target as HTMLInputElement).checked

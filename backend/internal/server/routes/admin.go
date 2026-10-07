@@ -158,7 +158,6 @@ func RegisterAdminRoutes(
 		registerAuditLogRoutes(admin, h, stepUpAuth)
 	}
 }
-
 func registerSpendGuardRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	spendGuard := admin.Group("/spend-guard")
 	{
@@ -499,6 +498,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/:id/schedulable", h.Admin.Account.SetSchedulable)
 		accounts.POST("/models/sync-upstream-preview", h.Admin.Account.SyncUpstreamModelsPreview)
 		accounts.GET("/:id/models", h.Admin.Account.GetAvailableModels)
+		accounts.GET("/:id/models/reasoning", h.Admin.Account.GetModelReasoning)
 		accounts.POST("/:id/models/sync-upstream", h.Admin.Account.SyncUpstreamModels)
 		accounts.POST("/batch", h.Admin.Account.BatchCreate)
 		// 账号导出泄露上游凭证原文——要求 step-up 2FA
@@ -836,6 +836,11 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	if h.Admin.QualityAdmission != nil {
 		admin.GET("/quality-admission", h.Admin.QualityAdmission.Get)
 		admin.PUT("/quality-admission", h.Admin.QualityAdmission.Update)
+		admin.GET("/quality-admission/rules", h.Admin.QualityAdmission.List)
+		admin.POST("/quality-admission/rules", h.Admin.QualityAdmission.Create)
+		admin.GET("/quality-admission/rules/:id", h.Admin.QualityAdmission.GetRule)
+		admin.PUT("/quality-admission/rules/:id", h.Admin.QualityAdmission.UpdateRule)
+		admin.DELETE("/quality-admission/rules/:id", h.Admin.QualityAdmission.DeleteRule)
 	}
 	admin.GET("/account-ops/config", h.Admin.AccountOps.GetConfig)
 	admin.PUT("/account-ops/config", h.Admin.AccountOps.SaveConfig)

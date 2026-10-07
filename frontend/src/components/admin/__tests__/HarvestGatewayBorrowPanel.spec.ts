@@ -3,19 +3,22 @@ import { mount, flushPromises } from '@vue/test-utils'
 import HarvestGatewayBorrowPanel from '../HarvestGatewayBorrowPanel.vue'
 import AstraGatewayRuntime from '@/components/admin/AstraGatewayRuntime.vue'
 import { normalizeAstraGateway } from '@/api/admin/astraGateway'
-const mocks = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn(), list: vi.fn(), groups: vi.fn() }))
+import zh from '@/i18n/locales/zh/admin/astraGateway'
+import en from '@/i18n/locales/en/admin/astraGateway'
+const mocks = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn(), list: vi.fn(), groups: vi.fn(), translate: vi.fn() }))
 vi.mock('@/api/admin/astraGateway', async importOriginal => ({ ...await importOriginal<typeof import('@/api/admin/astraGateway')>(), getAstraGateway: mocks.get, saveAstraGateway: mocks.save }))
 vi.mock('@/components/admin/AstraGatewayRuntime.vue', () => ({ default: { template: '<section />' } }))
 vi.mock('@/components/admin/AstraGatewayHistory.vue', () => ({ default: { template: '<section />' } }))
 vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: mocks.groups }))
 vi.mock('@/api/admin/accounts', () => ({ list: mocks.list }))
-vi.mock('vue-i18n', async importOriginal => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key, te: () => true }) }))
+vi.mock('vue-i18n', async importOriginal => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: mocks.translate, te: () => true }) }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 function value() { return { cookie_pool: { enabled: false, source_account_ids: [299], target_account_ids: [300] }, ws_session: { enabled: false, account_ids: [300] }, revision: 'one' } }
 function account(id: number, groupIds: number[] = []) { return { id, name: `account-${id}`, platform: 'openai', type: 'oauth', status: 'active', group_ids: groupIds } }
 function render() { return mount(HarvestGatewayBorrowPanel, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } }) }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.get.mockResolvedValue(value())
+  mocks.translate.mockImplementation((key: string) => key)
   mocks.list.mockResolvedValue({ items: [account(299, [7]), account(300, [8])], pages: 1 })
   mocks.groups.mockResolvedValue([7, 8].map(id => ({ id, name: `group-${id}`, platform: 'openai', status: 'active' })))
   mocks.save.mockImplementation(v => Promise.resolve({ ...v, revision: 'two' }))
@@ -118,6 +121,28 @@ describe('Astra gateway configuration', () => {
     expect(mocks.save).toHaveBeenCalledTimes(1)
     await w.get('[data-testid="ip-affinity-toggle"]').trigger('click')
     expect(w.get('[data-testid="rotation-toggle"]').attributes('aria-checked')).toBe('false')
+    w.unmount()
+  })
+  it.each([['zh', zh.astraGateway], ['en', en.astraGateway]])('explains source proxy rotation and empty-pool policy in %s without changing defaults', async (_locale, messages) => {
+    mocks.translate.mockImplementation((key: string) => {
+      const entry = messages[key.replace('admin.astraGateway.', '') as keyof typeof messages]
+      return typeof entry === 'string' ? entry : key
+    })
+    const w = render(); await flushPromises()
+    const toggle = w.get('[data-testid="rotation-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(toggle.attributes('aria-label')).toBe(messages.rotateNodes)
+    expect(toggle.attributes('aria-describedby')).toBe('astra-rotation-hint astra-rotation-policy-hint')
+    expect(w.get('#astra-rotation-hint').text()).toBe(messages.rotateNodesHint)
+    expect(w.get('#astra-rotation-policy-hint').text()).toBe(messages.rotateNodesPolicyHint)
+    expect(w.text()).not.toMatch(/Mihomo|用后移出|retire-after-use/i)
+    expect(w.find('[data-testid="node-attempts"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(w.get('[data-testid="ip-affinity-toggle"]').attributes('aria-checked')).toBe('true')
+    expect(w.get('[data-testid="node-attempts"]').element).toHaveProperty('value', '3')
+    expect(w.get('[data-testid="node-attempts-hint"]').text()).toBe(messages.nodeAttemptsHint)
+    expect(w.get('[data-testid="node-cooldown"]').element).toHaveProperty('value', '3600')
+    expect(mocks.save).not.toHaveBeenCalled()
     w.unmount()
   })
   it('removes overlapping saved targets and asks for a remaining target', async () => {

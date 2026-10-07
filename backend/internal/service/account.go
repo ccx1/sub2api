@@ -71,6 +71,8 @@ type Account struct {
 	Proxy *Proxy
 	// 仅记录本次代理池解析明确选出的直连，不持久化到账号配置或调度缓存。
 	randomProxyDirectResolved bool
+	// 调度仅延迟本次 Astra 目标出口解析；不会进入持久化字段或调度缓存。
+	astraBorrowingRequired bool
 	// 临时故障切换的原配置只存在于请求快照，持久化时不能写回备用出口。
 	fixedProxyOrigin *Proxy
 	AccountGroups    []AccountGroup

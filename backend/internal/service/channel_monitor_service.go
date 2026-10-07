@@ -603,18 +603,24 @@ func (s *ChannelMonitorService) ListHistory(ctx context.Context, id int64, model
 // 按 check_mode 分派：probe（默认，现状探活）/ quota（仅查关联账号配额，
 // 零 LLM 成本）/ quota_probe（探活 + 配额快照挂主模型行）。
 func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*CheckResult, error) {
-	rt := s.probeRuntime(ctx)
+	started := time.Now()
+	lookupCtx, lookupCancel := context.WithTimeout(ctx, monitorCheckBudget(nil))
+	defer lookupCancel()
+	rt := s.probeRuntime(lookupCtx)
 	if !rt.Enabled {
 		return nil, ErrChannelMonitorDisabled
 	}
 	if !rt.ActiveProbesAllowed() {
 		return nil, ErrChannelMonitorActiveProbesRetired
 	}
-	m, err := s.Get(ctx, id) // 已解密 APIKey
+	m, err := s.Get(lookupCtx, id) // 已解密 APIKey
 	if err != nil {
 		return nil, err
 	}
 	checkMode := defaultCheckMode(m.CheckMode)
+	prismModels := s.prismQueueModels(lookupCtx, m)
+	ctx, cancel := context.WithDeadline(ctx, started.Add(monitorCheckBudget(prismModels)))
+	defer cancel()
 	if checkMode != MonitorCheckModeQuota && m.APIKeyDecryptFailed {
 		return nil, ErrChannelMonitorAPIKeyDecryptFailed
 	}
@@ -624,10 +630,10 @@ func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*Chec
 	case MonitorCheckModeQuota:
 		results = s.runQuotaOnlyCheck(ctx, m)
 	case MonitorCheckModeQuotaProbe:
-		results = s.runChecksConcurrent(ctx, m)
+		results = s.runChecksConcurrent(ctx, m, prismModels)
 		attachQuotaSnapshot(results, s.fetchQuotaSnapshot(ctx, m))
 	default:
-		results = s.runChecksConcurrent(ctx, m)
+		results = s.runChecksConcurrent(ctx, m, prismModels)
 	}
 	s.persistCheckResults(ctx, m, results)
 	return results, nil
@@ -695,7 +701,7 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 
 // runChecksConcurrent 对 primary + extra 模型并发执行检测。
 // errgroup 仅用于等待，不传播错误（每个 model 失败都已打包进 CheckResult）。
-func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *ChannelMonitor) []*CheckResult {
+func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *ChannelMonitor, prismModels map[string]bool) []*CheckResult {
 	models := append([]string{m.PrimaryModel}, m.ExtraModels...)
 	results := make([]*CheckResult, len(models))
 
@@ -704,6 +710,7 @@ func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *Chan
 
 	// 所有模型共用同一份 CheckOptions（来自监控的快照字段）。
 	opts := &CheckOptions{
+		PrismQueueModels: prismModels,
 		APIMode:          m.APIMode,
 		ExtraHeaders:     m.ExtraHeaders,
 		BodyOverrideMode: m.BodyOverrideMode,

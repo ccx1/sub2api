@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -11,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/mihomo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/tidwall/gjson"
@@ -23,6 +24,7 @@ var errCodexGatewayPinUnavailable = errors.New("codex gateway pin: no qualified 
 // covers account tests. Only __oailb is shared; credentials and turn state stay
 // owned by the selected account. All routes are process-local and bounded.
 type codexGatewayPinUpstream struct {
+	proxyResolver         service.AstraSourceProxyResolver
 	rotationCache         *astraRotationCache
 	nodeCursor            int
 	rotationRetryAfter    time.Time
@@ -43,7 +45,7 @@ type codexGatewayPinUpstream struct {
 }
 
 type codexGatewayRoute struct {
-	node mihomo.AstraNode
+	node service.AstraSourceProxyLease
 	// Process-local only: this may contain proxy credentials. Never expose it.
 	proxy   string
 	cookie  http.Cookie
@@ -52,6 +54,24 @@ type codexGatewayRoute struct {
 
 func (s *codexGatewayPinUpstream) Do(req *http.Request, proxy string, accountID int64, concurrency int) (*http.Response, error) {
 	return s.DoWithTLS(req, proxy, accountID, concurrency, nil)
+}
+
+func astraSourceResponseFailure(resp *http.Response) string {
+	var body []byte
+	if resp.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return service.AstraSourceHTTPFailureReason(resp.StatusCode, body)
+}
+
+func (s *codexGatewayPinUpstream) recordValidatedSource(ctx context.Context, id int64, started time.Time, route *codexGatewayRoute, ok bool) {
+	if ok && s.config.RotateNodes && (route == nil || s.proxyResolver == nil || s.proxyResolver.ValidateAstraSourceProxy(ctx, &route.node, 0) != nil) {
+		s.recordSourceReason(id, started, nil, false, "astra_rotation_node_unavailable")
+		return
+	}
+	s.recordSource(id, started, route, ok)
 }
 
 func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, accountID int64, concurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
@@ -87,11 +107,24 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 	}
 	egress, _ := req.Context().Value(astraSourceEgressKey{}).(astraSourceEgress)
 	if source && egress.node.ID != "" {
+		if egress.node.SourceAccountID != accountID {
+			return nil, service.ErrAstraProxyLeaseChanged
+		}
 		proxy = egress.proxy
 		req = astraFreshRequest(req)
+		if egress.node.Proxy == nil {
+			req = req.Clone(service.WithRegionalEgressBypass(req.Context()))
+		}
 	}
 	started := time.Now()
 	resp, err := s.delegate.DoWithTLS(req, proxy, accountID, concurrency, profile)
+	if source && s.config.RotateNodes && err == nil && resp != nil && resp.StatusCode >= 400 {
+		if reason := astraSourceResponseFailure(resp); reason != "" {
+			s.recordSourceReason(accountID, started, nil, false, reason)
+			_ = resp.Body.Close()
+			return nil, errors.New(reason)
+		}
+	}
 	if source && service.IsAstraSourceAcquisition(req.Context()) {
 		if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.Body == nil {
 			s.recordSourceReason(accountID, started, nil, false, "upstream_http_error")
@@ -101,6 +134,9 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 			if route != nil {
 				route.proxy = proxy
 				route.node = egress.node
+				if !route.node.ExpiresAt.IsZero() && route.expires.After(route.node.ExpiresAt) {
+					route.expires = route.node.ExpiresAt
+				}
 			}
 			ttl := s.config.TTLSeconds
 			if ttl == 0 {
@@ -112,7 +148,9 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 			// Qualification happens only after the complete SSE response has been read.
 			// A header or response.created event does not prove request success.
 			if contentType := strings.ToLower(resp.Header.Get("Content-Type")); contentType == "" || strings.HasPrefix(contentType, "text/event-stream") {
-				resp.Body = &codexGatewayProbeBody{ReadCloser: resp.Body, onResult: func(ok bool) { s.recordSource(accountID, started, route, ok) }}
+				resp.Body = &codexGatewayProbeBody{ReadCloser: resp.Body,
+					onResult:  func(ok bool) { s.recordValidatedSource(req.Context(), accountID, started, route, ok) },
+					onFailure: func(reason string) { s.recordSourceReason(accountID, started, nil, false, reason) }}
 			} else {
 				s.recordSource(accountID, started, nil, false)
 			}
@@ -321,12 +359,13 @@ func replaceCodexGatewayCookie(req *http.Request, cookie *http.Cookie) {
 type codexGatewayProbeBody struct {
 	mu sync.Mutex
 	io.ReadCloser
-	pending  string
-	data     string
-	done     bool
-	mismatch bool
-	text     bool
-	onResult func(bool)
+	pending   string
+	data      string
+	done      bool
+	mismatch  bool
+	text      bool
+	onResult  func(bool)
+	onFailure func(string)
 }
 
 func (b *codexGatewayProbeBody) Read(p []byte) (int, error) {
@@ -402,6 +441,9 @@ func (b *codexGatewayProbeBody) event() {
 		b.text = b.text || strings.TrimSpace(delta) != ""
 	case "error", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 		b.finish(false)
+		if reason := service.AstraSourceHTTPFailureReason(http.StatusBadRequest, []byte(data)); b.onFailure != nil && reason != "" {
+			b.onFailure(reason)
+		}
 	case "response.completed", "response.done":
 		for _, item := range e.Get("response.output").Array() {
 			for _, c := range item.Get("content").Array() {

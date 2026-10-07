@@ -71,7 +71,9 @@ func (r *accountTokenGuardRepository) ListEvents(ctx context.Context, offset, li
 func (r *accountTokenGuardRepository) ListStates(ctx context.Context) ([]service.AccountTokenGuardState, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT account_id,account_name,account_status,schedulable,probe_state,probe_detail,
  latency_ms,fail_streak,last_probe_at,last_fix_at,last_fix_action,last_fix_result,updated_at
- FROM account_token_guard_states ORDER BY account_id`)
+ FROM account_token_guard_states state
+ WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id=state.account_id AND a.deleted_at IS NULL)
+ ORDER BY account_id`)
 	if err != nil {
 		return nil, err
 	}

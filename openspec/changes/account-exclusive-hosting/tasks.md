@@ -1,6 +1,8 @@
+本清单为待实施计划，2026-10-07 修订。已确认私有组与优选组并存，优选独享账号仅作借票来源；本人业务是否受质检结果门禁约束仍待决定，见 design.md D13。所有复选框代表代码与验证完成度，本轮文档完善不勾选实现任务。
+
 ## 1. 数据模型与迁移
 
-- [ ] 1.1 新增迁移 `backend/migrations/261_exclusive_hosting.sql`：
+- [ ] 1.1 以实施时未占用的新序号新增独享迁移（261 已被 Astra 历史迁移占用）：
   - 新表（权益表含 `revoke_kind`，事件表含 `status`、`revoked_at`、`revoked_by_admin_id`、`revoke_reason`）：`exclusive_account_grants`、`exclusive_grant_events`（含部分唯一索引 `(redeem_code_id, upstream_identity) WHERE status <> 'revoked'`）、`exclusive_code_adjustments`、`exclusive_user_groups`、`shared_pool_identity_audits`
   - `groups` 新增 `exclusive_owner_user_id`
   - `redeem_codes` 新增 `exclusive_platform`、`exclusive_tiers`、`exclusive_with_proxy`、`max_activations`、`used_activations`、`bound_user_id`、`service_started_at`、`service_expires_at`，以及独享码规格 CHECK 约束；有效天数复用 `validity_days`
@@ -74,13 +76,13 @@
 ## 4. 激活
 
 - [ ] 4.1 新增 `backend/internal/service/exclusive_activation.go`：`ActivateExclusive(ctx, userID, accountID, code)`，复用 `checkRedeemRateLimit` 与 `acquireRedeemLock`
-- [ ] 4.2 新增 `backend/internal/repository/exclusive_activation.go`，单事务按「兑换码 → 账号与归属 → 权益」顺序加锁，依次执行：
+- [ ] 4.2 新增 `backend/internal/repository/exclusive_activation.go`，按 D13「规则/容量 → 兑换码 → 账号/归属 → 权益 → 关系」统一锁序，单事务执行：
   1. 校验兑换码：类型、未停用、绑定用户、剩余次数；未启用码检查 `expires_at`，已启用码检查 `service_expires_at > now`
   2. 校验账号：归属、未删除、未被停用、平台与码一致、档次在码的档次范围内（码限定档次而账号档次未知时拒绝）、`upstream_identity` 非空（为空时提示联系管理员）、未开启共享
-  3. 校验权益：没有有效权益（`EXCLUSIVE_ALREADY_ACTIVE`），且事件表中没有同码同身份、未撤销的记录（`EXCLUSIVE_CODE_USED_FOR_ACCOUNT`）
+  3. 校验权益与质检配置：没有有效权益或同码同身份占位，适用规则已启用且通道具备原生检测能力；配置/能力不通过不消耗兑换次数
   4. 首次使用时写入 `service_started_at` 与 `service_expires_at`，多次码同时写入 `bound_user_id`
-  5. 插入或覆盖权益：`expires_at = service_expires_at`，`with_proxy` 取码的 `exclusive_with_proxy`，并清空 `finalized_at`；同时写入事件，事件中记录账号档次
-  6. 扣减次数，确保私有分组存在并绑定账号，清理残留的共享分组关联，更新镜像，发送 outbox
+  5. 插入或覆盖权益、写事件，撤销当前共享 consent 并记审计；保留旧授权/收益历史，再开启共享须重新授权
+  6. 扣减次数，建立私有关系并保留/建立合法质检阶段关系，只清理无关业务组；更新镜像与 outbox，防止旧租约写回
 - [ ] 4.3 私有分组创建 `ensureExclusiveUserGroup`：创建分组、写入 `exclusive_user_groups`、追加到 `allowed_groups`；分组已停用时拒绝激活
 - [ ] 4.4 用户端路由 `POST /shared-pool/accounts/:id/exclusive/redeem`（要求 `Idempotency-Key`）与 `GET /shared-pool/exclusive/groups`
 - [ ] 4.5 `SharedPoolAccountView` 增加 `exclusive` 字段：`active`、`expires_at`、`with_proxy`、`group_id`、`code_expires_at`
@@ -101,11 +103,11 @@
 ## 4a. 管理员撤销激活
 
 - [ ] 4a.1 新增 `ExclusiveActivationService.AdminRevoke(ctx, adminID, eventID, reason)`，仓储层单事务处理：
-  - 加锁顺序：兑换码行 → 账号与归属行 → 权益行
+  - 加锁顺序与 D13 一致：规则/容量 → 兑换码 → 账号/归属 → 权益 → 关系
   - 校验：事件状态为 `active`、对应权益生效且未到期；`reason` 非空
   - 权益写入 `revoked_at`、`revoke_kind='admin_revoked'`
   - 事件写入 `status='revoked'` 以及撤销人、时间、原因
-  - 解绑私有分组，清除镜像，账号保持闲置
+  - 解绑私有组，结束质检租约、规则自动阶段关系与借票资格，清除镜像，账号保持闲置
   - 写入审计，发送 outbox，让准入缓存失效
   - 不修改 `used_activations`、`service_started_at`、`service_expires_at`
 - [ ] 4a.2 管理端路由 `POST /admin/exclusive/activations/:event_id/revoke`，只挂在 admin 路由组；用户端不提供任何撤销入口
@@ -127,26 +129,26 @@
 ## 5. 互斥与分组保护
 
 - [ ] 5.1 `SharedPoolSharingAllowed` 支持 `exclusive_active`；`PreserveSharedPoolExtra` 与 `account_protection.go` 的共享键列表加入独享镜像键，防止管理员编辑时覆盖
-- [ ] 5.2 `setSharedEnabled` 与仓储 `SetSharedAccountState` 在加锁后检查有效权益，返回 `EXCLUSIVE_SHARING_FORBIDDEN`；`AdminAssign` 拒绝为独享账号分配共享分组
+- [ ] 5.2 在仓储锁内维护独享与对外业务共享互斥；允许受控质检入口管理阶段组，不能从普通分组分配扩大业务权限
 - [ ] 5.3 `admin_group.go`：更新与删除时保护私有分组的受保护字段；另在两个入口校验私有分组归属：`admin_account` 的分组绑定，以及用户 `allowed_groups` 更新
 - [ ] 5.4 分组分类：
   - `ListGroups` 与 `/admin/groups/all` 支持 `kind=platform|private`；`/all` 默认只返回 platform
-  - 管理端其它分组选择处统一改为只列平台分组：账号绑定分组、用户可用分组、兑换码订阅分组、共享池分组配置
+  - 普通选择器只列平台组；独享编辑展示受保护只读私有关系，质检组通过质检入口管理，完整保存不误删私有组
   - 用户端可用分组接口返回分组类型，供 API Key 下拉分组显示
   - 私有分组的用量在统计中单独汇总
 - [ ] 5.5 测试：双向互斥、开共享与激活并发、各分组保护入口、`kind` 筛选、`/all` 默认不含私有分组
 
 ## 6. 运行时准入
 
-- [ ] 6.1 仓储 `ExclusiveGrantForAccount` 加 30 秒本地缓存，在激活、到期、撤销、删除时主动失效，并经调度 outbox 通知其它实例；到期时间按实时时间比较
-- [ ] 6.2 `sharedPoolAdmission` 增加私有分组分支，校验 owner、权益、身份、可调度状态与代理；在非私有分组中否决带有效权益的账号
+- [ ] 6.1 候选允许缓存，出站前读取最新权益；到期、撤销、停用时业务与来源复用均拒绝，outbox 更新各实例但不替代终检
+- [ ] 6.2 增加私有业务分支，校验 owner、权益、身份、状态与代理；非私有组普通业务拒绝独享账号，系统质检与借票走独立内部用途授权
 - [ ] 6.3 确认以下路径都经过该分支：Gateway 与 OpenAI 两条准入入口（`gateway_profit_control.go:84`、`openai_profit_control.go:341`）、WebSocket、长连接复用、粘性会话
 - [ ] 6.4 测试：
   - 到期未收尾的账号被否决（包括同码的晚激活账号）
   - 非 owner 被否决
   - 身份不一致被否决
   - 全部否决时返回 503 `No available accounts`，且不回退
-  - 独享账号出现在公共分组时被否决
+  - 独享账号合法出现在优选组时，普通业务被拒绝、合法来源借票可用
 
 ## 7. 免计费
 
@@ -182,9 +184,9 @@
 ## 10. 到期与删除
 
 - [ ] 10.1 新增 `exclusive_expiry_worker.go`，每分钟执行，并在 wire 中注入：
-  - 收尾到期权益：解绑分组、清除镜像、写入 `finalized_at`、发送 outbox
+  - 收尾到期权益：解绑私有关系、结束质检租约和自动阶段关系、释放名额并撤回借票资格，清除镜像与 outbox
   - 把 `service_expires_at` 已过的码置为 expired
-- [ ] 10.2 `RemoveSharedAccount`：同一事务内撤销权益（`revoke_kind='account_deleted'`，事件状态 `account_deleted`）、解绑私有分组；到期 worker 同时把事件状态改为 `expired`
+- [ ] 10.2 删除事务内撤销权益、解绑私有组、结束质检/借票资格；旧检测或采集回调不得复活状态；保留历史事件
 - [ ] 10.3 测试：
   - 同码的多个账号同时收尾
   - 收尾后私有分组保留
@@ -194,7 +196,7 @@
 
 ## 11. 前端
 
-- [ ] 11.1 `frontend/src/api/sharedPool.ts`：增加预览与激活接口，以及 `exclusive` 字段类型
+- [ ] 11.1 `frontend/src/api/sharedPool.ts`：增加预览/激活、独享用途/权益、质检阶段与借票资格视图；类型与后端响应同步
 - [ ] 11.2 `views/user/SharedPoolView.vue` 账号卡片：
   - 显示独享状态、到期时间、是否含平台代理，到期前 3 天提醒
   - 未独享或已到期时显示「激活独享」按钮，有效期内不显示
@@ -202,6 +204,7 @@
   - 身份缺失或档次未知的账号显示「请联系管理员设置」
   - 被管理员撤销的账号显示「独享已被管理员撤销」、撤销时间与原因，并显示「激活独享」按钮
   - 独享期间禁用共享开关并提示原因；码不含代理且未填写代理时提示
+  - 分别展示本人业务可用性与借票来源状态；说明系统质检及来源采集会使用账号作探测，候补不代表质检失败
 - [ ] 11.3 `KeysView.vue`：分组下拉分「平台分组」「我的私有分组」两组，私有分组显示为「独享 · 平台」
 - [ ] 11.4 管理端：
   - 兑换码页面：
@@ -222,10 +225,28 @@
   - API Key 分组分组显示
   - 兑换码规格表单联动
   - 撤销弹窗必须填写原因，用户端不出现撤销入口
+- [ ] 11.7 创建/导入/导入默认/编辑/适用批量入口统一用途：独享意向不自动共享、不依赖共享结算倍率、不接受导入文件伪造权益；保存回显与旧客户端缺字段兼容
+- [ ] 11.8 质量运维显示独享归属、私有与阶段双组，配置适用质检规则；优选名额、借票来源、公共业务容量分别展示
 
 ## 12. 开关与验证
 
-- [ ] 12.1 设置项 `exclusive_hosting_enabled`（默认 false）：关闭时隐藏入口，预览与激活接口返回 404
+- [ ] 12.1 默认关闭新增激活入口；运行隔离必须始终识别已有独享权益。应急停用私有业务及借票显式执行，禁止回滚到忽略独享状态的旧版本
 - [ ] 12.2 `upstream_identity` 存量回填任务：默认关闭，需管理员确认后执行；输出重复账号与无法提取身份的清单
 - [ ] 12.3 执行 `go test -tags=unit ./...`、相关 postgres 集成测试、`golangci-lint`、前端 `vitest` 与 `vue-tsc`、`openspec validate account-exclusive-hosting --strict`，结果写入 `verification.md`
 - [ ] 12.4 回归：共享池现有的导入、共享、收益、自动转入、订阅分组派发，普通兑换码、用户并发，以及管理端现有分组选择均不受影响
+
+## 13. 独享质检与优选组借票
+
+- [ ] 13.1 实施前确定本人未通过质检时的业务策略；无论选择哪种，借票均要求有效权益、合格且已入优选
+- [ ] 13.2 独享设置按平台/档位绑定规则，复核规则/原生检测矩阵；缺规则/能力拒绝且不消耗次数，代理待配置可激活但阻止检测与使用并提示仍在计时
+- [ ] 13.3 统一锁序与并发：规则/容量 → 兑换码 → 账号/归属 → 权益 → 关系；覆盖激活、检测完成、规则修改、到期、撤销和删除并发
+- [ ] 13.4 `account_admission_precheck*.go` 及 fence 改为合法集合校验，允许私有组 + 阶段组，拒绝额外业务组；服务前置不得伪造共享 consent
+- [ ] 13.5 `quality_admission_eligibility.go`、service 执行资格与 capacity 增加独享分支，发现/Claim/Complete 一致，保持 owner、停用、代理限制
+- [ ] 13.6 membership/routing/restore 将私有关系从质检变更归属中分离；append/replace 全阶段保留私有组，失败不恢复共享池默认组，冲突保留人工关系
+- [ ] 13.7 实现受控原生质检用途，禁止借票或插件代答；保留检测 worker 并发与采集预算，业务免账号槽位不传播到系统探测
+- [ ] 13.8 接入动态来源组、手工 source、Astra source prepare/proxy validation 的独享资格；合格优选可供其他合法 target 借票，普通业务与通用插件不得消费 source 身份
+- [ ] 13.9 路由/验证缓存绑定来源、权益版本、规则代次和出口；HTTP/WS 新轮次复核，降级/退出/到期/撤销取消复用，晚到回调不得恢复资格
+- [ ] 13.10 target 使用自己的凭据、出口验证与计费链路；source 探测单列审计，不产生独享共享收益；无平台代理权益不自动开启随机池
+- [ ] 13.11 优选 MaxMembers 按质检占位条件与账号 ID 去重；独享计一次优选名额、公共业务容量为零，donor/Cookie 未就绪不漏占位；覆盖人工成员、多规则、满员、补位及调低上限
+- [ ] 13.12 独立 PostgreSQL 验证「私有+待选→私有+优选→复检降级」及失败/恢复/人工冲突；覆盖未开启共享、双组 fence、旧版本租约、事务失败回滚
+- [ ] 13.13 两用户交叉验收：本人私有 Key 可用、他人优选 Key 不可直调、合法 target 可借来源；覆盖粘性、HTTP、WS、缓存失效、固定/随机代理与来源探测计费归属

@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import AccountStatusIndicator from '../AccountStatusIndicator.vue'
 import type { Account } from '@/types'
+
+enableAutoUnmount(afterEach)
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -66,7 +68,10 @@ describe('AccountStatusIndicator', () => {
     expect(badge.attributes('title')).toBe('admin.accounts.openai.excelBPS')
     expect(wrapper.element.firstElementChild).toBe(badge.element)
     expect(badge.element.nextElementSibling?.textContent).toContain(`admin.accounts.status.${status}`)
-    if (overrides.error_message) expect(wrapper.text()).toContain(overrides.error_message)
+    if (overrides.error_message) {
+      const tooltipID = wrapper.get('[aria-label="common.error"]').attributes('aria-controls')
+      expect(document.getElementById(tooltipID)?.textContent).toContain(overrides.error_message)
+    }
   })
 
   it.each([

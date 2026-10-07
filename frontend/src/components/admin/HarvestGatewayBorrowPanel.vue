@@ -63,10 +63,11 @@
             </div>
             <div class="mt-4 rounded-lg border border-gray-200 p-4 dark:border-dark-600">
               <div class="flex items-start justify-between gap-4">
-                <div><h3 class="text-sm font-medium">{{ t(`${p}.rotateNodes`) }}</h3><p id="astra-rotation-hint" class="mt-1 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.rotateNodesHint`) }}</p></div>
-                <Toggle :model-value="draft.cookie_pool.rotate_nodes ?? false" @update:model-value="setRotation" data-testid="rotation-toggle" :aria-label="t(`${p}.rotateNodes`)" aria-describedby="astra-rotation-hint" />
+                <div><h3 class="text-sm font-medium">{{ t(`${p}.rotateNodes`) }}</h3><p id="astra-rotation-hint" class="mt-1 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.rotateNodesHint`) }}</p><p id="astra-rotation-policy-hint" class="mt-1 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.rotateNodesPolicyHint`) }}</p></div>
+                <Toggle :model-value="draft.cookie_pool.rotate_nodes ?? false" @update:model-value="setRotation" data-testid="rotation-toggle" :aria-label="t(`${p}.rotateNodes`)" aria-describedby="astra-rotation-hint astra-rotation-policy-hint" />
               </div>
               <label v-if="draft.cookie_pool.rotate_nodes" class="mt-3 flex flex-wrap items-center gap-3 text-sm">{{ t(`${p}.maxNodeAttempts`) }}<input v-model.number="draft.cookie_pool.max_node_attempts" data-testid="node-attempts" class="input w-24" type="number" min="1" max="10" required /></label>
+              <p v-if="draft.cookie_pool.rotate_nodes" data-testid="node-attempts-hint" class="mt-2 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.nodeAttemptsHint`) }}</p>
               <label v-if="draft.cookie_pool.rotate_nodes" class="mt-3 flex flex-wrap items-center gap-3 text-sm">{{ t(`${p}.nodeCooldown`) }}<input v-model.number="draft.cookie_pool.node_cooldown_seconds" data-testid="node-cooldown" class="input w-28" type="number" min="60" max="86400" required /> s</label>
               <p v-if="draft.cookie_pool.rotate_nodes" class="mt-2 text-xs text-gray-500">{{ t(`${p}.nodeCooldownHint`) }}</p>
             </div>

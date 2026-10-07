@@ -31,9 +31,12 @@
           :hint="t('admin.accounts.pelicanTest.promptHint')"
         />
         <div class="space-y-3">
-          <Input
+          <Select
             v-model="modelId"
             :label="t('admin.accounts.pelicanTest.model')"
+            :options="modelOptions"
+            searchable
+            creatable
             :disabled="running"
             :hint="t('admin.accounts.pelicanTest.modelHint', { model: defaultModel })"
           />
@@ -181,6 +184,7 @@ import Select from '@/components/common/Select.vue'
 import { Icon } from '@/components/icons'
 import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
+import { getAvailableModels, getModelReasoning } from '@/api/admin/accounts'
 import type { Account, AccountListItem, PelicanTestConfig, ScheduledTestResult } from '@/types'
 import ScheduledTestsPanel from './ScheduledTestsPanel.vue'
 import PelicanRecordsDashboard from './PelicanRecordsDashboard.vue'
@@ -223,6 +227,9 @@ const prompt = ref(questionPrompt('candy'))
 const defaultModel = computed(() => props.account?.platform === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6-astra')
 const modelId = ref(defaultModel.value)
 const reasoningEffort = ref('medium')
+const reasoningLevels = ref<string[]>(['low', 'medium', 'high'])
+const availableModels = ref<Array<{ id: string; display_name?: string }>>([])
+const modelOptions = computed(() => availableModels.value.map((model) => ({ value: model.id, label: model.display_name || model.id })))
 const parallelCount = ref<string | number>(1)
 const activeTab = ref<'results' | 'history' | 'schedule'>('results')
 const running = ref(false)
@@ -240,11 +247,7 @@ function selectQuestion(value: string | number | boolean | null) {
   questionKind.value = value
   prompt.value = questionPrompt(value)
 }
-const reasoningOptions = computed(() => [
-  { value: 'low', label: t('admin.accounts.pelicanTest.reasoningLow') },
-  { value: 'medium', label: t('admin.accounts.pelicanTest.reasoningMedium') },
-  { value: 'high', label: t('admin.accounts.pelicanTest.reasoningHigh') }
-])
+const reasoningOptions = computed(() => reasoningLevels.value.map((value) => ({ value, label: value })))
 const canStart = computed(() => Boolean(props.account && prompt.value.trim() && modelId.value.trim() && normalizeCount() > 0))
 const hasDownloadable = computed(() => runs.value.some((run) => Boolean(run.output)))
 
@@ -449,6 +452,31 @@ function downloadAll() {
 
 onBeforeUnmount(() => { for (const controller of controllers.values()) controller.abort() })
 
+async function loadModels() {
+  if (!props.account) return
+  try {
+    const models = await getAvailableModels(props.account.id)
+    availableModels.value = models.map((model) => ({ id: model.id, display_name: model.display_name }))
+    if (availableModels.value.length && !availableModels.value.some((model) => model.id === modelId.value)) modelId.value = availableModels.value[0].id
+  } catch {
+    availableModels.value = []
+  }
+}
+async function loadReasoning() {
+  if (!props.account || !modelId.value.trim()) return
+  try {
+    const result = await getModelReasoning(props.account.id, modelId.value.trim())
+    reasoningLevels.value = result.supported_reasoning_levels
+    reasoningEffort.value = result.default_reasoning_level && reasoningLevels.value.includes(result.default_reasoning_level)
+      ? result.default_reasoning_level
+      : (reasoningLevels.value[0] || '')
+  } catch {
+    reasoningLevels.value = ['low', 'medium', 'high']
+    if (!reasoningLevels.value.includes(reasoningEffort.value)) reasoningEffort.value = 'medium'
+  }
+}
+watch(modelId, () => { if (props.show) void loadReasoning() })
+
 watch(() => [props.show, props.account?.id] as const, ([show]) => {
   dashboardOpen.value = false
   if (show) {
@@ -462,6 +490,8 @@ watch(() => [props.show, props.account?.id] as const, ([show]) => {
     reasoningEffort.value = 'medium'
     parallelCount.value = 1
     runs.value = []
+    void loadModels()
+    void loadReasoning()
   } else {
     for (const controller of controllers.values()) controller.abort()
     controllers.clear()

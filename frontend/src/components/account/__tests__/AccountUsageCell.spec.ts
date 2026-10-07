@@ -1,7 +1,9 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import AccountUsageCell from '../AccountUsageCell.vue'
 import type { Account } from '@/types'
+
+enableAutoUnmount(afterEach)
 
 const { getUsage } = vi.hoisted(() => ({
   getUsage: vi.fn()
@@ -113,6 +115,35 @@ const cnUsageCellStubs = {
 }
 
 describe('AccountUsageCell', () => {
+  it.each([
+    { platform: 'antigravity', label: 'admin.accounts.ineligibleWarning', extra: { load_code_assist: { currentTier: { id: 'free-tier' }, ineligibleTiers: ['free'] } } },
+    { platform: 'gemini', label: 'admin.accounts.gemini.quotaPolicy.title', extra: {} },
+  ] as const)('teleports $platform help while retaining quota content', async ({ platform, label, extra }) => {
+    const wrapper = mount(AccountUsageCell, {
+      attachTo: document.body,
+      props: {
+        account: makeAccount({ platform, type: 'oauth', extra }),
+        requestBatchedUsage: vi.fn(),
+        batchedUsage: {},
+      },
+    })
+    await flushPromises()
+    const trigger = wrapper.get(`[aria-label="${label}"]`)
+    await trigger.trigger('keydown', { key: 'Enter' })
+    const tooltip = document.getElementById(trigger.attributes('aria-controls'))!
+    expect(tooltip.parentElement).toBe(document.body)
+    expect(tooltip.style.display).not.toBe('none')
+    expect(tooltip.textContent).toContain(label)
+    if (platform === 'gemini') {
+      const link = tooltip.querySelector('a')!
+      expect(link.target).toBe('_blank')
+      expect(link.rel).toBe('noopener noreferrer')
+      expect(link.href).toMatch(/^https:\/\//)
+      expect(tooltip.textContent).toContain('admin.accounts.gemini.quotaPolicy.rows.aiStudio.limitsFree')
+    }
+    expect(getUsage).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     getUsage.mockReset()
     Object.defineProperty(window, 'matchMedia', {

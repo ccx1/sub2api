@@ -127,7 +127,7 @@ func convertLegacyResponsesMessages(body []byte) (convertedLegacyResponsesMessag
 	converted.temperature = responsesRequest.Temperature
 	converted.topP = responsesRequest.TopP
 	converted.serviceTier = strings.TrimSpace(responsesRequest.ServiceTier)
-	converted.hasReasoningEffort = strings.TrimSpace(chatRequest.ReasoningEffort) != ""
+	converted.hasReasoningEffort = chatRequest.EffectiveReasoningEffort() != ""
 	if responsesRequest.Reasoning != nil {
 		converted.reasoning = responsesRequest.Reasoning
 	}

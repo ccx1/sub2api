@@ -99,23 +99,65 @@ func admissionTarget(ctx context.Context, tx *sql.Tx, policy *service.QualityAdm
 }
 
 func admissionGroupAllowsAccount(account *admissionAccount, group *service.Group, policy *service.QualityAdmissionPolicy) bool {
-	// 明确指定的本规则是标准专属组的自动资格；共享调度授权仍独立校验。
 	return account.eligible(policy) && (!group.RequirePrivacySet || account.IsPrivacySet()) &&
 		account.IsModelSupported(policy.ModelID)
 }
 
+func admissionGroupCompatible(ctx context.Context, tx *sql.Tx, account *admissionAccount, group *service.Group) (bool, error) {
+	if group.Platform != account.Platform || !group.IsActive() || group.SubscriptionType != service.SubscriptionTypeStandard ||
+		(group.RequirePrivacySet && !account.IsPrivacySet()) {
+		return false, nil
+	}
+	if !account.Shared {
+		return true, nil
+	}
+	if sharedAccountDefaultGroupAllowed(group, account.Platform, account.Type, service.SharedPoolDispatchConsented(account.Account)) {
+		return true, nil
+	}
+	return sharedAccountTierGroupAllowed(ctx, tx, account.Account, group)
+}
+
+func admissionGroupEligible(ctx context.Context, tx *sql.Tx, account *admissionAccount, group *service.Group, policy *service.QualityAdmissionPolicy) (bool, error) {
+	if !admissionGroupAllowsAccount(account, group, policy) {
+		return false, nil
+	}
+	return admissionGroupCompatible(ctx, tx, account, group)
+}
+
 func discoverAdmissionAccounts(ctx context.Context, tx *sql.Tx, policy *service.QualityAdmissionPolicy) error {
-	if policy.ActivatedAt == nil {
+	if policy.SourceGroupID <= 0 {
 		return nil
 	}
-	// 不保存递增游标；首次启用时尚未授权/停用的账号，之后仍能被发现。
-	_, err := tx.ExecContext(ctx, `INSERT INTO quality_admission_candidates(account_id,generation,next_check_at)
-		SELECT a.id,$1,NOW() FROM accounts a LEFT JOIN shared_pool_accounts s ON s.account_id=a.id
+	// 分组成员是唯一入口；不使用创建时间游标，手工移入旧账号同样发现。
+	_, err := tx.ExecContext(ctx, `INSERT INTO quality_admission_candidates(account_id,rule_id,generation,next_check_at)
+		SELECT a.id,$1::bigint,$2::bigint,NOW() FROM accounts a JOIN account_groups ag ON ag.account_id=a.id AND ag.group_id=$3
+		LEFT JOIN shared_pool_accounts s ON s.account_id=a.id
 		LEFT JOIN users owner ON owner.id=s.owner_user_id
-		WHERE a.created_at>=$2 AND a.platform='openai' AND a.type='oauth' AND a.parent_account_id IS NULL
+		WHERE a.platform='openai' AND a.type='oauth' AND a.parent_account_id IS NULL
 		AND a.deleted_at IS NULL AND a.status='active'
 		AND (s.account_id IS NULL OR (s.enabled AND NOT s.admin_disabled AND owner.status='active'
 			AND owner.deleted_at IS NULL AND a.extra->'shared_pool_dispatch_consent'='true'::jsonb))
-		ON CONFLICT(account_id) DO NOTHING`, policy.Generation, policy.ActivatedAt)
-	return err
+		AND (a.extra->'quality_admission_precheck'->>'rule_id' IS NULL OR
+			a.extra->'quality_admission_precheck'->>'rule_id'=($1::bigint)::text)
+		ON CONFLICT(account_id) DO NOTHING`, policy.ID, policy.Generation, policy.SourceGroupID)
+	if err != nil {
+		return err
+	}
+	items, err := admissionCandidates(ctx, tx, `WHERE rule_id=$1 AND status='pending' AND NOT COALESCE((membership->>'captured')::boolean,false) ORDER BY account_id`, policy.ID)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range items {
+		account, err := lockAdmissionAccount(ctx, tx, candidate.AccountID)
+		if err != nil {
+			return err
+		}
+		if _, err = prepareAdmissionCandidate(ctx, tx, candidate, account, policy); err != nil {
+			return err
+		}
+		if err = saveAdmissionCandidate(ctx, tx, candidate); err != nil {
+			return err
+		}
+	}
+	return nil
 }

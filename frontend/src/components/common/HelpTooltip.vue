@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef, nextTick } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
+import { onBeforeUnmount, onMounted, ref, useId, useTemplateRef, nextTick } from 'vue'
 
 const props = withDefaults(defineProps<{
   content?: string
@@ -11,9 +12,18 @@ const props = withDefaults(defineProps<{
 })
 
 const show = ref(false)
+const positioned = ref(false)
+const tooltipId = `help-tooltip-${useId()}`
 const triggerRef = useTemplateRef<HTMLElement>('trigger')
 const tooltipRef = useTemplateRef<HTMLElement>('tooltip')
 const tooltipStyle = ref({ top: '0px', left: '0px' })
+const arrowLeft = ref('50%')
+const below = ref(false)
+const touchInteraction = ref(false)
+
+function trackPointer(event: PointerEvent) {
+  touchInteraction.value = event.pointerType === 'touch'
+}
 
 function openTooltip() {
   show.value = true
@@ -22,10 +32,11 @@ function openTooltip() {
 
 function closeTooltip() {
   show.value = false
+  positioned.value = false
 }
 
 function onEnter() {
-  if (props.trigger !== 'hover') return
+  if (props.trigger !== 'hover' || touchInteraction.value) return
   openTooltip()
 }
 
@@ -35,20 +46,25 @@ function isInside(container: HTMLElement | null, target: EventTarget | null): bo
 
 // 悬停模式下指针在触发图标与提示框之间往返时保持打开，便于选中提示里的文字。
 function onLeave(event: MouseEvent) {
-  if (props.trigger !== 'hover') return
+  if (props.trigger !== 'hover' || touchInteraction.value) return
   if (isInside(tooltipRef.value, event.relatedTarget)) return
   closeTooltip()
 }
 
 function onTooltipLeave(event: MouseEvent) {
-  if (props.trigger !== 'hover') return
+  if (props.trigger !== 'hover' || touchInteraction.value) return
   if (isInside(triggerRef.value, event.relatedTarget)) return
+  if (isInside(tooltipRef.value, document.activeElement)) return
   closeTooltip()
 }
 
 function onClick(event: MouseEvent) {
-  if (props.trigger !== 'click') return
+  if (props.trigger !== 'click' && !touchInteraction.value) return
   event.stopPropagation()
+  toggleTooltip()
+}
+
+function toggleTooltip() {
   if (show.value) {
     closeTooltip()
     return
@@ -56,8 +72,30 @@ function onClick(event: MouseEvent) {
   openTooltip()
 }
 
+function onFocusIn() {
+  if (props.trigger === 'hover' && !touchInteraction.value) openTooltip()
+}
+
+function onFocusOut(event: FocusEvent) {
+  if (isInside(triggerRef.value, event.relatedTarget) || isInside(tooltipRef.value, event.relatedTarget)) return
+  closeTooltip()
+}
+
+function onTriggerKeydown(event: KeyboardEvent) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    touchInteraction.value = false
+    toggleTooltip()
+  } else if (event.key === 'ArrowDown' && show.value) {
+    event.preventDefault()
+    tooltipRef.value?.querySelector<HTMLElement>('a, button, [tabindex="0"]')?.focus()
+  }
+}
+
 function onDocumentClick(event: MouseEvent) {
-  if (props.trigger !== 'click' || !show.value) return
+  if (!show.value) return
   const target = event.target as Node | null
   if (!target) return
   if (triggerRef.value?.contains(target) || tooltipRef.value?.contains(target)) return
@@ -65,8 +103,8 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
-  if (props.trigger !== 'click') return
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && show.value) {
+    if (isInside(tooltipRef.value, document.activeElement)) triggerRef.value?.focus()
     closeTooltip()
   }
 }
@@ -78,13 +116,25 @@ function onViewportChange() {
 
 function updatePosition() {
   const el = triggerRef.value
-  if (!el) return
+  const tooltip = tooltipRef.value
+  if (!show.value || !el || !tooltip) return
   const rect = el.getBoundingClientRect()
-  tooltipStyle.value = {
-    top: `${rect.top + window.scrollY}px`,
-    left: `${rect.left + rect.width / 2 + window.scrollX}px`,
-  }
+  const { width, height } = tooltip.getBoundingClientRect()
+  const padding = 8
+  const gap = 8
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth
+  const viewportHeight = window.innerHeight
+  const preferredLeft = viewportWidth < 768 ? rect.right - width : rect.left + rect.width / 2 - width / 2
+  const left = Math.max(padding, Math.min(preferredLeft, viewportWidth - width - padding))
+  below.value = rect.top - height - gap < padding
+  const preferredTop = below.value ? rect.bottom + gap : rect.top - height - gap
+  const top = Math.max(padding, Math.min(preferredTop, viewportHeight - height - padding))
+  tooltipStyle.value = { top: `${top}px`, left: `${left}px` }
+  arrowLeft.value = `${Math.max(8, Math.min(rect.left + rect.width / 2 - left, width - 8))}px`
+  positioned.value = true
 }
+
+useResizeObserver([triggerRef, tooltipRef], onViewportChange)
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick, true)
@@ -105,9 +155,20 @@ onBeforeUnmount(() => {
   <div
     ref="trigger"
     class="group relative ml-1 inline-flex items-center align-middle"
+    role="button"
+    tabindex="0"
+    :aria-label="content || 'Info'"
+    :aria-controls="tooltipId"
+    :aria-describedby="show ? tooltipId : undefined"
+    :aria-expanded="show"
+    @pointerenter="trackPointer"
+    @pointerdown="trackPointer"
     @mouseenter="onEnter"
     @mouseleave="onLeave"
     @click="onClick"
+    @focusin="onFocusIn"
+    @focusout="onFocusOut"
+    @keydown="onTriggerKeydown"
   >
     <!-- Trigger Icon -->
     <slot name="trigger">
@@ -131,14 +192,17 @@ onBeforeUnmount(() => {
       <!-- before: 伪元素向下延伸一段透明区域，盖住提示框与触发图标之间的空隙，让指针能连续移入提示框。 -->
       <div
         ref="tooltip"
+        :id="tooltipId"
         v-show="show"
         role="tooltip"
         :class="[
-          'fixed z-[99999] -translate-x-1/2 -translate-y-full rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-white shadow-xl ring-1 ring-white/10 selection:bg-primary-200 selection:text-gray-900 before:absolute before:inset-x-0 before:top-full before:h-3 dark:bg-gray-800 dark:selection:bg-primary-200 dark:selection:text-gray-900',
+          'fixed z-[99999] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] whitespace-normal break-words rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-white shadow-xl ring-1 ring-white/10 selection:bg-primary-200 selection:text-gray-900 before:absolute before:inset-x-0 before:h-3 dark:bg-gray-800 dark:selection:bg-primary-200 dark:selection:text-gray-900',
           props.widthClass,
+          below ? 'before:bottom-full' : 'before:top-full',
         ]"
-        :style="{ top: `calc(${tooltipStyle.top} - 8px)`, left: tooltipStyle.left }"
+        :style="{ ...tooltipStyle, visibility: positioned ? 'visible' : 'hidden' }"
         @mouseleave="onTooltipLeave"
+        @focusout="onFocusOut"
       >
         <button
           v-if="props.trigger === 'click'"
@@ -151,8 +215,8 @@ onBeforeUnmount(() => {
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
-        <slot>{{ content }}</slot>
-        <div class="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 bg-gray-900 dark:bg-gray-800"></div>
+        <div class="max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]" tabindex="0"><slot>{{ content }}</slot></div>
+        <div class="absolute h-2 w-2 -translate-x-1/2 rotate-45 bg-gray-900 dark:bg-gray-800" :class="below ? '-top-1' : '-bottom-1'" :style="{ left: arrowLeft }"></div>
       </div>
     </Teleport>
   </div>

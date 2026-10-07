@@ -17,9 +17,26 @@ type admissionGroupBinding struct {
 }
 
 type admissionMembership struct {
-	Mode     string                  `json:"mode,omitempty"`
-	Target   *admissionGroupBinding  `json:"target,omitempty"`
-	Original []admissionGroupBinding `json:"original,omitempty"`
+	Mode           string                  `json:"mode,omitempty"`
+	Target         *admissionGroupBinding  `json:"target,omitempty"`
+	Original       []admissionGroupBinding `json:"original,omitempty"`
+	Captured       bool                    `json:"captured,omitempty"`
+	Prechecked     bool                    `json:"prechecked,omitempty"`
+	Before         []admissionGroupBinding `json:"before,omitempty"`
+	Added          []admissionGroupBinding `json:"added,omitempty"`
+	Removed        []admissionGroupBinding `json:"removed,omitempty"`
+	Source         *admissionGroupBinding  `json:"source,omitempty"`
+	After          []admissionGroupBinding `json:"after,omitempty"`
+	RoutingPending bool                    `json:"routing_pending,omitempty"`
+	// ContinuousChecking marks a lease owned by the post-admission checker.
+	// It is persisted with membership so an expired lease can be safely reclaimed
+	// without confusing it with an initial qualification attempt.
+	ContinuousChecking bool `json:"continuous_checking,omitempty"`
+	ContinuousAttempts int  `json:"continuous_attempts,omitempty"`
+}
+
+func (m admissionMembership) ownsBindings() bool {
+	return m.Target != nil || len(m.Added) > 0 || len(m.Removed) > 0
 }
 
 type admissionCandidate struct {
@@ -31,7 +48,7 @@ type admissionCandidate struct {
 	Membership    admissionMembership
 }
 
-const admissionCandidateColumns = `account_id,generation,status,consecutive_passes,attempts,reason,
+const admissionCandidateColumns = `account_id,rule_id,generation,status,consecutive_passes,attempts,reason,
 	last_checked_at,next_check_at,qualified_at,admitted_at,updated_at,lease,lease_revision,lease_until,membership`
 
 func admissionCandidates(ctx context.Context, tx sqlExecutor, suffix string, args ...any) ([]*admissionCandidate, error) {
@@ -54,7 +71,7 @@ func admissionCandidates(ctx context.Context, tx sqlExecutor, suffix string, arg
 func scanAdmissionCandidate(rows *sql.Rows) (*admissionCandidate, error) {
 	item := &admissionCandidate{}
 	var raw []byte
-	err := rows.Scan(&item.AccountID, &item.Generation, &item.Status, &item.ConsecutivePasses, &item.Attempts, &item.Reason,
+	err := rows.Scan(&item.AccountID, &item.RuleID, &item.Generation, &item.Status, &item.ConsecutivePasses, &item.Attempts, &item.Reason,
 		&item.LastCheckedAt, &item.NextCheckAt, &item.QualifiedAt, &item.AdmittedAt, &item.UpdatedAt,
 		&item.Lease, &item.LeaseRevision, &item.LeaseUntil, &raw)
 	if err != nil {
@@ -74,10 +91,10 @@ func saveAdmissionCandidate(ctx context.Context, tx *sql.Tx, candidate *admissio
 	_, err = tx.ExecContext(ctx, `UPDATE quality_admission_candidates SET generation=$2,status=$3,
 		consecutive_passes=$4,attempts=$5,reason=$6,last_checked_at=$7,next_check_at=$8,
 		qualified_at=$9,admitted_at=$10,lease=$11,lease_revision=$12,lease_until=$13,membership=$14::jsonb,
-		updated_at=NOW() WHERE account_id=$1`, candidate.AccountID, candidate.Generation, candidate.Status,
+		updated_at=NOW() WHERE account_id=$1 AND rule_id=$15`, candidate.AccountID, candidate.Generation, candidate.Status,
 		candidate.ConsecutivePasses, candidate.Attempts, candidate.Reason, candidate.LastCheckedAt,
 		candidate.NextCheckAt, candidate.QualifiedAt, candidate.AdmittedAt, candidate.Lease,
-		candidate.LeaseRevision, candidate.LeaseUntil, string(raw))
+		candidate.LeaseRevision, candidate.LeaseUntil, string(raw), candidate.RuleID)
 	return err
 }
 

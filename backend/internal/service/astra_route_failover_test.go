@@ -67,15 +67,20 @@ func TestAstraSchedulingRouteRefreshesExpiredTargetBeforeDisabling(t *testing.T)
 
 type astraRouteFailoverProvider struct {
 	HTTPUpstream
-	snapshots   []AstraGatewayRuntime
+	snapshots    []AstraGatewayRuntime
 	prepareCalls int
 }
 
 func (p *astraRouteFailoverProvider) AstraGatewaySnapshot(context.Context) AstraGatewayRuntime {
-	if len(p.snapshots) == 0 { return AstraGatewayRuntime{} }
+	if len(p.snapshots) == 0 {
+		return AstraGatewayRuntime{}
+	}
 	s := p.snapshots[0]
 	p.snapshots = p.snapshots[1:]
 	return s
 }
-func (p *astraRouteFailoverProvider) PrepareAstraGateway(context.Context) error { p.prepareCalls++; return nil }
+func (p *astraRouteFailoverProvider) PrepareAstraGateway(context.Context) error {
+	p.prepareCalls++
+	return nil
+}
 func (p *astraRouteFailoverProvider) SetAstraGatewayPreparer(func(context.Context, int64) error) {}

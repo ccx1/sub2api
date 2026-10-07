@@ -16,13 +16,23 @@ func (r *qualityAdmissionRepository) Reconcile(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	policy, err := readAdmissionPolicy(ctx, tx, true)
+	if err = lockAdmissionRules(ctx, tx); err != nil {
+		return err
+	}
+	rules, err := readAdmissionRules(ctx, tx, `AND config->'enabled'='true'::jsonb ORDER BY id`)
 	if err != nil {
 		return err
 	}
-	if !policy.Enabled {
-		return tx.Commit()
+	for i := range rules {
+		if err = reconcileAdmissionRule(ctx, tx, &rules[i]); err != nil {
+			return err
+		}
 	}
+	return tx.Commit()
+}
+
+func reconcileAdmissionRule(ctx context.Context, tx *sql.Tx, policy *service.QualityAdmissionPolicy) error {
+	var err error
 	if err = discoverAdmissionAccounts(ctx, tx, policy); err != nil {
 		return err
 	}
@@ -38,11 +48,11 @@ func (r *qualityAdmissionRepository) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func reconcileAdmissionMembers(ctx context.Context, tx *sql.Tx, policy *service.QualityAdmissionPolicy, group *service.Group) error {
-	members, err := admissionCandidates(ctx, tx, `WHERE status='admitted' ORDER BY admitted_at DESC,account_id DESC`)
+	members, err := admissionCandidates(ctx, tx, `WHERE rule_id=$1 AND status='admitted' ORDER BY admitted_at DESC,account_id DESC`, policy.ID)
 	if err != nil {
 		return err
 	}
@@ -67,7 +77,14 @@ func reconcileAdmissionMembers(ctx context.Context, tx *sql.Tx, policy *service.
 			continue
 		}
 		status, reason := "", ""
-		if group == nil || !admissionGroupAllowsAccount(account, group, policy) {
+		eligible := false
+		if group != nil {
+			eligible, err = admissionGroupEligible(ctx, tx, account, group, policy)
+			if err != nil {
+				return err
+			}
+		}
+		if !eligible {
 			status, reason = "ineligible", "账号或目标组不可用，退出后重新检测"
 			candidate.ConsecutivePasses, candidate.Attempts, candidate.QualifiedAt = 0, 0, nil
 			next := time.Now().Add(time.Duration(policy.IntervalSeconds) * time.Second)
@@ -98,7 +115,7 @@ func reconcileAdmissionMembers(ctx context.Context, tx *sql.Tx, policy *service.
 }
 
 func fillAdmissionVacancies(ctx context.Context, tx *sql.Tx, policy *service.QualityAdmissionPolicy, group *service.Group) error {
-	candidates, err := admissionCandidates(ctx, tx, `WHERE status='standby' ORDER BY qualified_at,account_id`)
+	candidates, err := admissionCandidates(ctx, tx, `WHERE rule_id=$1 AND status='standby' ORDER BY qualified_at,account_id`, policy.ID)
 	if err != nil {
 		return err
 	}
@@ -107,6 +124,20 @@ func fillAdmissionVacancies(ctx context.Context, tx *sql.Tx, policy *service.Qua
 		return err
 	}
 	for _, candidate := range candidates {
+		account, err := lockAdmissionAccount(ctx, tx, candidate.AccountID)
+		if err != nil {
+			return err
+		}
+		present, err := prepareAdmissionCandidate(ctx, tx, candidate, account, policy)
+		if err != nil {
+			return err
+		}
+		if !present {
+			if err = saveAdmissionCandidate(ctx, tx, candidate); err != nil {
+				return err
+			}
+			continue
+		}
 		if candidate.QualifiedAt == nil || time.Since(*candidate.QualifiedAt) > time.Duration(policy.StandbyTTLSeconds)*time.Second {
 			resetAdmissionQualification(candidate, "候补资格过期，重新检测")
 			if err = saveAdmissionCandidate(ctx, tx, candidate); err != nil {
@@ -121,11 +152,11 @@ func fillAdmissionVacancies(ctx context.Context, tx *sql.Tx, policy *service.Qua
 			}
 			continue
 		}
-		account, err := lockAdmissionAccount(ctx, tx, candidate.AccountID)
+		eligible, err := admissionGroupEligible(ctx, tx, account, group, policy)
 		if err != nil {
 			return err
 		}
-		if !admissionGroupAllowsAccount(account, group, policy) {
+		if !eligible {
 			resetAdmissionQualification(candidate, "账号暂不符合入组条件，等待恢复后重新检测")
 			candidate.Status = "ineligible"
 			if err = saveAdmissionCandidate(ctx, tx, candidate); err != nil {

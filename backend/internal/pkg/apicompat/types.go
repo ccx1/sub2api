@@ -7,6 +7,7 @@ package apicompat
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // ---------------------------------------------------------------------------
@@ -688,6 +689,7 @@ type ChatCompletionsRequest struct {
 	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
 	ToolChoice          json.RawMessage    `json:"tool_choice,omitempty"`
 	ReasoningEffort     string             `json:"reasoning_effort,omitempty"` // "low" | "medium" | "high" | "xhigh"
+	Reasoning           *ChatReasoning     `json:"reasoning,omitempty"`
 	ServiceTier         string             `json:"service_tier,omitempty"`
 	Stop                json.RawMessage    `json:"stop,omitempty"` // string or []string
 	ResponseFormat      json.RawMessage    `json:"response_format,omitempty"`
@@ -695,6 +697,20 @@ type ChatCompletionsRequest struct {
 	// Legacy function calling (deprecated but still supported)
 	Functions    []ChatFunction  `json:"functions,omitempty"`
 	FunctionCall json.RawMessage `json:"function_call,omitempty"`
+}
+
+type ChatReasoning struct {
+	Effort string `json:"effort,omitempty"`
+}
+
+func (r *ChatCompletionsRequest) EffectiveReasoningEffort() string {
+	if r == nil {
+		return ""
+	}
+	if r.Reasoning != nil && strings.TrimSpace(r.Reasoning.Effort) != "" {
+		return strings.TrimSpace(r.Reasoning.Effort)
+	}
+	return strings.TrimSpace(r.ReasoningEffort)
 }
 
 // ChatStreamOptions configures streaming behavior.

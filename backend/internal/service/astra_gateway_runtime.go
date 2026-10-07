@@ -95,6 +95,9 @@ func (s *AccountTestService) prepareAstraGatewaySource(ctx context.Context, id i
 	if err != nil || account == nil || !account.IsOpenAIOAuthLike() || account.Status != StatusActive {
 		return errors.New("source_account_unavailable")
 	}
+	if s.cfg.AstraRouting(ctx).CookiePool.RotateNodes && (openAICodexStateProbeUnsupportedReason(account, "gpt-6-astra", false) != "" || account.IsPrismBrowserEnabledForModel("gpt-6-astra")) {
+		return errors.New("source_probe_unsupported")
+	}
 	question := astraQuestion{Prompt: "Reply with OK only."}
 	_, err = s.runAstraQuestionHTTP(WithAstraSourceAcquisition(ctx), id, question)
 	return err
@@ -288,7 +291,7 @@ func (s *AccountTestService) verifyAstraGatewayTarget(ctx context.Context, id in
 		return errors.New("account_unavailable")
 	}
 	s.openaiGatewayService.applyOpenAICodexTicketHarvestIdentity(req.Header, account, "gpt-6-astra")
-	if err := ResolveRandomProxyFromSource(ctx, account, s.accountRepo); err != nil {
+	if err := s.resolveAstraTargetProbeProxy(ctx, account); err != nil {
 		return err
 	}
 	req = withAccountRegionalEgress(req, account)
@@ -403,6 +406,9 @@ func (s *AccountTestService) runAstraQuestionHTTP(ctx context.Context, id int64,
 	err = s.TestPelicanAccountConnection(c, id, "gpt-6-astra", q.Prompt, "medium")
 	output, msg := parseTestSSEOutput(w.Body.String())
 	if err != nil || msg != "" {
+		if reason := astraSourceTestFailureReason(err, msg); reason != "" {
+			return "", errors.New(reason)
+		}
 		for _, code := range []string{"astra_rotation_cooling", "astra_rotation_unavailable", "astra_rotation_use_once", "astra_rotation_no_nodes", "astra_rotation_node_unavailable", "astra_rotation_exhausted", "target_probe_degraded", "target_route_changed", "target_probe_failed", "target_validation_in_progress", "preparation_in_progress", "source_probe_cooldown", "no_qualified_source_route", "configuration_changed"} {
 			if strings.Contains(msg, code) || (err != nil && strings.Contains(err.Error(), code)) {
 				answer := ""

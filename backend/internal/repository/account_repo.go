@@ -250,6 +250,10 @@ func (r *accountRepository) CreateWithAccountGroups(ctx context.Context, account
 	for i := range groups {
 		groupIDs = append(groupIDs, groups[i].GroupID)
 	}
+	admission, err := fenceAccountAdmission(ctx, txClient, account, groupIDs)
+	if err != nil {
+		return err
+	}
 	if err := lockLiveGroups(ctx, txClient, groupIDs); err != nil {
 		return err
 	}
@@ -277,6 +281,9 @@ func (r *accountRepository) CreateWithAccountGroups(ctx context.Context, account
 	}
 	account.GroupIDs = groupIDs
 	account.AccountGroups = append([]service.AccountGroup(nil), groups...)
+	if err := persistAdmissionPrecheckCandidate(ctx, txClient, account.ID, admission); err != nil {
+		return err
+	}
 	if err := enqueueSchedulerOutbox(ctx, txClient, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(groupIDs)); err != nil {
 		return err
 	}
