@@ -34,6 +34,11 @@ function readBlobAsText(blob: Blob): Promise<string> {
   })
 }
 
+function tomlSection(config: string | undefined, section: string): string[] {
+  return (config?.split(`[${section}]`)[1]?.split(/\n\s*\[/)[0] || '')
+    .split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
+}
+
 describe('UseKeyModal', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -417,7 +422,7 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('image_generation')
     expect(configToml).not.toContain('supports_websockets')
     expect(configToml).not.toContain('responses_websockets_v2')
-    expect(configToml).toContain('[features]\ngoals = true')
+    expect(tomlSection(configToml, 'features')).toEqual(expect.arrayContaining(['api_key_model_discovery = true', 'goals = true']))
     expect(configToml).toContain('model_catalog_url = "https://example.com/v1/models"')
     expect(configToml).not.toContain('model_catalog_json')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
@@ -504,6 +509,15 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('image_generation')
     expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).not.toContain('auth.json')
+    await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
+    const fileConfig = wrapper.findAll('pre code').map(code => code.text())
+      .find(content => content.includes('model_provider = "OpenAI"'))
+    expect(fileConfig).not.toContain('api_key_model_discovery')
+    expect(fileConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(fileConfig).toContain('experimental_bearer_token = "sk-test"')
+    expect(fileConfig).toContain('requires_openai_auth = false')
+    expect(tomlSection(fileConfig, 'features')).toContain('goals = true')
+    expect(fileConfig).not.toContain('responses_websockets_v2')
 
     const restartNotice = wrapper.get('[data-testid="codex-api-key-restart-notice"]')
     expect(restartNotice.text()).toContain(
@@ -565,7 +579,7 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
-    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
+    expect(tomlSection(configToml, 'features')).toEqual(expect.arrayContaining(['api_key_model_discovery = true', 'responses_websockets_v2 = true', 'goals = true']))
     expect(configToml).toContain('model_catalog_url = "https://example.com/v1/models"')
     expect(configToml).not.toContain('model_catalog_json')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
@@ -615,7 +629,7 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
-    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
+    expect(tomlSection(configToml, 'features')).toEqual(expect.arrayContaining(['api_key_model_discovery = true', 'responses_websockets_v2 = true', 'goals = true']))
     expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).not.toContain('auth.json')
   })
@@ -869,6 +883,7 @@ describe('UseKeyModal', () => {
     expect(unixConfig).toContain('[model_providers.sub2api]\nname = "Sub2API Composite"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
     expect(unixConfig).not.toContain('model_catalog_json')
     expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
+    expect(tomlSection(unixConfig, 'features')).toContain('api_key_model_discovery = true')
     expect(fetchMock).not.toHaveBeenCalled()
 
     await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
@@ -893,6 +908,7 @@ describe('UseKeyModal', () => {
     expect(loadedUnixConfig).not.toContain('model = "gpt-5.5"')
     expect(loadedUnixConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
     expect(loadedUnixConfig).not.toContain('model_catalog_url')
+    expect(loadedUnixConfig).not.toContain('api_key_model_discovery')
 
     const downloadButton = wrapper.findAll('button').find((button) =>
       button.text().includes('keys.useKeyModal.codexModelCatalog.download')
@@ -914,6 +930,7 @@ describe('UseKeyModal', () => {
     // Codex does not expand %userprofile% in config.toml; it only expands ~/.
     expect(windowsConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
     expect(windowsConfig).not.toContain('%userprofile%')
+    expect(windowsConfig).not.toContain('api_key_model_discovery')
     expect(wrapper.get('[data-testid="codex-model-catalog"]').text())
       .toContain('%userprofile%\\.codex\\codex-models.json')
   })
@@ -948,13 +965,22 @@ describe('UseKeyModal', () => {
       await nextTick()
 
       expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
-      const config = wrapper.findAll('pre code')
-        .map((code) => code.text())
-        .find((content) => content.includes('[model_providers.sub2api]'))
-      expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
-      expect(config).not.toContain('model_catalog_json')
-      expect(config).toContain('base_url = "https://example.com/v1"')
-      expect(config).toContain('wire_api = "responses"')
+      for (const os of ['macOS / Linux', 'Windows']) {
+        await wrapper.findAll('button').find(button => button.text().trim() === os)!.trigger('click')
+        const getConfig = () => wrapper.findAll('pre code').map(code => code.text())
+          .find(content => content.includes('[model_providers.sub2api]'))
+        const config = getConfig()
+        expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
+        expect(config).not.toContain('model_catalog_json')
+        expect(config).toContain('base_url = "https://example.com/v1"')
+        expect(config).toContain('wire_api = "responses"')
+        expect(tomlSection(config, 'features')).toContain('api_key_model_discovery = true')
+        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
+        expect(getConfig()).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+        expect(getConfig()).not.toContain('api_key_model_discovery')
+        expect(getConfig()).not.toContain('model_catalog_url')
+        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('remote')
+      }
     }
   )
 
@@ -1038,6 +1064,7 @@ describe('UseKeyModal', () => {
         expect(configToml).toContain('[model_providers.OpenAI]\nname = "OpenAI"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
         expect(configToml).not.toContain('model_catalog_json')
         expect(configToml).toContain('requires_openai_auth = true')
+        expect(tomlSection(configToml, 'features')).toContain('api_key_model_discovery = true')
         expect(configToml).not.toContain('client_version')
         expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
 
@@ -1047,6 +1074,8 @@ describe('UseKeyModal', () => {
           .find((content) => content.includes('model_provider = "OpenAI"'))!
         expect(fileConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
         expect(fileConfig).not.toContain('model_catalog_url')
+        expect(fileConfig).not.toContain('api_key_model_discovery')
+        expect(tomlSection(fileConfig, 'features')).toContain('goals = true')
         expect(fileConfig.indexOf('model_catalog_json')).toBeLessThan(fileConfig.indexOf('[model_providers.OpenAI]'))
         await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('remote')
       }

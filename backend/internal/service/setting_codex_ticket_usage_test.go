@@ -92,7 +92,6 @@ func TestCodexTicketUsageSettingsValidation(t *testing.T) {
 		{mode: "oldest"},
 		{mode: config.CodexTicketUsageAged},
 		{mode: config.CodexTicketUsageAged, age: -1},
-		{mode: config.CodexTicketUsageAged, age: cfg.HistoricalTicketValiditySeconds},
 		{mode: config.CodexTicketUsageAged, age: config.MaxCodexTicketMinAgeSeconds + 1},
 	}
 	for _, tc := range invalid {
@@ -115,8 +114,19 @@ func TestCodexTicketUsageSettingsValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, config.CodexTicketUsageImmediate, stored.UsageMode)
 
-	next.UsageMode, next.MinTicketAgeSeconds = config.CodexTicketUsageAged, 7*86400
-	stored, err = svc.UpdateCodexTicketSettings(ctx, next)
-	require.NoError(t, err)
-	require.Equal(t, 7*86400, stored.MinTicketAgeSeconds)
+	// 沉淀期按采集时间计算，使用有效期从首次使用起算，两者独立。
+	for _, age := range []int{1, 7 * 86400, cfg.HistoricalTicketValiditySeconds,
+		cfg.HistoricalTicketValiditySeconds + 1, config.MaxCodexTicketMinAgeSeconds} {
+		next.UsageMode, next.MinTicketAgeSeconds = config.CodexTicketUsageAged, age
+		writes := repo.writes
+		stored, err = svc.UpdateCodexTicketSettings(ctx, next)
+		require.NoError(t, err, age)
+		require.Equal(t, age, stored.MinTicketAgeSeconds)
+		require.Equal(t, cfg.HistoricalTicketValiditySeconds, stored.HistoricalTicketValiditySeconds)
+		require.Greater(t, repo.writes, writes)
+		reloaded, readErr := NewSettingService(repo, svc.cfg).GetCodexTicketSettings(ctx)
+		require.NoError(t, readErr)
+		require.Equal(t, age, reloaded.MinTicketAgeSeconds)
+		require.Equal(t, cfg.HistoricalTicketValiditySeconds, reloaded.HistoricalTicketValiditySeconds)
+	}
 }

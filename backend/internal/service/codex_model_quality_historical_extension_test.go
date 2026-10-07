@@ -113,6 +113,8 @@ func TestHistoricalQualityExpiredTicketCannotExtend(t *testing.T) {
 	job.ticket.HistoricalExtendedExpiresAt = time.Now().Add(-time.Second)
 	job.ticket.OriginCapturedAt = time.Now().Add(-10 * time.Minute)
 	job.ticket.CapturedAt = job.ticket.OriginCapturedAt
+	job.ticket.HistoricalUsedAt = job.ticket.OriginCapturedAt
+	require.True(t, job.ticket.historicalExpires(job.config).Before(time.Now()), "首次使用窗口和延长期均已到期")
 	s.openaiCodexTickets.Store(openAICodexTicketKey(job.account.ID, job.ticket.Model), job.ticket)
 	require.False(t, s.persistHistoricalQualityExtension(job, job.ticket.historicalExpires(job.config), true))
 	require.Equal(t, 0, repo.writes)

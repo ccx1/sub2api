@@ -76,12 +76,17 @@ func TestCodexTicketQueueCanceledManualReleasesAutomatic(t *testing.T) {
 }
 
 func TestCodexTicketHarvestIntervalHonorsShortRejectionPolicy(t *testing.T) {
-	protection := config.DefaultCodexTicketProtection()
-	protection.Enabled = true
-	protection.RejectionRetryIntervalSeconds = 3
-	protection.RejectionRetryCooldownSeconds = 15
-	svc := ticketTestService(t, config.OpenAICodexTicketConfig{HarvestProbeIntervalSeconds: 60, Protection: &protection}, nil)
-	require.Equal(t, 3*time.Second, svc.codexTicketHarvestInterval(context.Background()))
-	protection.Enabled = false
-	require.Equal(t, 3*time.Second, svc.codexTicketHarvestInterval(context.Background()))
+	for _, enabled := range []bool{true, false} {
+		for _, interval := range []int{60, 3} {
+			protection := config.DefaultCodexTicketProtection()
+			protection.Enabled = enabled
+			protection.RejectionRetryIntervalSeconds = 3
+			protection.RejectionRetryCooldownSeconds = 15
+			svc := ticketTestService(t, config.OpenAICodexTicketConfig{
+				HarvestProbeIntervalSeconds: interval, Protection: &protection,
+			}, nil)
+			require.Equal(t, time.Duration(interval)*time.Second, svc.codexTicketHarvestInterval(context.Background()),
+				"管理员采集间隔独立于拒收重试，protection enabled=%v", enabled)
+		}
+	}
 }
