@@ -833,6 +833,10 @@ func registerUserAttributeRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 }
 
 func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	if h.Admin.QualityAdmission != nil {
+		admin.GET("/quality-admission", h.Admin.QualityAdmission.Get)
+		admin.PUT("/quality-admission", h.Admin.QualityAdmission.Update)
+	}
 	admin.GET("/account-ops/config", h.Admin.AccountOps.GetConfig)
 	admin.PUT("/account-ops/config", h.Admin.AccountOps.SaveConfig)
 	admin.GET("/account-ops/alerts", h.Admin.AccountOps.List)

@@ -6,7 +6,10 @@
           <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('admin.astraGateway.policyTitle') }}</h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.astraGateway.policyDescription') }}</p>
         </div>
-        <RouterLink to="/admin/codex-ticket-settings" class="btn btn-secondary">{{ t('codexTicketSettings.title') }}</RouterLink>
+        <div class="flex flex-wrap gap-2">
+          <RouterLink to="/admin/account-quality?tab=admission" class="btn btn-secondary">{{ t('qualityAdmission.title') }}</RouterLink>
+          <RouterLink to="/admin/codex-ticket-settings" class="btn btn-secondary">{{ t('codexTicketSettings.title') }}</RouterLink>
+        </div>
       </header>
       <HarvestGatewayBorrowPanel />
     </div>

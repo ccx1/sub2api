@@ -7,6 +7,14 @@ import scheduledTests from '@/api/admin/scheduledTests'
 import { listQualityPlans, listQualityOperations } from '@/api/admin/accountQuality'
 import { useAccountQualityStore } from '@/stores/accountQuality'
 import type { ScheduledTestPlan } from '@/types'
+const routeMocks = vi.hoisted(() => ({ route: { query: {} as Record<string, string | undefined> }, replace: vi.fn() }))
+vi.mock('vue-router', async original => {
+  const { reactive } = await import('vue')
+  routeMocks.route = reactive(routeMocks.route)
+  routeMocks.replace.mockImplementation(async (location: { query: Record<string, string | undefined> }) => { routeMocks.route.query = location.query })
+  return { ...await original<typeof import('vue-router')>(), useRoute: () => routeMocks.route, useRouter: () => ({ replace: routeMocks.replace }) }
+})
+vi.mock('@/components/admin/QualityAdmissionPanel.vue', () => ({ default: { template: '<section data-testid="admission-panel" />' } }))
 vi.mock('@/components/admin/operations/SmartOpsNav.vue', () => ({ default: { template: '<nav />' } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1, role: 'admin' } }) }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
@@ -17,6 +25,27 @@ vi.mock('@/api/admin/accounts', () => ({ list: vi.fn().mockResolvedValue({ items
 vi.mock('@/api/admin/groups', () => ({ getModelAllowlistCandidates: vi.fn().mockResolvedValue(["test-judge"]), getAllIncludingInactive: vi.fn().mockResolvedValue([{ id: 21, name: 'Quality pool', status:'active' }]) }))
 const mountView = () => mount(AccountQualityView, { global: { plugins: [createPinia()], stubs: { Teleport: true, AppLayout: { template: '<main><slot /></main>' } } } })
 describe('quality operations', () => {
+  beforeEach(() => { routeMocks.route.query = {} })
+  it('opens the admission deep link without loading ordinary quality rules', async () => {
+    routeMocks.route.query = { tab: 'admission' }
+    const wrapper = mountView(); await flushPromises()
+    expect(wrapper.find('[data-testid="admission-panel"]').exists()).toBe(true)
+    expect(listQualityPlans).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="quality-regular-tab"]').trigger('click'); await flushPromises()
+    expect(routeMocks.replace).toHaveBeenCalledWith({ query: { tab: undefined } })
+    expect(listQualityPlans).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="admission-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('keeps the normal workspace as default and preserves other query filters when switching tabs', async () => {
+    routeMocks.route.query = { account: '3' }
+    const wrapper = mountView(); await flushPromises()
+    expect(wrapper.find('[data-testid="admission-panel"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="quality-admission-tab"]').trigger('click'); await flushPromises()
+    expect(routeMocks.replace).toHaveBeenCalledWith({ query: { account: '3', tab: 'admission' } })
+    expect(wrapper.find('[data-testid="admission-panel"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
   it('creates a multi-model cooldown rule with an explicitly enabled upstream trigger', async () => {
     const wrapper = mountView(); await flushPromises()
     const vm = wrapper.vm as any

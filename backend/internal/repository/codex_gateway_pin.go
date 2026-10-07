@@ -55,6 +55,9 @@ func (s *codexGatewayPinUpstream) Do(req *http.Request, proxy string, accountID 
 }
 
 func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, accountID int64, concurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	if req != nil && service.IsNativeQualityProbe(req.Context()) {
+		return s.delegate.DoWithTLS(req, proxy, accountID, concurrency, profile)
+	}
 	source := slices.Contains(s.config.SourceAccountIDs, accountID)
 	target := slices.Contains(s.config.TargetAccountIDs, accountID)
 	if !s.config.Enabled || (!source && !target) || !codexGatewayPinRequest(req) || !codexGatewayPinAstra(req) {

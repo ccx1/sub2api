@@ -92,6 +92,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // grokOAuth
 		nil, // openAIGateway
 		nil, // scheduledTestRunner
+		nil, // qualityAdmission
 		nil, // accountOps
 		nil, // accountTokenGuard
 		nil, // backupSvc

@@ -156,7 +156,7 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 			err = &randomProxyReportedTransportError{err}
 		}
 	}()
-	if s.pluginManager != nil {
+	if s.pluginManager != nil && !IsNativeQualityProbe(request.Context()) {
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		if handled {
 			return response, err

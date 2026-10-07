@@ -1,7 +1,13 @@
 <template>
   <AppLayout>
-    <div class="quality-workspace">
+    <div class="quality-workspace" :class="{ 'quality-workspace--admission': admissionTab }">
       <SmartOpsNav />
+      <nav class="quality-tabs" :aria-label="t('qualityOps.workspaceTitle')">
+        <button data-testid="quality-regular-tab" :aria-current="!admissionTab ? 'page' : undefined" :class="{ selected: !admissionTab }" @click="selectTab(false)">{{ t('qualityAdmission.regularTab') }}</button>
+        <button data-testid="quality-admission-tab" :aria-current="admissionTab ? 'page' : undefined" :class="{ selected: admissionTab }" @click="selectTab(true)">{{ t('qualityAdmission.tab') }}</button>
+      </nav>
+      <QualityAdmissionPanel v-if="admissionTab" />
+      <template v-else>
       <div class="workspace-heading">
         <div><p class="workspace-eyebrow">{{ t('qualityOps.workspaceLabel') }}</p><h2>{{ t('qualityOps.workspaceTitle') }}</h2><p class="workspace-subtitle">{{ t('qualityOps.workspaceHint') }}</p></div>
         <div class="heading-actions"><span class="updated-label" aria-live="polite">{{ store.updatedAt ? t('qualityOps.updatedAt', { time: clock(store.updatedAt) }) : t('qualityOps.loading') }}</span><button class="btn btn-secondary" :disabled="refreshing" @click="load"><Icon name="refresh" size="sm" :class="{ 'animate-spin': refreshing }" />{{ t('qualityOps.refresh') }}</button><button class="btn btn-primary" @click="newPlan"><Icon name="plus" size="sm" />{{ t('qualityOps.create') }}</button></div>
@@ -61,6 +67,7 @@
           <footer class="operations-footer"><span>{{ t('qualityOps.showingLoaded', { shown: filteredOperations.length, loaded: operations.length }) }}</span><button v-if="store.cursor" :disabled="store.moreLoading || store.operationsLoading" @click="moreOperations">{{ store.moreLoading ? t('qualityOps.loading') : t('qualityOps.loadMore') }}<Icon name="arrowDown" size="xs" /></button><span v-else>{{ t('qualityOps.loadedEnd') }}</span></footer>
         </section>
       </div>
+      </template>
     </div>
 
     <!-- Existing rule editor moves into a focused drawer instead of shifting both lists. -->
@@ -195,9 +202,11 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SmartOpsNav from '@/components/admin/operations/SmartOpsNav.vue'
+import QualityAdmissionPanel from '@/components/admin/QualityAdmissionPanel.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAccountQualityStore } from '@/stores/accountQuality'
 import { useAuthStore } from '@/stores/auth'
@@ -210,6 +219,11 @@ import { buildQualityRulePatch, qualityRuleFields, type QualityRuleField } from 
 import type { AccountListItem, ScheduledTestPlan, ScheduledTestResult, QualityPolicy, PelicanTestConfig } from '@/types'
 
 const { t, te } = useI18n()
+const route = useRoute(), router = useRouter()
+const admissionTab = computed(() => route.query.tab === 'admission')
+function selectTab(admission: boolean) {
+  void router.replace({ query: { ...route.query, tab: admission ? 'admission' : undefined } })
+}
 const store = useAccountQualityStore(), auth = useAuthStore()
 const { plans, groups, operations } = storeToRefs(store)
 const groupNames = computed(() => Object.fromEntries(groups.value.map(g => [g.id, g.name])))
@@ -603,14 +617,19 @@ function retryDetails() {
 function navigateOperation(offset: number) { const next = filteredOperations.value[operationIndex.value + offset]; if (next) void operationDetails(next) }
 watch(() => identity(), () => { error.value = notice.value = ''; closeDetails(); showForm.value = false; discardPrompt.value = false; deleteTargets.value = []; deleteError.value = deleteProgress.value = ''; accounts.value = []; selectedRuleIds.value = []; bulkRuleIds.value = []; bulkEditing.value = false; accountRequest++; judgeModelsRequest++ })
 onMounted(() => {
-  void load()
-  poll = setInterval(() => { if (document.visibilityState === 'visible' && !refreshing.value) { void store.refreshRules(); void store.refreshOperations() } }, 30_000)
+  if (!admissionTab.value) void load()
+  poll = setInterval(() => { if (!admissionTab.value && document.visibilityState === 'visible' && !refreshing.value) { void store.refreshRules(); void store.refreshOperations() } }, 30_000)
 })
+watch(admissionTab, selected => { if (!selected) void load() })
 onBeforeUnmount(() => { alive = false; accountSelectionRequest++; detailRequest++; answerRequest++; accountRequest++; judgeModelsRequest++; if (poll) clearInterval(poll); loadedAnswers.clear() })
 </script>
 
 <style scoped>
 .quality-workspace { height: calc(100dvh - 8rem - 1px); min-height: 34rem; @apply flex w-full min-w-0 flex-col gap-4 text-gray-900 dark:text-gray-100; }
+.quality-workspace--admission { height: auto; min-height: 0; }
+.quality-tabs { @apply flex flex-wrap gap-1 border-b border-gray-200 pb-2 dark:border-dark-700; }
+.quality-tabs button { @apply rounded-lg px-4 py-2 text-sm text-gray-500 dark:text-gray-400; }
+.quality-tabs button.selected { @apply bg-primary-50 font-medium text-primary-700 dark:bg-primary-950/40 dark:text-primary-300; }
 .quality-workspace > :not(.workspace-columns) { flex-shrink: 0; }
 .quality-workspace > nav { margin-bottom: 0; max-width: 100%; }
 .workspace-heading { @apply flex flex-wrap items-center justify-between gap-4; }

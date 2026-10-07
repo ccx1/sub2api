@@ -1,4 +1,5 @@
 import qualityOps from './qualityOps'
+import qualityAdmission from './qualityAdmission'
 import accountOps from './accountOps'
 import tokenGuard from './tokenGuard'
 import landing from './landing'
@@ -21,6 +22,7 @@ import requestTiming from './requestTiming'
 
 export default {
   qualityOps,
+  qualityAdmission,
   accountOps,
   tokenGuard,
   requestTiming,
