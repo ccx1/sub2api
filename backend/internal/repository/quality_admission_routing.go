@@ -95,7 +95,7 @@ func routeAdmissionFailure(ctx context.Context, tx *sql.Tx, c *admissionCandidat
 	}
 	if p.FailureMode == "group" {
 		desired = admissionBindingsForIDs(current, []int64{p.FailureGroupID}, a.Priority, p.SourceGroupID)
-	} else if a.Shared && !c.Membership.Prechecked {
+	} else if a.Shared && !c.Membership.Prechecked && !service.ExclusiveAccountSelected(a.Account) {
 		ids, err := admissionSharedOriginalGroups(ctx, tx, a, p)
 		if err != nil {
 			return err
@@ -109,6 +109,7 @@ func routeAdmissionFailure(ctx context.Context, tx *sql.Tx, c *admissionCandidat
 	if p.MembershipMode == "append" {
 		desired = mergeAdmissionBindings(admissionWithoutSource(current, p.SourceGroupID), desired)
 	}
+	desired = preserveAdmissionPrivate(a, current, desired)
 	failurePolicy := *p
 	failurePolicy.ModelID = ""
 	if err = validateAdmissionDestinations(ctx, tx, a, &failurePolicy, desired); err != nil {
@@ -153,6 +154,13 @@ func validateAdmissionDestinations(ctx context.Context, tx *sql.Tx, a *admission
 		return infraerrors.BadRequest("QUALITY_ADMISSION_GROUP", "共享账号最多关联50个分组")
 	}
 	for _, binding := range bindings {
+		private, err := validateAdmissionPrivateBinding(ctx, tx, a, binding.GroupID)
+		if err != nil {
+			return err
+		}
+		if private {
+			continue
+		}
 		copy := *p
 		copy.TargetGroupID = binding.GroupID
 		if binding.GroupID != p.TargetGroupID {

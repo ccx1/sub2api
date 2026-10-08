@@ -27,14 +27,15 @@ func resolveAstraRoutingAccounts(ctx context.Context, exec sqlExecutor, value co
 		mode     string
 		groups   []int64
 		accounts *[]int64
+		source   bool
 	}{
-		{selection.SourceSelection, selection.SourceGroupIDs, &value.CookiePool.SourceAccountIDs},
-		{selection.TargetSelection, selection.TargetGroupIDs, &value.CookiePool.TargetAccountIDs},
+		{selection.SourceSelection, selection.SourceGroupIDs, &value.CookiePool.SourceAccountIDs, true},
+		{selection.TargetSelection, selection.TargetGroupIDs, &value.CookiePool.TargetAccountIDs, false},
 	} {
 		if side.mode != "groups" {
 			continue
 		}
-		ids, err := astraGroupAccountIDs(ctx, exec, side.groups)
+		ids, err := astraGroupAccountIDs(ctx, exec, side.groups, side.source)
 		if err != nil {
 			return config.AstraStoredSettings(value), err
 		}
@@ -50,18 +51,21 @@ func resolveAstraRoutingAccounts(ctx context.Context, exec sqlExecutor, value co
 	return resolved, nil
 }
 
-func astraGroupAccountIDs(ctx context.Context, exec sqlExecutor, groupIDs []int64) ([]int64, error) {
+func astraGroupAccountIDs(ctx context.Context, exec sqlExecutor, groupIDs []int64, source ...bool) ([]int64, error) {
 	if err := astraValidateLiveSelectionGroups(ctx, exec, groupIDs); err != nil {
 		return nil, err
 	}
-	rows, err := exec.QueryContext(ctx, `/* astra_group_accounts */
+	query := `/* astra_group_accounts */
  SELECT DISTINCT a.id FROM accounts a
  JOIN account_groups ag ON ag.account_id=a.id
  JOIN groups g ON g.id=ag.group_id
  WHERE ag.group_id=ANY($1) AND g.deleted_at IS NULL AND g.status='active' AND g.platform='openai'
  AND a.deleted_at IS NULL AND a.status='active' AND a.platform='openai' AND a.type='oauth'
- AND a.parent_account_id IS NULL AND (a.expires_at IS NULL OR a.expires_at>NOW())
- ORDER BY a.id`, pq.Array(groupIDs))
+ AND a.parent_account_id IS NULL AND (a.expires_at IS NULL OR a.expires_at>NOW())`
+	if len(source) > 0 && source[0] {
+		query += astraExclusiveDonorSQL
+	}
+	rows, err := exec.QueryContext(ctx, query+` ORDER BY a.id`, pq.Array(groupIDs))
 	if err != nil {
 		return nil, err
 	}

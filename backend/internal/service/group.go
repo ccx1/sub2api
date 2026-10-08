@@ -29,6 +29,7 @@ type Group struct {
 	PeakRateMultiplier         float64
 	IsExclusive                bool
 	IsSharedPool               bool
+	ExclusiveOwnerUserID       *int64
 	SecurityPolicyEnabled      bool
 	SecurityPolicyMode         string
 	SecurityPolicyEmailEnabled bool

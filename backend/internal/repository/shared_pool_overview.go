@@ -51,6 +51,9 @@ func (r *groupRepository) SharedPoolOverviewAccounts(ctx context.Context) ([]ser
 	accounts := make([]*service.Account, 0, len(rows))
 	for _, row := range rows {
 		acc := accountEntityToService(row)
+		if service.ExclusiveAccountSelected(acc) {
+			continue
+		}
 		if row.Edges.Proxy != nil {
 			acc.Proxy = proxyEntityToService(row.Edges.Proxy)
 		}

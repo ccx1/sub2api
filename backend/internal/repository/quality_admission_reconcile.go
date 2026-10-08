@@ -19,6 +19,9 @@ func (r *qualityAdmissionRepository) Reconcile(ctx context.Context) error {
 	if err = lockAdmissionRules(ctx, tx); err != nil {
 		return err
 	}
+	if err = discoverExclusiveAdmission(ctx, tx); err != nil {
+		return err
+	}
 	rules, err := readAdmissionRules(ctx, tx, `AND config->'enabled'='true'::jsonb ORDER BY id`)
 	if err != nil {
 		return err

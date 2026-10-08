@@ -70,6 +70,7 @@ var ProviderSet = wire.NewSet(
 	NewGroupRepositoryWithProxyHealth,
 	NewAdminGroupRepositoryWithProxyHealth,
 	NewSharedPoolRepository,
+	NewExclusiveHostingRepository,
 	NewSharedPoolEarningsRepository,
 	NewSharedPoolAutoTransferRepository,
 	NewCompositeModelRouteRepository,

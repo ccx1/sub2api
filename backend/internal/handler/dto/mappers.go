@@ -193,6 +193,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		RateMultiplier:                  g.RateMultiplier,
 		IsExclusive:                     g.IsExclusive,
 		IsSharedPool:                    g.IsSharedPool,
+		ExclusiveOwnerUserID:            g.ExclusiveOwnerUserID,
 		Status:                          g.Status,
 		SubscriptionType:                g.SubscriptionType,
 		DailyLimitUSD:                   g.DailyLimitUSD,

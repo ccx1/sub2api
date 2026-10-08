@@ -17,7 +17,7 @@ const accountProtectionEnabledSQL = "COALESCE(extra -> 'anti_degradation' = 'tru
 func preserveProtectionExtraSQL(ctx context.Context, expression string) string {
 	expression = preserveAccountProxyRegionExtraSQL(ctx, expression)
 	expression = preserveCodexTicketProxyExtraSQL(expression)
-	sharedKeys := "ARRAY['shared_pool_owner_id','shared_pool_enabled','shared_pool_admin_disabled','shared_pool_dispatch_consent','shared_pool_settlement_multiplier','shared_pool_subscription_tier']::text[]"
+	sharedKeys := "ARRAY['shared_pool_owner_id','shared_pool_enabled','shared_pool_admin_disabled','shared_pool_dispatch_consent','shared_pool_settlement_multiplier','shared_pool_subscription_tier','exclusive_mode','exclusive_active','exclusive_expires_at','exclusive_group_id','exclusive_with_proxy']::text[]"
 	expression = "((" + expression + ") - " + sharedKeys + ") || COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(COALESCE(extra,'{}'::jsonb)) WHERE key = ANY(" + sharedKeys + ")), '{}'::jsonb)"
 	expression = "((" + expression + ") - 'random_proxy_last_used') || CASE WHEN extra ? 'random_proxy_last_used' THEN jsonb_build_object('random_proxy_last_used', extra -> 'random_proxy_last_used') ELSE '{}'::jsonb END"
 	if service.ProtectionManagedWrite(ctx) {

@@ -49,7 +49,7 @@ func (s *OpenAIGatewayService) ListPluginAccounts(ctx context.Context, scope Plu
 		}
 		for i := range accounts {
 			account := accounts[i]
-			if account.IsShadow() {
+			if account.IsShadow() || ExclusiveAccountSelected(&account) {
 				continue
 			}
 			// Defense-in-depth: the contract exposes only active accounts (paused
@@ -138,7 +138,7 @@ func (s *OpenAIGatewayService) ResolvePluginOutboundIdentity(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	if account == nil || account.IsShadow() {
+	if account == nil || account.IsShadow() || ExclusiveAccountSelected(account) {
 		return nil, nil
 	}
 	// Scope is the authoritative permission boundary: refuse any account the

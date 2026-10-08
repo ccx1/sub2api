@@ -105,7 +105,7 @@ func (s *QualityAdmissionService) validateGroup(ctx context.Context, id int64, m
 	if g == nil || !g.IsActive() || g.SubscriptionType == SubscriptionTypeSubscription {
 		return admissionInvalid("请选择有效的非订阅分组")
 	}
-	if target && (g.Platform != PlatformOpenAI || g.SubscriptionType != SubscriptionTypeStandard) {
+	if target && (g.Platform != PlatformOpenAI || g.SubscriptionType != SubscriptionTypeStandard || g.ExclusiveOwnerUserID != nil) {
 		return admissionInvalid("分流分组必须是 OpenAI 标准计费分组")
 	}
 	if err := ValidateSharedPoolGroup(g); err != nil {
@@ -135,10 +135,10 @@ func qualityAdmissionAccountReason(a *Account, p QualityAdmissionPolicy) string 
 	if !QualityAdmissionSupportsNativeProbe(a, p.ModelID) {
 		return qualityAdmissionNativeProbeReason(a, p.ModelID)
 	}
-	if !a.IsSchedulable() || a.ExpiresAt != nil && !time.Now().Before(*a.ExpiresAt) {
+	if !qualityAdmissionSchedulable(a) || a.ExpiresAt != nil && !time.Now().Before(*a.ExpiresAt) {
 		return "account_unavailable"
 	}
-	if _, shared := a.Extra[SharedPoolOwnerKey]; shared && !SharedPoolDispatchConsented(a) {
+	if !qualityAdmissionSharingAuthorized(a) {
 		return "shared_dispatch_not_authorized"
 	}
 	return ""

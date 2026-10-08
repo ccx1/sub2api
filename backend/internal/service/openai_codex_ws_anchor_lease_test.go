@@ -33,8 +33,8 @@ func TestCodexWSAnchorPrewarmRetainsRequiredLeaseAfterPolicyDisable(t *testing.T
 	require.True(t, validator.required, "background prewarm cannot drop the original borrowing requirement")
 	require.Len(t, validator.routes, 1)
 	require.NoError(t, s.validateAstraWSHandshakeRoute(t.Context(), account.ID, &codexWSAnchorTurn{}, true))
-	require.NoError(t, s.validateAstraWSHandshakeRoute(t.Context(), account.ID, anchor, false))
-	require.Len(t, validator.routes, 1, "ordinary and donor handshakes remain unchanged")
+	require.ErrorIs(t, s.validateAstraWSHandshakeRoute(t.Context(), account.ID, anchor, false), ErrAstraProxyLeaseChanged)
+	require.Len(t, validator.routes, 2, "旧非轮换借票握手也必须校验来源资格")
 }
 
 func TestCodexWSAnchorRetainsCookieAndValidatesPinnedContinuation(t *testing.T) {
@@ -72,8 +72,8 @@ func TestCodexWSAnchorLeaseValidationSkipsDonorsAndFirstTurns(t *testing.T) {
 		require.NoError(t, s.validateAstraPinnedWSRoute(t.Context(), account.ID, anchor))
 	}
 	s.cfg.Gateway.CodexGatewayPin.RotateNodes = false
-	require.NoError(t, s.validateAstraPinnedWSRoute(t.Context(), account.ID, &codexWSAnchorTurn{connID: "legacy", cookie: "legacy-cookie"}))
-	require.Empty(t, validator.routes)
+	require.ErrorIs(t, s.validateAstraPinnedWSRoute(t.Context(), account.ID, &codexWSAnchorTurn{connID: "legacy", cookie: "legacy-cookie"}), ErrAstraProxyLeaseChanged)
+	require.Len(t, validator.routes, 1)
 }
 
 type astraWSEgressDialer struct {

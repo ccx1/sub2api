@@ -14,8 +14,8 @@ func (s *astraRoutingUpstream) ValidateAstraGatewayPinnedRoute(ctx context.Conte
 	if service.AstraBorrowingRequiredFromContext(ctx) && (pool == nil || !pool.config.RotateNodes || !containsTarget(pool.config.TargetAccountIDs, pinned.AccountID)) {
 		return service.ErrAstraProxyLeaseChanged
 	}
-	if pool == nil || !pool.config.RotateNodes || !containsTarget(pool.config.TargetAccountIDs, pinned.AccountID) {
-		return nil
+	if pool == nil || !containsTarget(pool.config.TargetAccountIDs, pinned.AccountID) {
+		return service.ErrAstraProxyLeaseChanged
 	}
 	pool.targetMu.Lock()
 	check, checked := pool.targetChecks[pinned.AccountID]
@@ -26,7 +26,10 @@ func (s *astraRoutingUpstream) ValidateAstraGatewayPinnedRoute(ctx context.Conte
 	if !checked || !exists || !check.passed || !time.Now().Before(check.expires) || !time.Now().Before(route.expires) || route.cookie.Value != pinned.Cookie || route.proxy != pinned.ProxyURL || check.cookieFingerprint != sha256.Sum256([]byte(pinned.Cookie)) || check.node.Identity != route.node.Identity {
 		return service.ErrAstraProxyLeaseChanged
 	}
-	if s.proxyResolver == nil || s.proxyResolver.ValidateAstraSourceProxy(ctx, &route.node, pinned.AccountID) != nil {
+	if err := pool.validateDonor(ctx, check.sourceID); err != nil {
+		return err
+	}
+	if pool.config.RotateNodes && (s.proxyResolver == nil || s.proxyResolver.ValidateAstraSourceProxy(ctx, &route.node, pinned.AccountID) != nil) {
 		return service.ErrAstraProxyLeaseChanged
 	}
 	return nil

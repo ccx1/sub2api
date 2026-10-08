@@ -13,9 +13,10 @@ func ProvideSharedPoolHandler(pool *service.SharedPoolService, earnings service.
 	keys *service.APIKeyService, billing *service.BillingCacheService, tests *service.AccountTestService,
 	oauth *SharedPoolOAuthHandler, usage *service.AccountUsageService, quota *service.OpenAIQuotaService,
 	recoverer *service.RateLimitService, cfg *config.Config, settings *service.SettingService,
-	autoTransfer *service.SharedPoolAutoTransferService) *SharedPoolHandler {
+	autoTransfer *service.SharedPoolAutoTransferService, exclusive *service.ExclusiveHostingService) *SharedPoolHandler {
 	h := NewSharedPoolHandler(pool, earnings, keys, billing, tests, oauth, usage, quota, recoverer, cfg, settings)
 	h.autoTransfer = autoTransfer
+	h.exclusive = exclusive
 	return h
 }
 

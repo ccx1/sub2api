@@ -93,6 +93,13 @@ func sharedPoolDispatchGroupCompatible(group *Group, account *Account) bool {
 		group.Platform != account.Platform || group.Platform == PlatformComposite {
 		return false
 	}
+	if ExclusiveAccountSelected(account) {
+		return group.ExclusiveOwnerUserID != nil && ExclusiveAccountActive(account) &&
+			*group.ExclusiveOwnerUserID == sharedPoolBillingOwnerID(account.Extra[SharedPoolOwnerKey])
+	}
+	if group.ExclusiveOwnerUserID != nil {
+		return false
+	}
 	if SharedPoolDispatchConsented(account) {
 		return true
 	}

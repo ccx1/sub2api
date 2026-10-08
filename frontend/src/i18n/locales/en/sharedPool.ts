@@ -1,4 +1,6 @@
+import exclusive from './exclusive'
 export default {
+  exclusive,
   resourceOverview: 'Shared account resources', overviewHint: 'Account counts and status by platform and subscription tier. Each account is counted once, including accounts that are temporarily unavailable for dispatch.',
   schedulableTotal: 'Schedulable / total accounts', overviewCountHint: 'Accounts are deduplicated across all group assignments.',
   participatingTotal: 'Participating / available / total accounts', participatingConcurrency: 'Current shared use / participating capacity',

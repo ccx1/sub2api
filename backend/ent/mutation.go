@@ -22347,6 +22347,8 @@ type GroupMutation struct {
 	addpeak_rate_multiplier                 *float64
 	is_exclusive                            *bool
 	is_shared_pool                          *bool
+	exclusive_owner_user_id                 *int64
+	addexclusive_owner_user_id              *int64
 	security_policy_enabled                 *bool
 	security_policy_mode                    *string
 	security_policy_email_enabled           *bool
@@ -23052,6 +23054,76 @@ func (m *GroupMutation) OldIsSharedPool(ctx context.Context) (v bool, err error)
 // ResetIsSharedPool resets all changes to the "is_shared_pool" field.
 func (m *GroupMutation) ResetIsSharedPool() {
 	m.is_shared_pool = nil
+}
+
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (m *GroupMutation) SetExclusiveOwnerUserID(i int64) {
+	m.exclusive_owner_user_id = &i
+	m.addexclusive_owner_user_id = nil
+}
+
+// ExclusiveOwnerUserID returns the value of the "exclusive_owner_user_id" field in the mutation.
+func (m *GroupMutation) ExclusiveOwnerUserID() (r int64, exists bool) {
+	v := m.exclusive_owner_user_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExclusiveOwnerUserID returns the old "exclusive_owner_user_id" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldExclusiveOwnerUserID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExclusiveOwnerUserID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExclusiveOwnerUserID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExclusiveOwnerUserID: %w", err)
+	}
+	return oldValue.ExclusiveOwnerUserID, nil
+}
+
+// AddExclusiveOwnerUserID adds i to the "exclusive_owner_user_id" field.
+func (m *GroupMutation) AddExclusiveOwnerUserID(i int64) {
+	if m.addexclusive_owner_user_id != nil {
+		*m.addexclusive_owner_user_id += i
+	} else {
+		m.addexclusive_owner_user_id = &i
+	}
+}
+
+// AddedExclusiveOwnerUserID returns the value that was added to the "exclusive_owner_user_id" field in this mutation.
+func (m *GroupMutation) AddedExclusiveOwnerUserID() (r int64, exists bool) {
+	v := m.addexclusive_owner_user_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (m *GroupMutation) ClearExclusiveOwnerUserID() {
+	m.exclusive_owner_user_id = nil
+	m.addexclusive_owner_user_id = nil
+	m.clearedFields[group.FieldExclusiveOwnerUserID] = struct{}{}
+}
+
+// ExclusiveOwnerUserIDCleared returns if the "exclusive_owner_user_id" field was cleared in this mutation.
+func (m *GroupMutation) ExclusiveOwnerUserIDCleared() bool {
+	_, ok := m.clearedFields[group.FieldExclusiveOwnerUserID]
+	return ok
+}
+
+// ResetExclusiveOwnerUserID resets all changes to the "exclusive_owner_user_id" field.
+func (m *GroupMutation) ResetExclusiveOwnerUserID() {
+	m.exclusive_owner_user_id = nil
+	m.addexclusive_owner_user_id = nil
+	delete(m.clearedFields, group.FieldExclusiveOwnerUserID)
 }
 
 // SetSecurityPolicyEnabled sets the "security_policy_enabled" field.
@@ -26358,7 +26430,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 71)
+	fields := make([]string, 0, 72)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26394,6 +26466,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.is_shared_pool != nil {
 		fields = append(fields, group.FieldIsSharedPool)
+	}
+	if m.exclusive_owner_user_id != nil {
+		fields = append(fields, group.FieldExclusiveOwnerUserID)
 	}
 	if m.security_policy_enabled != nil {
 		fields = append(fields, group.FieldSecurityPolicyEnabled)
@@ -26604,6 +26679,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.IsExclusive()
 	case group.FieldIsSharedPool:
 		return m.IsSharedPool()
+	case group.FieldExclusiveOwnerUserID:
+		return m.ExclusiveOwnerUserID()
 	case group.FieldSecurityPolicyEnabled:
 		return m.SecurityPolicyEnabled()
 	case group.FieldSecurityPolicyMode:
@@ -26755,6 +26832,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldIsExclusive(ctx)
 	case group.FieldIsSharedPool:
 		return m.OldIsSharedPool(ctx)
+	case group.FieldExclusiveOwnerUserID:
+		return m.OldExclusiveOwnerUserID(ctx)
 	case group.FieldSecurityPolicyEnabled:
 		return m.OldSecurityPolicyEnabled(ctx)
 	case group.FieldSecurityPolicyMode:
@@ -26965,6 +27044,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetIsSharedPool(v)
+		return nil
+	case group.FieldExclusiveOwnerUserID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExclusiveOwnerUserID(v)
 		return nil
 	case group.FieldSecurityPolicyEnabled:
 		v, ok := value.(bool)
@@ -27393,6 +27479,9 @@ func (m *GroupMutation) AddedFields() []string {
 	if m.addpeak_rate_multiplier != nil {
 		fields = append(fields, group.FieldPeakRateMultiplier)
 	}
+	if m.addexclusive_owner_user_id != nil {
+		fields = append(fields, group.FieldExclusiveOwnerUserID)
+	}
 	if m.adddaily_limit_usd != nil {
 		fields = append(fields, group.FieldDailyLimitUsd)
 	}
@@ -27480,6 +27569,8 @@ func (m *GroupMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedRateMultiplier()
 	case group.FieldPeakRateMultiplier:
 		return m.AddedPeakRateMultiplier()
+	case group.FieldExclusiveOwnerUserID:
+		return m.AddedExclusiveOwnerUserID()
 	case group.FieldDailyLimitUsd:
 		return m.AddedDailyLimitUsd()
 	case group.FieldWeeklyLimitUsd:
@@ -27552,6 +27643,13 @@ func (m *GroupMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddPeakRateMultiplier(v)
+		return nil
+	case group.FieldExclusiveOwnerUserID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddExclusiveOwnerUserID(v)
 		return nil
 	case group.FieldDailyLimitUsd:
 		v, ok := value.(float64)
@@ -27742,6 +27840,9 @@ func (m *GroupMutation) ClearedFields() []string {
 	if m.FieldCleared(group.FieldDescription) {
 		fields = append(fields, group.FieldDescription)
 	}
+	if m.FieldCleared(group.FieldExclusiveOwnerUserID) {
+		fields = append(fields, group.FieldExclusiveOwnerUserID)
+	}
 	if m.FieldCleared(group.FieldDuplicateOperationID) {
 		fields = append(fields, group.FieldDuplicateOperationID)
 	}
@@ -27821,6 +27922,9 @@ func (m *GroupMutation) ClearField(name string) error {
 		return nil
 	case group.FieldDescription:
 		m.ClearDescription()
+		return nil
+	case group.FieldExclusiveOwnerUserID:
+		m.ClearExclusiveOwnerUserID()
 		return nil
 	case group.FieldDuplicateOperationID:
 		m.ClearDuplicateOperationID()
@@ -27925,6 +28029,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldIsSharedPool:
 		m.ResetIsSharedPool()
+		return nil
+	case group.FieldExclusiveOwnerUserID:
+		m.ResetExclusiveOwnerUserID()
 		return nil
 	case group.FieldSecurityPolicyEnabled:
 		m.ResetSecurityPolicyEnabled()

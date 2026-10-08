@@ -67,6 +67,9 @@ func (Group) Fields() []ent.Field {
 			Default(false),
 		field.Bool("is_shared_pool").
 			Default(false),
+		field.Int64("exclusive_owner_user_id").
+			Optional().Nillable().
+			Comment("独享私有组的所有者；不等同于普通专属分组"),
 		// security_policy_enabled: 分组安全策略总开关，默认关闭。
 		field.Bool("security_policy_enabled").
 			Default(false).

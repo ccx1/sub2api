@@ -390,6 +390,9 @@ func isOpenAICompatibleAccountEligibleForRequestBeforeProfit(ctx context.Context
 
 func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Context, account *Account, groupID *int64, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability) string {
 	platform = NormalizeOpenAICompatiblePlatform(platform)
+	if !ExclusiveBusinessCandidateAllowed(ctx, account) {
+		return "exclusive_owner_required"
+	}
 	if account == nil {
 		return "account_nil"
 	}

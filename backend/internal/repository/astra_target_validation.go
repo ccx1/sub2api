@@ -77,6 +77,9 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 		proxy = route.proxy
 	}
 	identityProxy := proxy
+	if err := pool.validateDonor(req.Context(), sourceID); err != nil {
+		return nil, zero, proxy, release, err
+	}
 	if pool.config.RotateNodes {
 		if route.node.ID == "" {
 			return nil, zero, proxy, release, errors.New("astra_rotation_node_unavailable")
@@ -128,6 +131,9 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 
 	if s.current(req.Context()) != pool {
 		return nil, key, proxy, release, errors.New("configuration_changed")
+	}
+	if err := pool.validateDonor(req.Context(), sourceID); err != nil {
+		return nil, key, proxy, release, err
 	}
 	current, currentID := pool.currentCookie(req.URL.Path, time.Now())
 	if current == nil || current.Value != cookie.Value || currentID != sourceID {

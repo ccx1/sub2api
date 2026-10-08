@@ -243,6 +243,10 @@ func (s *BatchImageCleanupService) callProviderCleanup(ctx context.Context, job 
 	if err != nil {
 		return err
 	}
+	ctx, account, err = batchImagePrepareOutbound(ctx, job, account, s.AccountResolver)
+	if err != nil {
+		return err
+	}
 	if err := provider.Cleanup(ctx, job, account, target); err != nil {
 		if cleanupErrorIsNotFound(err) {
 			return nil

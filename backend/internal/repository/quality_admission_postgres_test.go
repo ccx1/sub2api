@@ -92,7 +92,7 @@ CREATE TABLE accounts (
 CREATE TABLE groups (
  id BIGINT PRIMARY KEY,platform TEXT NOT NULL DEFAULT 'openai',status TEXT NOT NULL DEFAULT 'active',subscription_type TEXT NOT NULL DEFAULT 'standard',
  is_exclusive BOOLEAN NOT NULL DEFAULT FALSE,is_shared_pool BOOLEAN NOT NULL DEFAULT FALSE,require_oauth_only BOOLEAN NOT NULL DEFAULT FALSE,
- require_privacy_set BOOLEAN NOT NULL DEFAULT FALSE,model_allowlist JSONB NOT NULL DEFAULT '{}',deleted_at TIMESTAMPTZ);
+ require_privacy_set BOOLEAN NOT NULL DEFAULT FALSE,model_allowlist JSONB NOT NULL DEFAULT '{}',deleted_at TIMESTAMPTZ,exclusive_owner_user_id BIGINT);
 INSERT INTO groups(id) VALUES(1),(2),(3);
 CREATE TABLE account_groups (
  account_id BIGINT NOT NULL REFERENCES accounts(id),group_id BIGINT NOT NULL REFERENCES groups(id),priority INTEGER NOT NULL DEFAULT 50,
@@ -100,7 +100,12 @@ CREATE TABLE account_groups (
 CREATE TABLE shared_pool_accounts (
  account_id BIGINT PRIMARY KEY REFERENCES accounts(id),owner_user_id BIGINT NOT NULL DEFAULT 1,
  enabled BOOLEAN NOT NULL DEFAULT TRUE,admin_disabled BOOLEAN NOT NULL DEFAULT FALSE,assigned BOOLEAN NOT NULL DEFAULT TRUE,
+ exclusive_mode BOOLEAN NOT NULL DEFAULT FALSE,upstream_identity TEXT,upstream_identity_source TEXT,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE TABLE exclusive_account_grants(account_id BIGINT PRIMARY KEY,owner_user_id BIGINT NOT NULL,group_id BIGINT NOT NULL,
+ upstream_identity TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,revoked_at TIMESTAMPTZ,finalized_at TIMESTAMPTZ);
+CREATE TABLE exclusive_hosting_settings(id SMALLINT PRIMARY KEY,config JSONB NOT NULL);
+INSERT INTO exclusive_hosting_settings(id,config) VALUES(1,'{"enabled":true,"quality_rule_ids":{}}');
 CREATE TABLE scheduler_outbox (
  id BIGSERIAL PRIMARY KEY,event_type TEXT NOT NULL,account_id BIGINT,group_id BIGINT,payload JSONB,dedup_key TEXT);
 CREATE UNIQUE INDEX admission_outbox_dedup ON scheduler_outbox(dedup_key) WHERE dedup_key IS NOT NULL;`

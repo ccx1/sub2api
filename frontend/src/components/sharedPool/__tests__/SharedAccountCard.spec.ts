@@ -23,6 +23,26 @@ function render(busy = false) {
 }
 
 describe('shared account card controls', () => {
+  it.each([true, false])('keeps future entitlement locked when its private group is disabled and API active is %s', async active => {
+    const wrapper = render()
+    await wrapper.setProps({ exclusiveEnabled: true, account: { ...account, enabled: false, exclusive: { selected: true, active, expires_at: '2099-01-01T00:00:00Z', with_proxy: true, borrow_ready: false, usable: false, private_group_active: false } } })
+    expect(wrapper.text()).toContain('sharedPool.exclusive.active')
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.expired')
+    expect(wrapper.get('[data-test="exclusive-group-unavailable"]').text()).toBe('sharedPool.exclusive.groupUnavailable')
+    expect(wrapper.find('[data-test="activate-exclusive"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="switch-exclusive"]').exists()).toBe(false)
+  })
+  it('keeps owner access visible after failed quality and separates borrowing from sharing', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ exclusiveEnabled: true, account: { ...account, enabled: false, dispatch_consent: false, exclusive: { selected: true, active: true, with_proxy: true, borrow_ready: false, quality_status: 'failed', group_id: 9 } } })
+    expect(wrapper.text()).toContain('sharedPool.exclusive.active')
+    expect(wrapper.text()).toContain('sharedPool.exclusive.ownerAccess')
+    expect(wrapper.text()).toContain('sharedPool.exclusive.borrowNotReady')
+    expect(wrapper.find('a[href="/keys"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="authorize-dispatch"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="switch-exclusive"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="account-settlement"]').exists()).toBe(false)
+  })
   it('hides assigned group names and assignment wording from the owner while preserving administrator access', async () => {
     const wrapper = render()
     expect(wrapper.find('[data-test="account-groups"]').exists()).toBe(false)

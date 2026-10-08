@@ -10,10 +10,10 @@ import (
 )
 
 func (r *accountRepository) PrepareQualityAdmission(ctx context.Context, account *service.Account) error {
-	if account == nil || !account.IsOpenAIOAuth() || account.IsShadow() || !service.SharedPoolSharingAllowed(account) {
+	if account == nil || !account.IsOpenAIOAuth() || account.IsShadow() || (!service.QualityAdmissionExclusiveActive(account) && !service.SharedPoolSharingAllowed(account)) {
 		return nil
 	}
-	if _, shared := account.Extra[service.SharedPoolOwnerKey]; shared && !service.SharedPoolDispatchConsented(account) {
+	if _, shared := account.Extra[service.SharedPoolOwnerKey]; shared && !service.QualityAdmissionExclusiveActive(account) && !service.SharedPoolDispatchConsented(account) {
 		return nil
 	}
 	rules, err := initialAdmissionRules(ctx, r.sql)
@@ -34,6 +34,9 @@ func (r *accountRepository) PrepareQualityAdmission(ctx context.Context, account
 			RuleID: rule.ID, Generation: rule.Generation, OriginalGroupIDs: append([]int64(nil), account.GroupIDs...),
 		}
 		account.GroupIDs = []int64{rule.SourceGroupID}
+		if id := service.QualityAdmissionPrivateGroupID(account); id > 0 {
+			account.GroupIDs = append(account.GroupIDs, id)
+		}
 		return nil
 	}
 	return nil
@@ -73,7 +76,7 @@ func matchesInitialAdmission(rule service.QualityAdmissionPolicy, groups []int64
 
 func validateInitialAdmissionGroup(ctx context.Context, exec sqlExecutor, account *service.Account, rule service.QualityAdmissionPolicy) error {
 	rows, err := exec.QueryContext(ctx, `SELECT id,platform,status,subscription_type,is_exclusive,is_shared_pool,require_oauth_only
-		FROM groups WHERE id=$1 AND deleted_at IS NULL`, rule.SourceGroupID)
+		FROM groups WHERE id=$1 AND deleted_at IS NULL AND exclusive_owner_user_id IS NULL`, rule.SourceGroupID)
 	if err != nil {
 		return err
 	}
@@ -92,7 +95,7 @@ func validateInitialAdmissionGroup(ctx context.Context, exec sqlExecutor, accoun
 		return err
 	}
 	valid := group.Platform == account.Platform && group.IsActive() && group.SubscriptionType == service.SubscriptionTypeStandard && service.ValidateSharedPoolGroup(group) == nil
-	if _, shared := account.Extra[service.SharedPoolOwnerKey]; shared && valid {
+	if _, shared := account.Extra[service.SharedPoolOwnerKey]; shared && valid && !service.QualityAdmissionExclusiveActive(account) {
 		valid = sharedAccountDefaultGroupAllowed(group, account.Platform, account.Type, service.SharedPoolDispatchConsented(account))
 		if !valid {
 			valid, err = sharedAccountTierGroupAllowed(ctx, exec, account, group)

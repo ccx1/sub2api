@@ -39,22 +39,31 @@ func lockAdmissionAccount(ctx context.Context, tx *sql.Tx, accountID int64) (*ad
 	if a.Extra == nil {
 		a.Extra = map[string]any{}
 	}
-	var enabled, disabled bool
+	var enabled, disabled, exclusive bool
 	var ownerID int64
-	err = tx.QueryRowContext(ctx, `SELECT owner_user_id,enabled,admin_disabled FROM shared_pool_accounts WHERE account_id=$1 FOR UPDATE`, accountID).
-		Scan(&ownerID, &enabled, &disabled)
+	err = tx.QueryRowContext(ctx, `SELECT owner_user_id,enabled,admin_disabled,exclusive_mode FROM shared_pool_accounts WHERE account_id=$1 FOR UPDATE`, accountID).
+		Scan(&ownerID, &enabled, &disabled, &exclusive)
 	if err != nil && !admissionNoRows(err) {
 		return nil, err
 	}
 	a.Shared = err == nil
 	if a.Shared {
 		a.Extra[service.SharedPoolOwnerKey] = ownerID
+		a.Extra[service.ExclusiveModeKey] = exclusive
 		a.Extra[service.SharedPoolEnabledKey], a.Extra[service.SharedPoolAdminDisabledKey] = enabled, disabled
 		ownerActive, err := admissionOwnerActive(ctx, tx, ownerID)
 		if err != nil {
 			return nil, err
 		}
-		a.Authorized = ownerActive && enabled && !disabled && service.SharedPoolDispatchConsented(a.Account)
+		if a.Extra["exclusive_mode"] == true {
+			active, err := authorizeExclusiveAdmission(ctx, tx, a, ownerID)
+			if err != nil {
+				return nil, err
+			}
+			a.Authorized = ownerActive && !disabled && active
+		} else {
+			a.Authorized = ownerActive && enabled && !disabled && service.SharedPoolDispatchConsented(a.Account)
+		}
 	} else if _, registered := a.Extra[service.SharedPoolOwnerKey]; registered {
 		a.Authorized = false
 	}
@@ -80,7 +89,7 @@ func admissionTarget(ctx context.Context, tx *sql.Tx, policy *service.QualityAdm
 	g := &service.Group{}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT id,platform,status,subscription_type,is_exclusive,is_shared_pool,
-		require_oauth_only,require_privacy_set,model_allowlist FROM groups WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, policy.TargetGroupID).
+		require_oauth_only,require_privacy_set,model_allowlist FROM groups WHERE id=$1 AND deleted_at IS NULL AND exclusive_owner_user_id IS NULL FOR SHARE`, policy.TargetGroupID).
 		Scan(&g.ID, &g.Platform, &g.Status, &g.SubscriptionType, &g.IsExclusive, &g.IsSharedPool, &g.RequireOAuthOnly, &g.RequirePrivacySet, &raw)
 	if admissionNoRows(err) {
 		return nil, admissionInvalidGroup()
@@ -111,6 +120,9 @@ func admissionGroupCompatible(ctx context.Context, tx *sql.Tx, account *admissio
 	if !account.Shared {
 		return true, nil
 	}
+	if service.QualityAdmissionExclusiveActive(account.Account) {
+		return service.ValidateSharedPoolGroup(group) == nil, nil
+	}
 	if sharedAccountDefaultGroupAllowed(group, account.Platform, account.Type, service.SharedPoolDispatchConsented(account.Account)) {
 		return true, nil
 	}
@@ -135,8 +147,9 @@ func discoverAdmissionAccounts(ctx context.Context, tx *sql.Tx, policy *service.
 		LEFT JOIN users owner ON owner.id=s.owner_user_id
 		WHERE a.platform='openai' AND a.type='oauth' AND a.parent_account_id IS NULL
 		AND a.deleted_at IS NULL AND a.status='active'
-		AND (s.account_id IS NULL OR (s.enabled AND NOT s.admin_disabled AND owner.status='active'
-			AND owner.deleted_at IS NULL AND a.extra->'shared_pool_dispatch_consent'='true'::jsonb))
+		AND (s.account_id IS NULL OR (NOT s.admin_disabled AND owner.status='active'
+			AND owner.deleted_at IS NULL AND ((s.enabled AND a.extra->'shared_pool_dispatch_consent'='true'::jsonb)
+			OR s.exclusive_mode)))
 		AND (a.extra->'quality_admission_precheck'->>'rule_id' IS NULL OR
 			a.extra->'quality_admission_precheck'->>'rule_id'=($1::bigint)::text)
 		ON CONFLICT(account_id) DO NOTHING`, policy.ID, policy.Generation, policy.SourceGroupID)

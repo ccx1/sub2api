@@ -45,6 +45,60 @@ func TestBatchImagePublicService_SelectAccountPriority(t *testing.T) {
 	}
 }
 
+func TestBatchImagePublicService_ExclusiveSnapshotSkipsBalanceHold(t *testing.T) {
+	svc, repo, queue, gemini, _ := newTestBatchImagePublicService(true)
+	ownerID := int64(11)
+	groupID := int64(7)
+	svc.GroupRepo = &publicBatchImageGroupRepo{groups: map[int64]*Group{
+		groupID: {ID: groupID, Platform: PlatformGemini, Status: StatusActive, ExclusiveOwnerUserID: &ownerID, AllowBatchImageGeneration: true},
+	}}
+	account := testBatchImageMappedAccount(303, AccountTypeAPIKey, map[string]any{"gemini-2.5-flash-image": "gemini-2.5-flash-image"})
+	account.Extra = map[string]any{
+		SharedPoolOwnerKey: ownerID, ExclusiveModeKey: true, ExclusiveActiveKey: true,
+		ExclusiveGroupIDKey: groupID, ExclusiveExpiresAtKey: time.Now().Add(time.Hour).Format(time.RFC3339Nano),
+	}
+	accountRepo := svc.AccountRepo.(*publicBatchImageAccountRepo)
+	accountRepo.accounts = []Account{account}
+	accountRepo.states = map[int64]*ExclusiveAccountState{account.ID: {
+		AccountID: account.ID, OwnerUserID: ownerID, Active: true, Usable: true,
+		GroupID: groupID, EventID: 42, Version: 3,
+		Selected: true, OwnerActive: true, ProxyAllowed: true, UpstreamIdentity: "fixture-identity",
+		ExpiresAt: batchImageTestExpiry(),
+	}}
+	proxyID := int64(5)
+	accountRepo.accounts[0].ProxyID = &proxyID
+	accountRepo.accounts[0].Proxy = &Proxy{ID: proxyID, Protocol: "http", Host: "127.0.0.1", Port: 9999, Status: StatusActive}
+	svc.APIKeyRepo = &batchImageExclusiveKeyRepo{key: &APIKey{ID: 22, UserID: ownerID, GroupID: &groupID, Status: StatusActive}}
+
+	got, err := svc.Submit(context.Background(), BatchImageOwner{UserID: ownerID, APIKeyID: 22, GroupID: &groupID}, validBatchImageSubmitRequest(), "")
+	require.NoError(t, err)
+	require.Len(t, repo.jobs, 1)
+	job := repo.jobs[got.ID]
+	require.Equal(t, BatchImageBillingModeExclusive, job.BillingMode)
+	require.Equal(t, int64(42), job.ExclusiveEventID)
+	require.Equal(t, groupID, job.ExclusiveGroupID)
+	require.Equal(t, int64(3), job.ExclusiveGrantVersion)
+	require.NotNil(t, job.HoldAmount)
+	require.Zero(t, *job.HoldAmount)
+	require.Empty(t, svc.BillingRepo.(*fakeBatchImageBillingRepo).reserves)
+	require.Equal(t, []string{got.ID}, queue.enqueued)
+	require.Len(t, gemini.submits, 1)
+}
+
+func TestBatchImagePublicService_ExclusiveAccountCannotEnterPublicGroup(t *testing.T) {
+	svc, _, _, _, _ := newTestBatchImagePublicService(true)
+	groupID := int64(7)
+	svc.GroupRepo = &publicBatchImageGroupRepo{groups: map[int64]*Group{
+		groupID: {ID: groupID, Platform: PlatformGemini, Status: StatusActive, AllowBatchImageGeneration: true},
+	}}
+	ownerID := int64(11)
+	account := testBatchImageMappedAccount(303, AccountTypeAPIKey, map[string]any{"gemini-2.5-flash-image": "gemini-2.5-flash-image"})
+	account.Extra = map[string]any{SharedPoolOwnerKey: ownerID, ExclusiveModeKey: true, ExclusiveActiveKey: true}
+	svc.AccountRepo.(*publicBatchImageAccountRepo).accounts = []Account{account}
+	_, err := svc.Submit(context.Background(), BatchImageOwner{UserID: ownerID, APIKeyID: 22, GroupID: &groupID}, validBatchImageSubmitRequest(), "")
+	require.ErrorIs(t, err, ErrBatchImageNoAccountAvailable)
+}
+
 func TestBatchImagePublicService_Submit(t *testing.T) {
 	ctx := context.Background()
 
@@ -850,6 +904,7 @@ func requireBatchImagePublicJSONHasNoInternals(t *testing.T, body string) {
 
 type publicBatchImageAccountRepo struct {
 	accounts []Account
+	states   map[int64]*ExclusiveAccountState
 }
 
 func (r *publicBatchImageAccountRepo) GetByID(_ context.Context, id int64) (*Account, error) {
@@ -873,6 +928,13 @@ func (r *publicBatchImageAccountRepo) ListSchedulableByPlatform(_ context.Contex
 
 func (r *publicBatchImageAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx context.Context, _ int64, platform string) ([]Account, error) {
 	return r.ListSchedulableByPlatform(ctx, platform)
+}
+
+func (r *publicBatchImageAccountRepo) ExclusiveAccountState(_ context.Context, id int64) (*ExclusiveAccountState, error) {
+	if r != nil && r.states != nil {
+		return r.states[id], nil
+	}
+	return nil, nil
 }
 
 type publicBatchImageQueue struct {

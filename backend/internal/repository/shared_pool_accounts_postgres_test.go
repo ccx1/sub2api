@@ -62,7 +62,7 @@ func sharedAccountPostgresFixture(t *testing.T) sharedAccountPG {
 	// Ent 的 time.Now 默认只在客户端生效；补齐生产 001_init.sql 的数据库默认值。
 	_, err = db.Exec(`ALTER TABLE account_groups ALTER COLUMN created_at SET DEFAULT NOW()`)
 	require.NoError(t, err)
-	for _, name := range []string{"036_scheduler_outbox.sql", "152_scheduler_outbox_dedup_key.sql", "153_scheduler_outbox_pending_dedup_key_index_notx.sql", "250_shared_pool_accounts.sql", "251_shared_pool_earnings.sql", "252_shared_pool_subscription_groups.sql", "253_shared_pool_independent_settlement.sql", "255_shared_pool_settlement_tier_multipliers.sql", "256_shared_pool_default_priority.sql"} {
+	for _, name := range []string{"036_scheduler_outbox.sql", "066_add_scheduled_test_tables.sql", "152_scheduler_outbox_dedup_key.sql", "153_scheduler_outbox_pending_dedup_key_index_notx.sql", "250_shared_pool_accounts.sql", "251_shared_pool_earnings.sql", "252_shared_pool_subscription_groups.sql", "253_shared_pool_independent_settlement.sql", "255_shared_pool_settlement_tier_multipliers.sql", "256_shared_pool_default_priority.sql", "265_quality_admission.sql", "266_quality_admission_rules.sql", "267_quality_admission_continuous.sql", "268_exclusive_hosting.sql"} {
 		body, e := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		require.NoError(t, e)
 		_, e = db.Exec(string(body))

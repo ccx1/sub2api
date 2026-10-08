@@ -103,6 +103,7 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 		SetSortOrder(groupIn.SortOrder).
 		SetIsExclusive(groupIn.IsExclusive).
 		SetIsSharedPool(groupIn.IsSharedPool).
+		SetNillableExclusiveOwnerUserID(groupIn.ExclusiveOwnerUserID).
 		SetStatus(groupIn.Status).
 		SetSubscriptionType(groupIn.SubscriptionType).
 		SetNillableDailyLimitUsd(groupIn.DailyLimitUSD).
@@ -480,6 +481,12 @@ func (r *groupRepository) ListBindableWithFilters(ctx context.Context, params pa
 }
 
 func (r *groupRepository) listWithFiltersQuery(ctx context.Context, q *dbent.GroupQuery, params pagination.PaginationParams, platform, status, search string, isExclusive *bool) ([]service.Group, *pagination.PaginationResult, error) {
+	switch service.ExclusiveGroupKind(ctx) {
+	case "private":
+		q.Where(group.ExclusiveOwnerUserIDNotNil())
+	case "platform":
+		q.Where(group.ExclusiveOwnerUserIDIsNil())
+	}
 
 	if platform != "" {
 		q = q.Where(group.PlatformEQ(platform))

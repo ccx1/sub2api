@@ -204,10 +204,10 @@ func TestSharedPoolOverviewSerializationContainsOnlyPublicFields(t *testing.T) {
 	require.NoError(t, err)
 	var public map[string]any
 	require.NoError(t, json.Unmarshal(raw, &public))
-	require.Len(t, public, 14)
+	require.Len(t, public, 15)
 	for _, key := range []string{"total_accounts", "available_accounts", "schedulable_accounts", "concurrency_capacity", "concurrency_unlimited",
 		"current_concurrency", "settlement_multiplier", "platform_rate_bps", "proxy_rate_bps", "updated_at", "tiers",
-		"participating_accounts", "participating_concurrency", "participating_concurrency_unlimited"} {
+		"participating_accounts", "participating_concurrency", "participating_concurrency_unlimited", "exclusive_accounts"} {
 		require.Contains(t, public, key)
 	}
 	tier := public["tiers"].([]any)[0].(map[string]any)

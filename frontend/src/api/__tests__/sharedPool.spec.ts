@@ -28,6 +28,18 @@ it('sends administrative scheduling and tier updates without adding dispatch con
   expect(put).toHaveBeenLastCalledWith('/admin/shared-pool/accounts/7', { subscription_tier: '' })
 })
 
+it('sends the administrator identity-missing filter to the server', async () => {
+  get.mockResolvedValue({ data: { items: [], total: 0, page: 2, page_size: 20 } })
+  await adminSharedPoolAPI.accounts(2, 'owner@example.com', true)
+  expect(get).toHaveBeenLastCalledWith('/admin/shared-pool/accounts', {
+    params: { page: 2, page_size: 20, search: 'owner@example.com', identity_missing: true }
+  })
+  await adminSharedPoolAPI.accounts(1, '', false)
+  expect(get).toHaveBeenLastCalledWith('/admin/shared-pool/accounts', {
+    params: { page: 1, page_size: 20, search: '' }
+  })
+})
+
 it('loads administrator earnings totals grouped by contributor', async () => {
   const data = [{ user_id: 6, email: 'owner@example.com', account_count: 2, earnings_count: 3, total_earned: 12.5, available: 5, pending: 2.5, transferred: 5 }]
   get.mockResolvedValue({ data })

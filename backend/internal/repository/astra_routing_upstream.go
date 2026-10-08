@@ -153,7 +153,7 @@ func (s *astraRoutingUpstream) PrepareAstraGateway(ctx context.Context) error {
 	if pool.config.RotateNodes {
 		return s.prepareRotatedSource(ctx, pool)
 	}
-	if cookie, _ := pool.currentCookie("/backend-api/codex/responses", time.Now()); cookie != nil {
+	if cookie, sourceID := pool.currentCookie("/backend-api/codex/responses", time.Now()); cookie != nil && pool.validateDonor(ctx, sourceID) == nil {
 		pool.mu.Lock()
 		expires := pool.routes[pool.activeSource].expires
 		pool.mu.Unlock()
@@ -207,6 +207,7 @@ func (s *astraRoutingUpstream) AstraGatewaySnapshot(ctx context.Context) service
 		}
 		return result
 	}
+	pool.purgeInvalidDonors(ctx)
 	now := time.Now()
 	// Never hold a lock for the duration of a network validation. Snapshot a
 	// coherent route/check pair; only an exact current Cookie can be ready.

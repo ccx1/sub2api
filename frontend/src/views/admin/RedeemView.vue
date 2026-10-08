@@ -1,6 +1,9 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <div class="mb-4 flex flex-wrap gap-2" role="tablist" :aria-label="t('sharedPool.exclusive.codes')"><button v-for="kind in ['shared', 'codes', 'settings'] as const" :key="kind" role="tab" :aria-selected="redeemTab === kind" class="btn" :class="redeemTab === kind ? 'btn-primary' : 'btn-secondary'" @click="redeemTab = kind">{{ t(`sharedPool.exclusive.${kind}`) }}</button></div>
+    <ExclusiveCodesPanel v-if="redeemTab === 'codes'" />
+    <ExclusiveSettingsPanel v-else-if="redeemTab === 'settings'" />
+    <TablePageLayout v-else>
       <template #filters>
         <div class="flex flex-wrap items-center gap-3">
           <!-- Left: Search + Filters -->
@@ -641,6 +644,8 @@ import Select from '@/components/common/Select.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
 import Icon from '@/components/icons/Icon.vue'
+import ExclusiveCodesPanel from '@/components/sharedPool/ExclusiveCodesPanel.vue'
+import ExclusiveSettingsPanel from '@/components/sharedPool/ExclusiveSettingsPanel.vue'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -657,6 +662,7 @@ interface GroupOption {
 }
 
 const showGenerateDialog = ref(false)
+const redeemTab = ref<'shared' | 'codes' | 'settings'>('shared')
 const showResultDialog = ref(false)
 const generatedCodes = ref<RedeemCode[]>([])
 const subscriptionGroups = ref<Group[]>([])

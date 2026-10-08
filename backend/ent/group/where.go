@@ -115,6 +115,11 @@ func IsSharedPool(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldIsSharedPool, v))
 }
 
+// ExclusiveOwnerUserID applies equality check predicate on the "exclusive_owner_user_id" field. It's identical to ExclusiveOwnerUserIDEQ.
+func ExclusiveOwnerUserID(v int64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldExclusiveOwnerUserID, v))
+}
+
 // SecurityPolicyEnabled applies equality check predicate on the "security_policy_enabled" field. It's identical to SecurityPolicyEnabledEQ.
 func SecurityPolicyEnabled(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldSecurityPolicyEnabled, v))
@@ -878,6 +883,56 @@ func IsSharedPoolEQ(v bool) predicate.Group {
 // IsSharedPoolNEQ applies the NEQ predicate on the "is_shared_pool" field.
 func IsSharedPoolNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldIsSharedPool, v))
+}
+
+// ExclusiveOwnerUserIDEQ applies the EQ predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDEQ(v int64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDNEQ applies the NEQ predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDNEQ(v int64) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDIn applies the In predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDIn(vs ...int64) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldExclusiveOwnerUserID, vs...))
+}
+
+// ExclusiveOwnerUserIDNotIn applies the NotIn predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDNotIn(vs ...int64) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldExclusiveOwnerUserID, vs...))
+}
+
+// ExclusiveOwnerUserIDGT applies the GT predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDGT(v int64) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDGTE applies the GTE predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDGTE(v int64) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDLT applies the LT predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDLT(v int64) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDLTE applies the LTE predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDLTE(v int64) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldExclusiveOwnerUserID, v))
+}
+
+// ExclusiveOwnerUserIDIsNil applies the IsNil predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDIsNil() predicate.Group {
+	return predicate.Group(sql.FieldIsNull(FieldExclusiveOwnerUserID))
+}
+
+// ExclusiveOwnerUserIDNotNil applies the NotNil predicate on the "exclusive_owner_user_id" field.
+func ExclusiveOwnerUserIDNotNil() predicate.Group {
+	return predicate.Group(sql.FieldNotNull(FieldExclusiveOwnerUserID))
 }
 
 // SecurityPolicyEnabledEQ applies the EQ predicate on the "security_policy_enabled" field.

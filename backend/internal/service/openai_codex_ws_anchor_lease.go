@@ -7,18 +7,21 @@ import (
 
 // 预热可能在后台 context 中运行，仍以创建握手时的借票约束复核，失败不清理主会话。
 func (s *OpenAIGatewayService) validateAstraWSHandshakeRoute(ctx context.Context, accountID int64, anchor *codexWSAnchorTurn, required bool) error {
-	if !required || anchor == nil || anchor.cookie == "" {
+	if anchor == nil || anchor.cookie == "" {
 		return nil
 	}
 	validator, ok := s.httpUpstream.(AstraPinnedRouteValidator)
 	if !ok {
 		return ErrAstraProxyUnavailable
 	}
-	return validator.ValidateAstraGatewayPinnedRoute(WithAstraBorrowingRequired(ctx), AstraPinnedRoute{AccountID: accountID, Cookie: anchor.cookie, ProxyURL: anchor.proxyURL})
+	if required {
+		ctx = WithAstraBorrowingRequired(ctx)
+	}
+	return validator.ValidateAstraGatewayPinnedRoute(ctx, AstraPinnedRoute{AccountID: accountID, Cookie: anchor.cookie, ProxyURL: anchor.proxyURL})
 }
 
 func (s *OpenAIGatewayService) validateAstraPinnedWSRoute(ctx context.Context, accountID int64, anchor *codexWSAnchorTurn) error {
-	if anchor == nil || anchor.connID == "" || anchor.cookie == "" || !s.cfg.AstraRouting(ctx).CookiePool.RotateNodes {
+	if anchor == nil || anchor.connID == "" || anchor.cookie == "" {
 		return nil
 	}
 	validator, ok := s.httpUpstream.(AstraPinnedRouteValidator)

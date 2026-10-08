@@ -66,6 +66,7 @@ type APIKeyAuthGroupSnapshot struct {
 	Platform                        string                        `json:"platform"`
 	IsExclusive                     bool                          `json:"is_exclusive"`
 	IsSharedPool                    bool                          `json:"is_shared_pool"`
+	ExclusiveOwnerUserID            *int64                        `json:"exclusive_owner_user_id,omitempty"`
 	Status                          string                        `json:"status"`
 	SubscriptionType                string                        `json:"subscription_type"`
 	RateMultiplier                  float64                       `json:"rate_multiplier"`

@@ -1396,6 +1396,9 @@ func emailAliasUniquenessLockKey(email string) string {
 
 func (r *userRepository) AddGroupToAllowedGroups(ctx context.Context, userID int64, groupID int64) error {
 	client := clientFromContext(ctx, r.client)
+	if _, err := protectPrivateUserGroups(ctx, client, userID, []int64{groupID}); err != nil {
+		return err
+	}
 	err := client.UserAllowedGroup.Create().
 		SetUserID(userID).
 		SetGroupID(groupID).
@@ -1480,6 +1483,11 @@ func (r *userRepository) loadAllowedGroups(ctx context.Context, userIDs []int64)
 func (r *userRepository) syncUserAllowedGroupsWithClient(ctx context.Context, client *dbent.Client, userID int64, groupIDs []int64) error {
 	if client == nil {
 		return nil
+	}
+	var privateErr error
+	groupIDs, privateErr = protectPrivateUserGroups(ctx, client, userID, groupIDs)
+	if privateErr != nil {
+		return privateErr
 	}
 
 	existingRows, err := client.UserAllowedGroup.Query().

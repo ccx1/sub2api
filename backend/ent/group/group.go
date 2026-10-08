@@ -40,6 +40,8 @@ const (
 	FieldIsExclusive = "is_exclusive"
 	// FieldIsSharedPool holds the string denoting the is_shared_pool field in the database.
 	FieldIsSharedPool = "is_shared_pool"
+	// FieldExclusiveOwnerUserID holds the string denoting the exclusive_owner_user_id field in the database.
+	FieldExclusiveOwnerUserID = "exclusive_owner_user_id"
 	// FieldSecurityPolicyEnabled holds the string denoting the security_policy_enabled field in the database.
 	FieldSecurityPolicyEnabled = "security_policy_enabled"
 	// FieldSecurityPolicyMode holds the string denoting the security_policy_mode field in the database.
@@ -245,6 +247,7 @@ var Columns = []string{
 	FieldPeakRateMultiplier,
 	FieldIsExclusive,
 	FieldIsSharedPool,
+	FieldExclusiveOwnerUserID,
 	FieldSecurityPolicyEnabled,
 	FieldSecurityPolicyMode,
 	FieldSecurityPolicyEmailEnabled,
@@ -529,6 +532,11 @@ func ByIsExclusive(opts ...sql.OrderTermOption) OrderOption {
 // ByIsSharedPool orders the results by the is_shared_pool field.
 func ByIsSharedPool(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldIsSharedPool, opts...).ToFunc()
+}
+
+// ByExclusiveOwnerUserID orders the results by the exclusive_owner_user_id field.
+func ByExclusiveOwnerUserID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExclusiveOwnerUserID, opts...).ToFunc()
 }
 
 // BySecurityPolicyEnabled orders the results by the security_policy_enabled field.

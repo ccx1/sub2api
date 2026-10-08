@@ -244,6 +244,7 @@ func (s *userRepoStub) GetByIDIncludeDeleted(ctx context.Context, id int64) (*Us
 }
 
 type groupRepoStub struct {
+	group           *Group
 	affectedUserIDs []int64
 	deleteErr       error
 	deleteCalls     []int64
@@ -259,7 +260,20 @@ func (s *groupRepoStub) GetByID(ctx context.Context, id int64) (*Group, error) {
 }
 
 func (s *groupRepoStub) GetByIDLite(ctx context.Context, id int64) (*Group, error) {
-	panic("unexpected GetByIDLite call")
+	if s.group != nil {
+		return s.group, nil
+	}
+	return &Group{ID: id}, nil
+}
+
+func TestAdminService_DeleteGroupRejectsPrivateOwner(t *testing.T) {
+	owner := int64(7)
+	repo := &groupRepoStub{group: &Group{ID: 5, ExclusiveOwnerUserID: &owner}}
+	svc := &adminServiceImpl{groupRepo: repo, emptyGroupDeleteRepo: repo}
+	require.ErrorContains(t, svc.DeleteGroup(context.Background(), 5), "私有分组")
+	require.ErrorContains(t, svc.DeleteGroupIfEmpty(context.Background(), 5), "私有分组")
+	require.Empty(t, repo.deleteCalls)
+	require.Empty(t, repo.guardedCalls)
 }
 
 func (s *groupRepoStub) Update(ctx context.Context, group *Group) error {

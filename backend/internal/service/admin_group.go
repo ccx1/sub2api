@@ -781,6 +781,11 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if err != nil {
 		return nil, err
 	}
+	if group.ExclusiveOwnerUserID != nil && (input.IsExclusive != nil || input.IsSharedPool != nil ||
+		input.Platform != "" || input.SubscriptionType != "" || input.FallbackGroupID != nil ||
+		input.FallbackGroupIDOnInvalidRequest != nil) {
+		return nil, infraerrors.BadRequest("EXCLUSIVE_GROUP_PROTECTED", "私有分组归属、类型和回退配置受保护")
+	}
 	if input.IsSharedPool != nil && *input.IsSharedPool && !group.IsSharedPool {
 		return nil, infraerrors.BadRequest("SHARED_POOL_GROUP_RETIRED", "共享分组已停用，请在共享账号管理中分配账号")
 	}
@@ -1233,6 +1238,13 @@ func (s *adminServiceImpl) DeleteGroupIfEmpty(ctx context.Context, id int64) err
 }
 
 func (s *adminServiceImpl) deleteGroup(ctx context.Context, id int64, requireEmpty bool) error {
+	private, lookupErr := s.groupRepo.GetByIDLite(ctx, id)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if private.ExclusiveOwnerUserID != nil {
+		return infraerrors.BadRequest("EXCLUSIVE_GROUP_PROTECTED", "独享私有分组不能删除")
+	}
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
 		group, err := s.groupRepo.GetByIDLite(ctx, id)
 		if err != nil {

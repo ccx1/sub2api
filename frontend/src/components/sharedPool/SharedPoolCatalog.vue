@@ -9,6 +9,13 @@
     </div>
     <p v-if="stale && overview" role="status" class="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-400">{{ t('sharedPool.overviewStale') }}</p>
     <template v-if="overview">
+      <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <article class="card min-w-0 p-4" data-test="exclusive-accounts-card">
+          <div class="flex items-center justify-between gap-3"><h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('sharedPool.exclusive.currentAccounts') }}</h3><Icon name="key" size="md" class="shrink-0 text-cyan-600 dark:text-cyan-400" /></div>
+          <p class="mt-3 break-all text-2xl font-semibold tabular-nums text-gray-900 dark:text-white" data-test="exclusive-accounts-count">{{ stale ? '—' : count(overview.exclusive_accounts ?? 0) }}</p>
+          <p class="mt-2 text-xs leading-relaxed text-gray-500 dark:text-dark-400">{{ t('sharedPool.exclusive.currentAccountsHint') }}</p>
+        </article>
+      </div>
       <div v-if="overview.tiers.length" class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         <article v-for="tier in overview.tiers" :key="`${tier.platform}-${tier.tier}`" class="card min-w-0 p-4" data-test="tier-card">
           <div class="flex flex-wrap items-start justify-between gap-2">

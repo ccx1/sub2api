@@ -143,8 +143,17 @@ func (s *QualityAdmissionService) executeClaim(parent context.Context, claim *Qu
 	if slot.ReleaseFunc != nil {
 		defer slot.ReleaseFunc()
 	}
+	if !qualityAdmissionExclusiveLatest(ctx, s.accounts, account) {
+		result.Reason = "exclusive_grant_unavailable"
+		return result
+	}
+	probeCtx, authorized := authorizeExclusiveQualityProbe(ctx, s.repo, account, claim)
+	if !authorized {
+		result.Reason = "exclusive_probe_lease_changed"
+		return result
+	}
 	cfg := admissionProbeConfig(claim.Policy)
-	probe, err := s.runProbe(WithNativeQualityProbe(ctx), account.ID, claim.Policy.ModelID, cfg)
+	probe, err := s.runProbe(probeCtx, account.ID, claim.Policy.ModelID, cfg)
 	if err != nil || probe == nil || probe.Status != "success" || ctx.Err() != nil {
 		result.Reason = admissionProbeFailure(ctx, probe, err)
 		return result

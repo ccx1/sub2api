@@ -190,6 +190,20 @@ func (_c *GroupCreate) SetNillableIsSharedPool(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (_c *GroupCreate) SetExclusiveOwnerUserID(v int64) *GroupCreate {
+	_c.mutation.SetExclusiveOwnerUserID(v)
+	return _c
+}
+
+// SetNillableExclusiveOwnerUserID sets the "exclusive_owner_user_id" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableExclusiveOwnerUserID(v *int64) *GroupCreate {
+	if v != nil {
+		_c.SetExclusiveOwnerUserID(*v)
+	}
+	return _c
+}
+
 // SetSecurityPolicyEnabled sets the "security_policy_enabled" field.
 func (_c *GroupCreate) SetSecurityPolicyEnabled(v bool) *GroupCreate {
 	_c.mutation.SetSecurityPolicyEnabled(v)
@@ -1603,6 +1617,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 		_spec.SetField(group.FieldIsSharedPool, field.TypeBool, value)
 		_node.IsSharedPool = value
 	}
+	if value, ok := _c.mutation.ExclusiveOwnerUserID(); ok {
+		_spec.SetField(group.FieldExclusiveOwnerUserID, field.TypeInt64, value)
+		_node.ExclusiveOwnerUserID = &value
+	}
 	if value, ok := _c.mutation.SecurityPolicyEnabled(); ok {
 		_spec.SetField(group.FieldSecurityPolicyEnabled, field.TypeBool, value)
 		_node.SecurityPolicyEnabled = value
@@ -2148,6 +2166,30 @@ func (u *GroupUpsert) SetIsSharedPool(v bool) *GroupUpsert {
 // UpdateIsSharedPool sets the "is_shared_pool" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateIsSharedPool() *GroupUpsert {
 	u.SetExcluded(group.FieldIsSharedPool)
+	return u
+}
+
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (u *GroupUpsert) SetExclusiveOwnerUserID(v int64) *GroupUpsert {
+	u.Set(group.FieldExclusiveOwnerUserID, v)
+	return u
+}
+
+// UpdateExclusiveOwnerUserID sets the "exclusive_owner_user_id" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateExclusiveOwnerUserID() *GroupUpsert {
+	u.SetExcluded(group.FieldExclusiveOwnerUserID)
+	return u
+}
+
+// AddExclusiveOwnerUserID adds v to the "exclusive_owner_user_id" field.
+func (u *GroupUpsert) AddExclusiveOwnerUserID(v int64) *GroupUpsert {
+	u.Add(group.FieldExclusiveOwnerUserID, v)
+	return u
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (u *GroupUpsert) ClearExclusiveOwnerUserID() *GroupUpsert {
+	u.SetNull(group.FieldExclusiveOwnerUserID)
 	return u
 }
 
@@ -3338,6 +3380,34 @@ func (u *GroupUpsertOne) SetIsSharedPool(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateIsSharedPool() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateIsSharedPool()
+	})
+}
+
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (u *GroupUpsertOne) SetExclusiveOwnerUserID(v int64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetExclusiveOwnerUserID(v)
+	})
+}
+
+// AddExclusiveOwnerUserID adds v to the "exclusive_owner_user_id" field.
+func (u *GroupUpsertOne) AddExclusiveOwnerUserID(v int64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddExclusiveOwnerUserID(v)
+	})
+}
+
+// UpdateExclusiveOwnerUserID sets the "exclusive_owner_user_id" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateExclusiveOwnerUserID() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateExclusiveOwnerUserID()
+	})
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (u *GroupUpsertOne) ClearExclusiveOwnerUserID() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.ClearExclusiveOwnerUserID()
 	})
 }
 
@@ -4854,6 +4924,34 @@ func (u *GroupUpsertBulk) SetIsSharedPool(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateIsSharedPool() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateIsSharedPool()
+	})
+}
+
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (u *GroupUpsertBulk) SetExclusiveOwnerUserID(v int64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetExclusiveOwnerUserID(v)
+	})
+}
+
+// AddExclusiveOwnerUserID adds v to the "exclusive_owner_user_id" field.
+func (u *GroupUpsertBulk) AddExclusiveOwnerUserID(v int64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddExclusiveOwnerUserID(v)
+	})
+}
+
+// UpdateExclusiveOwnerUserID sets the "exclusive_owner_user_id" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateExclusiveOwnerUserID() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateExclusiveOwnerUserID()
+	})
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (u *GroupUpsertBulk) ClearExclusiveOwnerUserID() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.ClearExclusiveOwnerUserID()
 	})
 }
 

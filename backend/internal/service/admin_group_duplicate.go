@@ -210,6 +210,9 @@ func (s *adminServiceImpl) DuplicateGroup(ctx context.Context, id int64, actorSc
 	if err != nil {
 		return nil, err
 	}
+	if source.ExclusiveOwnerUserID != nil {
+		return nil, errors.New("独享私有分组不能复制")
+	}
 	if s.groupDuplicateRepo == nil {
 		return nil, errors.New("group duplicate repository is not configured")
 	}

@@ -2,6 +2,7 @@ import { apiClient, buildApiUrl } from './client'
 import type { Account, AccountUsageInfo, ClaudeModel } from '@/types'
 import type { OpenAIQuotaUsage, OpenAIQuotaResetResult } from '@/api/admin/accounts'
 import type { ExcelBPSOptions } from '@/utils/excelBPSOptions'
+import type { ExclusiveCode, ExclusiveActivation } from './admin/exclusive'
 
 export type SharedPlatform = 'openai' | 'anthropic' | 'gemini' | 'antigravity'
 export interface SharedSettlementPolicy {
@@ -25,6 +26,7 @@ export interface SharedPoolTier extends SharedPoolCapacity {
   platform: SharedPlatform; tier: string; available: boolean
 }
 export interface SharedPoolOverview extends SharedPoolCapacity {
+  exclusive_accounts?: number
   settlement_multiplier: number; platform_rate_bps: number; proxy_rate_bps: number
   updated_at: string; tiers: SharedPoolTier[]
 }
@@ -49,8 +51,18 @@ export interface SharedAccount {
   daily_cooldown?: SharedDailyCooldown
   dispatch_consent?: boolean
   settlement_multiplier?: number | null
+  exclusive?: SharedExclusiveState | null
 }
+export interface SharedExclusiveState {
+  usable?: boolean; private_group_active?: boolean
+  selected: boolean; active: boolean; expires_at?: string | null; with_proxy: boolean
+  group_id?: number; event_id?: number; revoked_at?: string | null; revoke_reason?: string
+  quality_status?: string; borrow_ready: boolean; identity_required?: boolean
+  identity_source?: 'automatic' | 'admin' | '' | null
+}
+export interface ExclusiveUserGroup { id: number; name: string; platform: SharedPlatform; exclusive_owner_user_id: number }
 export interface SharedAccountInput {
+  exclusive?: boolean
   name: string; platform: SharedPlatform; type: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; protection_enabled: boolean; enabled: boolean
   credentials?: Record<string, unknown>; confirm_disable?: boolean
@@ -73,10 +85,12 @@ export interface SharedAccountImportDefaults {
   prism_browser_models?: string[]
 }
 export interface SharedConfig extends SharedSettlementPolicy {
+  exclusive_hosting_enabled?: boolean
   platforms: SharedPlatform[]; max_concurrency: number; platform_rate_bps: number; proxy_rate_bps: number
   import_defaults?: SharedAccountImportDefaults
 }
 export interface SharedImportDefaults {
+  exclusive?: boolean
   name?: string; platform?: SharedPlatform; type?: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; enabled: boolean; protection_enabled: boolean
   codex_ticket_enabled?: boolean
@@ -151,6 +165,10 @@ export type SharedQuotaResetResult = Omit<OpenAIQuotaResetResult, 'account' | 'c
 const userPath = '/shared-pool'
 const adminPath = '/admin/shared-pool'
 export const sharedPoolAPI = {
+  exclusivePreview: async (code: string) => (await apiClient.get<ExclusiveCode>(`${userPath}/exclusive/codes/${encodeURIComponent(code)}/preview`)).data,
+  exclusiveRedeem: async (id: number, code: string, key: string) => (await apiClient.post<{ exclusive: SharedExclusiveState; activation: ExclusiveActivation; warning?: string }>(`${userPath}/accounts/${id}/exclusive/redeem`, { code }, { headers: { 'Idempotency-Key': key } })).data,
+  exclusiveGroups: async () => (await apiClient.get<ExclusiveUserGroup[]>(`${userPath}/exclusive/groups`)).data,
+  setExclusive: async (id: number, enabled: boolean) => (await apiClient.put<SharedAccount>(`${userPath}/accounts/${id}/exclusive`, { enabled })).data,
   overview: async () => (await apiClient.get<SharedPoolOverview>(`${userPath}/overview`)).data,
   pools: async () => (await apiClient.get<SharedPool[]>(`${userPath}/pools`)).data,
   config: async () => (await apiClient.get<SharedConfig>(`${userPath}/config`)).data,
@@ -179,7 +197,9 @@ export const sharedPoolAPI = {
 export const adminSharedPoolAPI = {
   settings: async () => (await apiClient.get<SharedSettings>(`${adminPath}/settings`)).data,
   saveSettings: async (settings: SharedSettings) => (await apiClient.put<SharedSettings>(`${adminPath}/settings`, settings)).data,
-  accounts: async (page = 1, search = '') => (await apiClient.get<SharedPage<SharedAccount>>(`${adminPath}/accounts`, { params: { page, page_size: 20, search } })).data,
+  accounts: async (page = 1, search = '', identityMissing = false) => (await apiClient.get<SharedPage<SharedAccount>>(`${adminPath}/accounts`, {
+    params: { page, page_size: 20, search, ...(identityMissing ? { identity_missing: true } : {}) }
+  })).data,
   allocate: async (id: number, input: SharedAccountAllocationInput) => (await apiClient.put<SharedAccount>(`${adminPath}/accounts/${id}`, input)).data,
   userRates: async () => (await apiClient.get<SharedUserRate[]>(`${adminPath}/user-rates`)).data,
   saveUserRate: async (id: number, input: { platform_rate_bps: number | null; proxy_rate_bps: number | null; settlement_multiplier?: number | null }) => (await apiClient.put<SharedUserRate>(`${adminPath}/user-rates/${id}`, input)).data,

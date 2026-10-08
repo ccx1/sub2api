@@ -16,7 +16,13 @@ func (h *SharedPoolHandler) AdminAccounts(c *gin.Context) {
 		response.BadRequest(c, "搜索内容过长")
 		return
 	}
-	c.Request = c.Request.WithContext(service.WithSharedPoolSearch(c.Request.Context(), search))
+	missing, err := strconv.ParseBool(c.DefaultQuery("identity_missing", "false"))
+	if err != nil {
+		response.BadRequest(c, "身份缺失筛选值无效")
+		return
+	}
+	ctx := service.WithSharedPoolSearch(c.Request.Context(), search)
+	c.Request = c.Request.WithContext(service.WithSharedPoolIdentityMissing(ctx, missing))
 	h.listAccounts(c, 0)
 }
 func (h *SharedPoolHandler) AdminSettings(c *gin.Context) {

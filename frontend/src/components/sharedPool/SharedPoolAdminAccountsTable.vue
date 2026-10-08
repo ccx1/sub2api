@@ -35,14 +35,19 @@
             <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-xs" :class="statusClass(account)"><span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ statusLabel(account) }}</span>
             <p class="mt-2 flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400"><Icon name="shield" size="xs" />{{ t('sharedPool.protection') }} · {{ t(account.protection_enabled ? 'sharedPool.enabled' : 'sharedPool.disabled') }}</p>
             <p v-if="account.error_message" class="mt-2 max-w-44 break-words text-xs text-red-600 dark:text-red-400">{{ account.error_message }}</p>
+            <p v-if="account.exclusive" class="mt-2 text-xs" :class="identitySourceKey(account) === 'identityMissing' ? 'text-amber-600' : identitySourceKey(account) === 'identityAdmin' ? 'text-cyan-600 dark:text-cyan-400' : 'text-emerald-600 dark:text-emerald-400'" data-test="admin-account-identity-source">
+              {{ t(`sharedPool.exclusive.${identitySourceKey(account)}`) }}
+            </p>
+            <ExclusiveAccountStatus :account="account" admin />
           </td>
-          <td class="px-4 py-4 text-xs">
+          <td v-if="account.exclusive?.selected" class="px-4 py-4 text-xs text-cyan-600">{{ t('sharedPool.exclusive.ownerAccess') }}</td>
+          <td v-else class="px-4 py-4 text-xs">
             <template v-if="Number.isFinite(account.platform_rate_bps) && Number.isFinite(account.proxy_rate_bps)"><p class="whitespace-nowrap text-gray-800 dark:text-gray-200">{{ t('sharedPool.platformShare') }} <span class="font-medium tabular-nums">{{ account.platform_rate_bps / 100 }}%</span></p><p class="mt-2 whitespace-nowrap text-gray-500 dark:text-gray-400">{{ t('sharedPool.proxyShare') }} <span class="tabular-nums">{{ account.proxy_mode === 'random' ? account.proxy_rate_bps / 100 : 0 }}%</span></p></template>
             <span v-else class="text-gray-500 dark:text-gray-400">{{ t('sharedPool.rateUnavailable') }}</span>
             <p class="mt-2 text-gray-500 dark:text-gray-400" data-test="admin-account-multiplier">{{ account.dispatch_consent ? `${t('sharedPool.settlementMultiplier')} ${account.settlement_multiplier ?? '—'}x` : t('sharedPool.legacySettlement') }}</p>
           </td>
           <td class="whitespace-nowrap px-4 py-4 text-right text-xs tabular-nums"><p class="text-gray-800 dark:text-gray-200">{{ t('sharedPool.total') }} <span class="font-semibold">{{ money(account.total_earnings) }}</span></p><p class="mt-2 text-emerald-600 dark:text-emerald-400">{{ t('sharedPool.today') }} {{ money(account.today_earnings) }}</p><p class="mt-2 text-gray-500 dark:text-gray-400" :title="t('sharedPool.estimateHint')">{{ t('sharedPool.estimate') }} {{ account.estimated_earnings == null ? '—' : money(account.estimated_earnings) }}</p></td>
-          <td class="shared-account-actions px-4 py-4 text-right sm:sticky sm:right-0"><button type="button" class="btn btn-secondary btn-sm whitespace-nowrap" @click="emit('allocate', account)"><Icon name="link" size="sm" class="mr-1.5" />{{ t('sharedPool.allocation') }}</button><p class="mt-3 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400" :title="t('sharedPool.lastUsed')">{{ account.last_used_at ? formatDateTime(account.last_used_at) : t('sharedPool.neverUsed') }}</p></td>
+          <td class="shared-account-actions px-4 py-4 text-right sm:sticky sm:right-0"><div class="flex flex-col items-end gap-2"><button type="button" class="btn btn-secondary btn-sm whitespace-nowrap" @click="emit('allocate', account)"><Icon name="link" size="sm" class="mr-1.5" />{{ t('sharedPool.allocation') }}</button><button v-if="account.exclusive && !exclusiveEntitlementActive(account.exclusive)" type="button" class="btn btn-secondary btn-sm" @click="emit('identity', account)">{{ t('sharedPool.exclusive.editIdentity') }}</button><button v-if="exclusiveEntitlementActive(account.exclusive) && account.exclusive?.event_id" type="button" class="btn btn-secondary btn-sm" @click="emit('revoke', account)">{{ t('sharedPool.exclusive.revoke') }}</button></div><p class="mt-3 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400" :title="t('sharedPool.lastUsed')">{{ account.last_used_at ? formatDateTime(account.last_used_at) : t('sharedPool.neverUsed') }}</p></td>
         </tr>
       </tbody>
     </table>
@@ -53,11 +58,13 @@
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import ExclusiveAccountStatus from './ExclusiveAccountStatus.vue'
+import { exclusiveEntitlementActive, exclusiveStatusKey } from './exclusiveState'
 import type { SharedAccount } from '@/api/sharedPool'
 import { subscriptionTierOptions } from './settlementPolicy'
 import { formatDateTime } from '@/utils/format'
 defineProps<{ accounts: SharedAccount[]; loading?: boolean; searching?: boolean }>()
-const emit = defineEmits<{ allocate: [account: SharedAccount] }>()
+const emit = defineEmits<{ allocate: [account: SharedAccount]; identity: [account: SharedAccount]; revoke: [account: SharedAccount] }>()
 const { t, te } = useI18n()
 const groupPreviewLimit = 3
 const money = (amount: number) => `$${Number(amount || 0).toFixed(4)}`
@@ -67,8 +74,14 @@ function allGroupNames(account: SharedAccount) { return (account.groups || []).m
 function tierLabel(account: SharedAccount) {
   return subscriptionTierOptions[account.platform]?.find(tier => tier.value === account.subscription_tier)?.label || t('sharedPool.unknownTier')
 }
+function identitySourceKey(account: SharedAccount): 'identityAutomatic' | 'identityAdmin' | 'identityMissing' {
+  const source = account.exclusive?.identity_source
+  if (account.exclusive?.identity_required || source === '' || source === null) return 'identityMissing'
+  return source === 'admin' ? 'identityAdmin' : 'identityAutomatic'
+}
 function statusLabel(account: SharedAccount) {
   if (account.admin_disabled) return t('sharedPool.adminDisabled')
+  if (account.exclusive?.selected) return t(exclusiveStatusKey(account.exclusive))
   if (!account.enabled) return t('sharedPool.disabled')
   if (!account.group_ids?.length) return t('sharedPool.waiting')
   const key = `sharedPool.status.${account.status}`

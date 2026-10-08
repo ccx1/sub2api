@@ -17,6 +17,7 @@ import (
 )
 
 type SharedPoolHandler struct {
+	exclusive      *service.ExclusiveHostingService
 	autoTransfer   *service.SharedPoolAutoTransferService
 	pool           *service.SharedPoolService
 	earnings       service.SharedPoolEarningsRepository
@@ -105,6 +106,14 @@ func (h *SharedPoolHandler) Config(c *gin.Context) {
 		return
 	}
 	data, err := h.pool.UserConfig(c.Request.Context(), userID)
+	if err == nil && h.exclusive != nil {
+		settings, e := h.exclusive.Settings(c.Request.Context())
+		if e != nil {
+			sharedReply(c, nil, e)
+			return
+		}
+		data["exclusive_hosting_enabled"] = settings.Enabled
+	}
 	if err == nil {
 		var defaults *sharedAccountImportDefaults
 		defaults, err = h.accountImportDefaults(c.Request.Context())

@@ -76,6 +76,7 @@ var (
 	ErrBatchImageReferenceImagesTooLarge    = infraerrors.New(http.StatusBadRequest, "BATCH_IMAGE_REFERENCE_IMAGES_TOO_LARGE", "batch image reference images are too large")
 	ErrBatchImageTooManyOutputImages        = infraerrors.New(http.StatusBadRequest, "BATCH_IMAGE_TOO_MANY_OUTPUT_IMAGES", "too many batch image output images")
 	ErrBatchImageProviderSubmitFailed       = infraerrors.New(http.StatusBadGateway, "BATCH_IMAGE_PROVIDER_SUBMIT_FAILED", "batch image provider submit failed")
+	ErrBatchImageExclusiveAuthorization     = infraerrors.New(http.StatusServiceUnavailable, "BATCH_IMAGE_EXCLUSIVE_UNAVAILABLE", "exclusive batch image authorization is no longer valid")
 	ErrBatchImageQueueFailed                = infraerrors.New(http.StatusBadGateway, "BATCH_IMAGE_QUEUE_FAILED", "batch image queue failed")
 	ErrBatchImageIdempotencyConflict        = infraerrors.New(http.StatusConflict, "BATCH_IMAGE_IDEMPOTENCY_CONFLICT", "idempotency key reused with different batch image request")
 	ErrBatchImageCancelFailed               = infraerrors.New(http.StatusBadGateway, "BATCH_IMAGE_CANCEL_FAILED", "batch image cancel failed")
@@ -131,8 +132,18 @@ type BatchImageJob struct {
 	BillableUnitPrice       float64
 	HoldUnitPrice           float64
 	PricingSnapshotVersion  int
-	Currency                string
-	HoldID                  *string
+	// BillingMode and exclusive fields are immutable submission snapshots.
+	// They prevent a later grant/revocation transition from changing how an
+	// already-created asynchronous job is billed or authorized.
+	BillingMode            string
+	ExclusiveEventID       int64
+	ExclusiveGroupID       int64
+	ExclusiveGrantVersion  int64
+	APIKeyRateLimitEnabled bool
+	ExclusiveWithProxy    bool
+	ExclusiveIdentity     string
+	Currency               string
+	HoldID                 *string
 
 	IdempotencyKey *string
 	RequestHash    *string
@@ -191,6 +202,13 @@ type CreateBatchImageJobParams struct {
 	BillableUnitPrice       float64
 	HoldUnitPrice           float64
 	PricingSnapshotVersion  int
+	BillingMode             string
+	ExclusiveEventID        int64
+	ExclusiveGroupID        int64
+	ExclusiveGrantVersion   int64
+	APIKeyRateLimitEnabled  bool
+	ExclusiveWithProxy     bool
+	ExclusiveIdentity      string
 	Currency                string
 	HoldID                  *string
 

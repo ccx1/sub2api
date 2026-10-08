@@ -922,6 +922,8 @@ func ProvideSharedPoolAutoTransferService(repo SharedPoolAutoTransferRepository,
 }
 
 var ProviderSet = wire.NewSet(
+	NewExclusiveHostingService,
+	ProvideExclusiveExpiryWorker,
 	NewSharedPoolService,
 	ProvideSharedPoolAutoTransferService,
 	ProvideRequestCaptureManager,

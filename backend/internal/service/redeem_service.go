@@ -438,6 +438,9 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 		return nil, fmt.Errorf("get redeem code: %w", err)
 	}
 
+	if redeemCode.Type == RedeemTypeExclusiveAccount {
+		return nil, infraerrors.BadRequest("EXCLUSIVE_CODE_ACCOUNT_REQUIRED", "请在账号上激活独享兑换码")
+	}
 	// 检查兑换码状态和码本身的过期时间
 	if redeemCode.IsExpired() {
 		if rateLimitPolicy == enforceRedeemRateLimit {

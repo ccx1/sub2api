@@ -22,6 +22,14 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		s.countTokensError(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
 		return fmt.Errorf("parse request: empty request")
 	}
+	if ExclusiveAccountSelected(account) || exclusivePrivateContext(ctx) {
+		latest, denied, reason := s.GatewayProfitControlVetoLatest(ctx, account)
+		if denied {
+			s.countTokensError(c, http.StatusServiceUnavailable, "api_error", "No available accounts")
+			return fmt.Errorf("exclusive count_tokens admission: %s", reason)
+		}
+		account = latest
+	}
 
 	validationModel := parsed.Model
 	if account != nil {

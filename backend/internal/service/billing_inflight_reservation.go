@@ -249,6 +249,9 @@ func (s *BillingCacheService) ReserveInflight(ctx context.Context, user *User, g
 }
 
 func (s *BillingCacheService) reserveInflight(ctx context.Context, user *User, group *Group, subscription *UserSubscription, estimate float64, renew bool) (*InflightReservation, error) {
+	if user != nil && group != nil && group.ExclusiveOwnerUserID != nil && ExclusiveOwnerGroupAllowed(group, user.ID) {
+		return nil, nil
+	}
 	cfg, ok := s.inflightReservationConfig()
 	if !ok || user == nil {
 		return nil, nil

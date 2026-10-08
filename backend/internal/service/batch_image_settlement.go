@@ -55,12 +55,12 @@ func (r *BatchImageModelPricingResolver) BatchImageUnitPrice(ctx context.Context
 }
 
 type BatchImageSettlementService struct {
-	Repo         BatchImageRepository
-	BillingRepo  UsageBillingRepository
-	UsageLogRepo UsageLogRepository
-	Pricing      BatchImagePricingResolver
-	AuthCache    APIKeyAuthCacheInvalidator
-	Config       *config.Config
+	Repo            BatchImageRepository
+	BillingRepo     UsageBillingRepository
+	UsageLogRepo    UsageLogRepository
+	Pricing         BatchImagePricingResolver
+	AuthCache       APIKeyAuthCacheInvalidator
+	Config          *config.Config
 }
 
 type BatchImageSettlementResult struct {
@@ -141,7 +141,7 @@ func (s *BatchImageSettlementService) Settle(ctx context.Context, batchID string
 	if job.HoldAmount != nil {
 		holdAmount = *job.HoldAmount
 	}
-	if actualCost-holdAmount > batchImageCostEpsilon {
+	if !batchImageJobUsesExclusiveBilling(job) && actualCost-holdAmount > batchImageCostEpsilon {
 		msg := fmt.Sprintf("actual cost %.10f exceeds held amount %.10f", actualCost, holdAmount)
 		if failErr := s.recordSettlementFailure(ctx, job, "SETTLEMENT_COST_EXCEEDS_HOLD", msg); failErr != nil {
 			return nil, failErr
@@ -149,7 +149,15 @@ func (s *BatchImageSettlementService) Settle(ctx context.Context, batchID string
 		return nil, ErrBatchImageSettlementCostExceedsHold
 	}
 
-	if err := captureBatchImageBalanceHold(ctx, s.BillingRepo, job, actualCost, manifestHash); err != nil {
+	if batchImageJobUsesExclusiveBilling(job) {
+		if err := s.applyExclusiveBilling(ctx, job, actualCost, manifestHash); err != nil {
+			msg := truncateBatchImageMessage(err.Error(), batchImageMaxErrorMessageLength)
+			if failErr := s.recordSettlementFailure(ctx, job, "SETTLEMENT_BILLING_FAILED", msg); failErr != nil {
+				return nil, failErr
+			}
+			return nil, err
+		}
+	} else if err := captureBatchImageBalanceHold(ctx, s.BillingRepo, job, actualCost, manifestHash); err != nil {
 		msg := truncateBatchImageMessage(err.Error(), batchImageMaxErrorMessageLength)
 		if failErr := s.recordSettlementFailure(ctx, job, "SETTLEMENT_BILLING_FAILED", msg); failErr != nil {
 			return nil, failErr
@@ -157,12 +165,17 @@ func (s *BatchImageSettlementService) Settle(ctx context.Context, batchID string
 		return nil, err
 	}
 	s.invalidateAuthCache(ctx, job.UserID)
+	loggedCost := actualCost
+	if batchImageJobUsesExclusiveBilling(job) {
+		loggedCost = 0
+		result.ActualCost = 0
+	}
 
 	now := time.Now()
 	outputExpiresAt := now.Add(s.outputRetentionAfterTerminal())
 	if err := s.Repo.MarkBatchImageJobSettled(ctx, MarkBatchImageJobSettledParams{
 		BatchID:         job.BatchID,
-		ActualCost:      actualCost,
+		ActualCost:      result.ActualCost,
 		ManifestHash:    manifestHash,
 		Now:             &now,
 		OutputExpiresAt: &outputExpiresAt,
@@ -171,15 +184,39 @@ func (s *BatchImageSettlementService) Settle(ctx context.Context, batchID string
 			"request_id":    result.RequestID,
 			"success_count": job.SuccessCount,
 			"fail_count":    job.FailCount,
-			"actual_cost":   actualCost,
+			"actual_cost":   result.ActualCost,
 			"manifest_hash": manifestHash,
 		},
 	}); err != nil {
 		return nil, err
 	}
-	s.recordUsageLog(ctx, job, actualCost, result.RequestID, now)
+	s.recordUsageLog(ctx, job, loggedCost, result.RequestID, now)
 
 	return result, nil
+}
+
+func (s *BatchImageSettlementService) applyExclusiveBilling(ctx context.Context, job *BatchImageJob, actualCost float64, manifestHash string) error {
+	if s == nil || s.BillingRepo == nil || job == nil || job.APIKeyID == nil || job.AccountID == nil {
+		return ErrBatchImageSettlementBillingFailed
+	}
+	cmd := &UsageBillingCommand{
+		RequestID:          BatchImageCaptureRequestID(job.BatchID),
+		APIKeyID:           *job.APIKeyID,
+		UserID:             job.UserID,
+		AccountID:          *job.AccountID,
+		Model:              job.Model,
+		BillingType:        BillingTypeBalance,
+		ImageCount:         job.SuccessCount,
+		APIKeyQuotaCost:    actualCost,
+		RequestPayloadHash: manifestHash,
+	}
+	if job.APIKeyRateLimitEnabled {
+		cmd.APIKeyRateLimitCost = actualCost
+	}
+	if _, err := s.BillingRepo.Apply(ctx, cmd); err != nil {
+		return ErrBatchImageSettlementBillingFailed.WithCause(err)
+	}
+	return nil
 }
 
 // isBatchImageSettlementRetryExhausted 判断 settling job 是否已达重试上限。
@@ -253,7 +290,10 @@ func (s *BatchImageSettlementService) recordUsageLog(ctx context.Context, job *B
 	if s == nil || s.UsageLogRepo == nil || job == nil || job.APIKeyID == nil || job.AccountID == nil {
 		return
 	}
-	billingMode := string(BillingModeImage)
+	billingMode := BatchImageBillingModeStandard
+	if batchImageJobUsesExclusiveBilling(job) {
+		billingMode = BatchImageBillingModeExclusive
+	}
 	accountRateMultiplier := job.AccountRateMultiplier
 	inboundEndpoint := "/v1/images/batches"
 	upstreamEndpoint := "vertex:batchPredictionJobs"
@@ -279,6 +319,10 @@ func (s *BatchImageSettlementService) recordUsageLog(ctx context.Context, job *B
 		ImageSize:             &imageSize,
 		SessionID:             job.SessionID,
 		CreatedAt:             createdAt,
+	}
+	if job.ExclusiveGroupID > 0 {
+		groupID := job.ExclusiveGroupID
+		usageLog.GroupID = &groupID
 	}
 	writeUsageLogBestEffort(ctx, s.UsageLogRepo, usageLog, "service.batch_image_settlement")
 }

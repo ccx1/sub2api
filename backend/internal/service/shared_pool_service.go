@@ -33,6 +33,10 @@ func (s *SharedPoolService) OwnedAccount(ctx context.Context, ownerID, id int64)
 }
 
 func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedPoolAccountInput) (*SharedPoolAccountView, error) {
+	exclusive := in.Exclusive != nil && *in.Exclusive
+	if exclusive {
+		in.Enabled, in.DispatchConsent = false, false
+	}
 	if in.Enabled && !in.DispatchConsent {
 		return nil, infraerrors.BadRequest("SHARED_DISPATCH_CONSENT_REQUIRED", "启用账号前，请明确授权账号参与平台调度")
 	}
@@ -56,6 +60,9 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 		return nil, err
 	}
 	extra := map[string]any{SharedPoolOwnerKey: userID, SharedPoolEnabledKey: in.Enabled, SharedPoolAdminDisabledKey: false, SharedPoolDispatchConsentKey: in.DispatchConsent}
+	if exclusive {
+		extra[ExclusiveModeKey] = true
+	}
 	if dailyCooldown != nil {
 		extra[DailyCooldownExtraKey] = dailyCooldown.ExtraValue()
 	}
@@ -120,6 +127,9 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	}
 	if in.Platform != a.Platform || in.Type != a.Type {
 		return nil, infraerrors.BadRequest("SHARED_IDENTITY_IMMUTABLE", "平台和认证类型不能修改，请重新创建账号")
+	}
+	if in.Exclusive != nil && *in.Exclusive != ExclusiveAccountSelected(a) {
+		return nil, infraerrors.BadRequest("SHARED_SWITCH_SEPARATE", "请通过独享开关修改账号用途")
 	}
 	cfg, err := s.repo.SharedSettings(ctx)
 	if err != nil {

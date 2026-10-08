@@ -571,6 +571,11 @@ func (r *accountRepository) updateLockedAccount(
 		return nil, err
 	}
 	extra = account.Extra
+	if service.ExclusiveAccountSelected(account) {
+		if err := ValidateExclusiveIdentityUpdate(ctx, client, account.ID, account.Credentials); err != nil {
+			return nil, err
+		}
+	}
 
 	schedulable := account.Schedulable
 	if account.Status == service.StatusError {
@@ -1996,6 +2001,9 @@ func (r *accountRepository) AddToGroup(ctx context.Context, accountID, groupID i
 }
 
 func (r *accountRepository) RemoveFromGroup(ctx context.Context, accountID, groupID int64) error {
+	if err := rejectPrivateGroupBinding(ctx, r.client, []int64{groupID}); err != nil {
+		return err
+	}
 	_, err := r.client.AccountGroup.Delete().
 		Where(
 			dbaccountgroup.AccountIDEQ(accountID),

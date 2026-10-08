@@ -31,7 +31,7 @@
           <p v-if="config && !config.platforms.length" class="text-sm text-amber-600">{{ t('sharedPool.noPlatforms') }}</p>
           <div v-if="!accounts.length" class="py-12 text-center"><h2 class="font-semibold">{{ t('sharedPool.emptyAccounts') }}</h2><p class="mt-2 text-sm text-gray-500">{{ t('sharedPool.emptyAccountsHint') }}</p></div>
           <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <SharedAccountCard v-for="account in accounts" :key="account.id" :account="account" :busy="busyIds.has(account.id)" @authorize="authorizingDispatch = account" @protection="protection(account, $event)" @edit="openEdit(account)" @test="testing = account" @remove="removing = account" @usage-updated="refreshAfterUsage" />
+            <SharedAccountCard v-for="account in accounts" :key="account.id" :account="account" :busy="busyIds.has(account.id)" :exclusive-enabled="config?.exclusive_hosting_enabled" @activate-exclusive="activatingExclusive = account" @exclusive-mode="switchingExclusive = { account, enabled: $event }" @authorize="authorizingDispatch = account" @protection="protection(account, $event)" @edit="openEdit(account)" @test="testing = account" @remove="removing = account" @usage-updated="refreshAfterUsage" />
           </div>
           <Pagination v-if="total > 12" :page="page" :page-size="12" :total="total" :show-page-size-selector="false" @update:page="changePage" />
         </template>
@@ -41,6 +41,8 @@
     <SharedAccountDialog v-if="dialogOpen && config" :show="dialogOpen" :account="editing" :config="config" @close="dialogOpen = false" @saved="saved" @import="openImport" />
     <SharedAccountImportDialog v-if="importOpen && config" :show="importOpen" :config="config" :initial-defaults="importDefaults" @close="importOpen = false" @imported="load" />
     <SharedAccountTestDialog v-if="testing" :account="testing" @close="testing = null" @completed="changePage(page)" />
+    <ExclusiveRedeemDialog v-if="activatingExclusive" :account="activatingExclusive" @close="activatingExclusive = null" @activated="exclusiveActivated" />
+    <ConfirmDialog :show="!!switchingExclusive" :title="t('sharedPool.exclusive.title')" :message="t(switchingExclusive?.enabled ? 'sharedPool.exclusive.switchConfirm' : 'sharedPool.exclusive.leaveHint')" @cancel="switchingExclusive = null" @confirm="confirmExclusiveMode" />
     <SharedDispatchConsentDialog v-if="authorizingDispatch && config" :account="authorizingDispatch" :config="config" @close="authorizingDispatch = null" @confirm="authorizeDispatch" />
     <ConfirmDialog :show="!!removing" :title="t('sharedPool.remove')" :message="t('sharedPool.removeConfirm', { name: removing?.name })" danger @cancel="removing = null" @confirm="remove" />
     <ConfirmDialog :show="!!disablingProtection" :title="t('sharedPool.disableProtection')" :message="t('sharedPool.disableProtectionHint')" danger @cancel="disablingProtection = null" @confirm="confirmDisableProtection" />
@@ -62,6 +64,7 @@ import SharedRevenueSplit from '@/components/sharedPool/SharedRevenueSplit.vue'
 import SharedSettlementNotice from '@/components/sharedPool/SharedSettlementNotice.vue'
 import SharedAccountTestDialog from '@/components/sharedPool/SharedAccountTestDialog.vue'
 import SharedDispatchConsentDialog from '@/components/sharedPool/SharedDispatchConsentDialog.vue'
+import ExclusiveRedeemDialog from '@/components/sharedPool/ExclusiveRedeemDialog.vue'
 import SharedEarningsTable from '@/components/sharedPool/SharedEarningsTable.vue'
 import SharedAutoTransferSettings from '@/components/sharedPool/SharedAutoTransferSettings.vue'
 import { sharedPoolAPI, type SharedAccount, type SharedConfig, type SharedPoolOverview, type SharedSummary, type SharedImportDefaults } from '@/api/sharedPool'
@@ -87,6 +90,8 @@ const importOpen = ref(false)
 const importDefaults = ref<SharedImportDefaults>()
 const editing = ref<SharedAccount | null>(null)
 const testing = ref<SharedAccount | null>(null)
+const activatingExclusive = ref<SharedAccount | null>(null)
+const switchingExclusive = ref<{ account: SharedAccount; enabled: boolean } | null>(null)
 const authorizingDispatch = ref<SharedAccount | null>(null)
 const removing = ref<SharedAccount | null>(null)
 const disablingProtection = ref<SharedAccount | null>(null)
@@ -98,6 +103,22 @@ let poolRequestId = 0
 let pendingPoolRequests = 0
 let poolRefreshTimer: ReturnType<typeof setInterval> | undefined
 const money = (value: number) => `$${Number(value || 0).toFixed(4)}`
+async function confirmExclusiveMode() {
+  const request = switchingExclusive.value
+  switchingExclusive.value = null
+  if (!request) return
+  await action(request.account, async () => {
+    try {
+      if (request.enabled && request.account.enabled) await sharedPoolAPI.enable(request.account.id, false)
+      await sharedPoolAPI.setExclusive(request.account.id, request.enabled)
+    } finally { await loadAccounts() }
+  })
+}
+function exclusiveActivated(warning?: string) {
+  activatingExclusive.value = null
+  app.showSuccess(warning || t('sharedPool.saved'))
+  void load()
+}
 const summaryMetrics = computed(() => [
   { key: 'total', value: summary.value?.total_earned || 0 }, { key: 'available', value: summary.value?.available || 0 },
   { key: 'pending', value: summary.value?.pending || 0 }, { key: 'transferred', value: summary.value?.transferred || 0 }

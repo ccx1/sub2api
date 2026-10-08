@@ -35,21 +35,35 @@
 
 ## Decisions
 
+### 实施映射（2026-10-08）
+
+以下为实现时对原技术草案的调整，业务规则不变；源码路径与验收以 [验收记录](verification.md) 为准。
+
+- 独享托管支持现有共享池的 OpenAI、Anthropic、Gemini、Antigravity。Grok 尚无共享池创建/导入入口，独享发码与规则配置也拒绝该平台，不声明 Grok 独享可用。
+- 使用 `268_exclusive_hosting.sql`。兑换码公共数据仍在 `redeem_codes`，独享规格保存在一对一的 `exclusive_code_specs`，避免改写普通兑换码语义；`validity_days`、`expires_at` 复用已有列。用量日志复用已有 `billing_mode` 字段。
+- 管理端独享码 API 为 `/admin/exclusive/codes`、`/admin/exclusive/codes/:id`、`/admin/exclusive/codes/batch` 及 `/admin/exclusive/codes/:id/activations`；设置为 `/admin/exclusive/settings`。用户预览/激活路径保持原方案。
+- 稳定身份实现在 `service/exclusive_identity.go`，自动来源值为 `automatic`。删除时保留原身份，用 `identity_released` 释放唯一索引占位，便于审计。
+- 私有业务走独立准入，公共调度的共享授权判定继续拒绝独享账号。并发在公共槽位服务识别本人私有上下文；普通请求、质检与借票探测保持原有槽位规则。
+- 到期/撤销只按 `group_id / created_at / priority / allowed_models` 完整指纹删除质检拥有的关系。人工修改过的关系及冲突快照保留，质检租约和借票资格结束；新码重激活恢复本人使用，冲突解决前暂停自动分流。
+- 管理员账号列表支持 `identity_missing=true`，在 SQL 计数和分页之前筛选，可与搜索组合；普通用户列表保持归属约束。
+- 共享账号池概览新增“当前独享账号”卡，仅公开有效权益账号总数。质检失败、临时限流、管理员临时停用不影响数量；待激活、已到期、撤销、删除不计入。
+
 ### D1：兑换码自带规格，是有整体有效期的名额包
-```
-redeem_codes 新增：
-  exclusive_platform    VARCHAR(32) NULL   -- 独享码必填
-  exclusive_tiers       JSONB NULL          -- 允许的订阅档次，[] 表示不限
-  exclusive_with_proxy  BOOL NULL
-  max_activations       INT NULL            -- 激活次数上限，管理员可调整
-  used_activations      INT NULL DEFAULT 0
-  bound_user_id         BIGINT NULL
-  service_started_at    TIMESTAMPTZ NULL    -- 首次激活时间
-  service_expires_at    TIMESTAMPTZ NULL    -- = service_started_at + validity_days
-  （有效天数复用已有的 validity_days 列）
-  CHECK (type <> 'exclusive_account' OR (
-    exclusive_platform IS NOT NULL AND exclusive_with_proxy IS NOT NULL AND validity_days >= 1
-    AND max_activations BETWEEN 1 AND 1000 AND used_activations BETWEEN 0 AND max_activations))
+```text
+exclusive_code_specs（与 redeem_codes 一对一）：
+  redeem_code_id        BIGINT PRIMARY KEY
+  platform              VARCHAR(32) NOT NULL
+  tiers                 JSONB NOT NULL DEFAULT '[]' -- [] 表示不限档次
+  with_proxy            BOOL NOT NULL
+  max_activations        INT NOT NULL -- 生成时 1–1000；作废未启用码允许降至 0
+  used_activations       INT NOT NULL DEFAULT 0
+  bound_user_id          BIGINT NULL
+  service_started_at     TIMESTAMPTZ NULL -- 首次激活时间
+  service_expires_at     TIMESTAMPTZ NULL -- 首次激活时间 + validity_days
+  disabled              BOOL NOT NULL DEFAULT FALSE
+  CHECK(max_activations BETWEEN 0 AND 1000)
+  CHECK(used_activations BETWEEN 0 AND max_activations)
+  公共 code/type/notes/expires_at/validity_days 复用 redeem_codes
 ```
 - 新类型 `RedeemTypeExclusiveAccount = "exclusive_account"`。
 - **生成时直接设置规格**，不经过套餐：
@@ -138,12 +152,12 @@ exclusive_grant_events(
   - Anthropic OAuth：`org_uuid` + `account_uuid`。
   - Gemini / Antigravity OAuth：`email`（小写）+ `project_id`。
   - API Key：`api_key` 的哈希（与现有指纹一致）。
-- 保存到 `shared_pool_accounts.upstream_identity`，来源记在 `upstream_identity_source`（`auto` 表示系统自动提取，`admin` 表示管理员手动设置），并对未删除账号建部分唯一索引。删除账号时，与现有指纹让位一致，改写为 `deleted:<account_id>`。
+- 保存到 `shared_pool_accounts.upstream_identity`，来源记在 `upstream_identity_source`（`automatic` 表示系统自动提取，`admin` 表示管理员手动设置），并对 `identity_released=false` 的记录建立部分唯一索引。删除账号时保留身份审计值，设置 `identity_released=true` 释放占位。
 - **无法提取身份的账号**：允许导入和共享（兼容现状），但激活独享时返回 `EXCLUSIVE_IDENTITY_REQUIRED`，提示「无法识别上游账号，请联系管理员设置」，不消耗次数。
 - **管理员手动设置身份**：`PUT /admin/shared-pool/accounts/:id/upstream-identity {fields, reason}`。
   - 管理员按平台填写与自动提取**相同的字段**（OpenAI：`chatgpt_account_id` + `chatgpt_user_id`；Anthropic：`org_uuid` + `account_uuid`；Gemini / Antigravity：`email` + `project_id`），系统用同一个函数计算哈希，保证手动值与日后自动提取的值可比较。写入身份，来源记为 `admin`，并做全局唯一校验，重复则拒绝。
   - 账号有有效独享权益时，不允许修改身份。
-  - 每次设置都写入 `shared_pool_identity_audits(id, account_id, admin_id, before_identity, after_identity, reason, created_at)`。
+  - 每次设置都写入 `shared_pool_identity_audits(id, account_id, actor_user_id, old_identity, new_identity, reason, created_at)`。
   - 管理端共享池账号列表显示身份状态（已识别 / 管理员设置 / 缺失），可按「缺失」筛选。
   - 来源为 `admin` 的账号在凭证刷新或编辑时，如果系统自动提取出身份且与手动值不同，拒绝更新（`EXCLUSIVE_IDENTITY_MISMATCH`）；提取不出时保留手动值。
 - 编辑凭证：若账号存在未撤销的权益（无论是否到期），新凭证的身份必须等于权益里的 `upstream_identity`，否则返回 `EXCLUSIVE_IDENTITY_MISMATCH`。没有权益时，照常更新身份并做唯一性校验。
@@ -151,11 +165,11 @@ exclusive_grant_events(
 
 ### D4：管理员控制兑换码
 - 生成：`POST /admin/redeem-codes/generate`，`type=exclusive_account` 时必填 `exclusive_platform`、`validity_days`、`max_activations`、`exclusive_with_proxy`，选填 `exclusive_tiers` 和 `expires_at`。档次会按平台校验，使用 `canonicalSharedSubscriptionTier`，非法值返回 400。
-- 修改单码：`PATCH /admin/redeem-codes/:id/exclusive {max_activations?, tiers?, validity_days?, with_proxy?, clear_bound_user?, disabled?, reason}`。
+- 修改单码：`PATCH /admin/exclusive/codes/:id {max_activations?, tiers?, validity_days?, with_proxy?, clear_binding?, disabled?, reason}`。
   - `max_activations`：任何未到期状态都可以改，但不能低于已用次数，也不能超过 1000。
   - `tiers`、`validity_days`、`with_proxy`：**只在未启用（`unused`）时可改**，码启用后规格即固定，防止影响已激活账号。
   - 已到期（`expired`）的码拒绝一切修改。
-- 批量调整：`POST /admin/redeem-codes/batch-activations {ids, op: set|add|void_remaining|disable, value?, reason}`。每个码单独校验，逐项返回结果。
+- 批量调整：`POST /admin/exclusive/codes/batch`，参数为 `ids` 与单码共用的 `max_activations`、`delta`、`void_remaining`、`disabled`、`reason` 等调整字段。每个码单独校验，逐项返回结果。
 - 作废剩余次数：把上限设为已用次数。已激活账号不受影响。
 - 查看明细：`GET /admin/redeem-codes/:id/activations`，列出每次激活的用户、账号、上游身份摘要、账号档次、激活时间、到期时间和是否含代理，账号已删除时仍显示。
 - 审计：所有修改写入 `exclusive_code_adjustments(id, redeem_code_id, admin_id, op, before JSONB, after JSONB, reason, created_at)`。修改与激活都对兑换码行加 `FOR UPDATE`，保证并发时不超用。
@@ -172,7 +186,7 @@ exclusive_grant_events(
 激活事务（锁序统一为规则/容量 → 兑换码 → 账号/归属 → 权益 → 关系；先读取规则 ID，再加锁重核，变化则重试）：
 1. **兑换码校验**：类型正确、未停用、`bound_user_id` 为空或等于当前用户、有剩余次数。未启用时检查 `expires_at` 兑换截止时间；已启用时检查 `service_expires_at > now`。
 2. **账号校验**：归属当前用户、未删除、未被管理员停用、平台等于码的平台、档次在码的 `exclusive_tiers` 内（空表示不限，档次来自 `sharedAccountSubscriptionTier`；码限定了档次而账号识别不出档次时拒绝，由管理员用现有的档位覆盖功能设置）、`upstream_identity` 非空、`shared_pool_enabled=false`。
-3. **权益与质检配置校验**：不存在有效权益（`EXCLUSIVE_ALREADY_ACTIVE`）或同码同身份占位（`EXCLUSIVE_CODE_USED_FOR_ACCOUNT`）；按 D13 解析规则与检测能力。配置缺失或能力不支持时拒绝，不消耗次数、不启动计时。
+3. **权益校验**：不存在有效权益（`EXCLUSIVE_ALREADY_ACTIVE`）或同码同身份占位（`EXCLUSIVE_CODE_USED_FOR_ACCOUNT`）；按 D13 解析质检配置，缺规则/能力标记待配置，不阻止合法激活和本人使用，也不放开借票。
 4. **启用码**：首次使用时写入 `service_started_at = now`、`service_expires_at = now + validity_days`，以及 `bound_user_id`（仅多次码）。
 5. **写权益与事件**：`expires_at = service_expires_at`，`with_proxy` 取码的 `exclusive_with_proxy`，事件记录档次；明确撤销当前共享 consent 并记审计，保留历史授权与收益记录。将来再开启共享须重新明确授权。
 6. **分组**：确保私有组存在并绑定账号，保留或建立 D13 规定的质检阶段关系，仅清理无关业务组；不能整表替换成一个私有组。已有质检关系通过规则自身的事务入口转换，维护其变更归属。
@@ -200,7 +214,7 @@ groups + exclusive_owner_user_id BIGINT NULL
   - 仪表盘与用量统计：按分组类型区分，私有分组的用量单独汇总，因为 `actual_cost=0`，不计入平台收入统计。
 
 ### D7：可调度判定与互斥
-- `SharedPoolSharingAllowed` 扩展为 `(enabled || exclusive_active) && !admin_disabled`。
+- 公共调度的 `SharedPoolSharingAllowed` 拒绝独享账号；私有业务通过独立分支验证权益、归属与运行状态，不能把本人可用性扩散为公共授权。
 - 互斥由服务层和仓储层双重保证：
   - `setSharedEnabled(enabled=true)`：存在有效权益时返回 `EXCLUSIVE_SHARING_FORBIDDEN`。
   - 激活独享：要求 `shared_pool_enabled=false`，否则返回 `EXCLUSIVE_SHARING_ACTIVE`。
@@ -215,7 +229,7 @@ groups + exclusive_owner_user_id BIGINT NULL
 3. 权益存在、未撤销、`expires_at > now`、身份匹配。候选快照可缓存；出站前以最新持久化权益作终检，读取失败则拒绝。outbox 更新多实例候选，不能用未失效缓存放行已撤销账号。
 4. 账号可调度，且未被管理员停用。
 5. 满足代理约束（D11）。
-6. 私有请求与质量合格状态的关系见 D13 待决项；分组关系本身不证明质量合格。
+6. 本人业务不检查质检合格状态，未通过、候补、unknown 或缺规则均不能据此拒绝本人调用。
 
 任一条不满足就否决该账号。所有候选都被否决时，走现有 `ErrNoAvailableAccounts` 分支，返回 503 `No available accounts`。私有分组没有回退分组，所以不会回退。
 
@@ -227,7 +241,7 @@ groups + exclusive_owner_user_id BIGINT NULL
 - 前置：`CheckBillingEligibility` 开头判断，私有分组且用户为 owner 时，跳过余额、平台额度和订阅检查。API Key 自设的额度与限流仍然生效。
 - 后置：`buildUsageBillingCommand` 在私有分组下把 `BalanceCost`、`SubscriptionCost`、`AccountQuotaCost` 置 0，不调用 `applySharedPoolBillingSnapshot`，所以不写收益。保留 `APIKeyQuotaCost` 与 `APIKeyRateLimitCost`。
 - 用量日志：照常写入，`total_cost` 保留原始成本，`actual_cost=0`，`billing_mode='exclusive'`。
-- 覆盖路径：Gateway、OpenAI、`openai_live`、批量图片预扣与结算、Grok 媒体。
+- 覆盖当前托管平台的 Gateway、OpenAI、`openai_live` 及批量图片预扣/结算。批量图片保留现有 Gemini 平台与分组开关约束；Grok 暂不支持托管，发码与设置入口拒绝该平台。
 - 备选：分组倍率设为 0。否决，理由是倍率校验要求 > 0，而且管理员一改倍率就会误扣费。
 
 ### D10：并发沿用用户管理中的用户并发
@@ -272,7 +286,7 @@ groups + exclusive_owner_user_id BIGINT NULL
 **规则选择与支持范围**
 
 - 复用现有多规则质检，不另建检测引擎。拟在独享设置中按平台/规范化订阅档位指定质检规则 ID，平台级默认可兜底；档位覆盖优先。每个账号只有一条生效规则，私有组不作为 source/target/failure 阶段组。
-- 激活前复核规则已启用、平台/模型兼容、当前通道可原生检测；缺规则或不支持时返回明确配置/能力错误，不消费兑换次数。代理尚未配置好时沿用 D11：允许激活但提示「待配置代理」，在修好之前不执行检测、业务或来源采集。管理员需先准备好规则再售卖相应规格。
+- 激活时解析规则与原生检测能力；缺规则或不支持时标记待配置并暂停质检/借票，本人仍可使用有效独享权益。代理未就绪则沿用 D11：可激活并提示待配置，但不执行检测、业务或采集，因为代理是正常运行条件。
 - 当前检测能力仅核实到 OpenAI OAuth 原生路径；BPS、Prism、AgentIdentity 及其他平台不能因既有 precheck 跳过而冒充通过。其他平台独享须先补对应检测能力；兑换码跨平台定义不代表本批次已支持。
 - 规则、账号和权益状态需在激活事务内复核。质检当前先锁规则再锁账号；新增流程统一采用规则/容量锁 → 兑换码 → 账号/归属 → 权益 → 关系写入的顺序，多规则锁按 ID 排序。撤销、到期、删除、规则迁移须遵守相同锁序，避免激活与质检死锁。
 - 创建时只登记独享意向，不共享；激活时建立私有关系并进入待选。已有共享账号转独享先停共享，再经激活事务移交质检记录，不复用旧租约或未知代次的合格结论。
@@ -297,9 +311,9 @@ groups + exclusive_owner_user_id BIGINT NULL
 - 规则停用暂停新检测和新入选，保留关系；既有来源只能使用仍有效的合格结论与租约。改变检测标准/规则代次使旧资格失效，先撤回借票资格再重检，私有组保持绑定。
 - 规则迁移、退出或人工改组冲突只撤回规则拥有的关系；不擅自覆盖人工关系。到期等安全状态先禁止借票/业务，残留人工组仅展示冲突；旧回调与旧快照不得恢复私有关系或来源资格。
 
-**本人请求与质检的待决边界**
+**本人请求与质检边界（2026-10-08 用户已确认）**
 
-用户已确认质检和优选组借票，但尚未确认“未通过时本人能否调用”。建议首检未合格或明确复检失败时暂停本人业务，合格候补可自用；优选名额满不应等同质检失败。备选是本人业务不受质检分流结果限制、仅借票受限。实施前固化选择；两种方案都要求有效权益、owner、代理和管理员状态通过，且不能将 candidate.status==admitted 直接当作全部私有请求资格。
+质检只影响进入优选组和作为借票来源，不影响本人业务使用。首检失败、待检、候补、持续复检失败及缺规则时，只要权益有效、owner、代理与账号正常状态通过，本人私有请求仍可用。不得把 candidate.status==admitted 或 QualityQualified 当成本人准入条件。创建/导入默认共享，独享开关默认关闭。
 
 **借票接入与失效**
 
@@ -313,7 +327,7 @@ groups + exclusive_owner_user_id BIGINT NULL
 
 - 优选组 MaxMembers 统计符合质检占位条件的优选成员，独享和人工成员按账号 ID 去重，多规则共用目标组上限。占位不依赖是否开启借票、Cookie 是否就绪或当前借票代理模式是否兼容，不能因 donor 不就绪不断补位超限；私有组的第二条关联不多占名额。
 - 分别展示优选成员数、可借票来源数、对外业务账号数/并发。独享账号可贡献借票容量，其公共业务容量为零；共享池业务统计不能把它算作可消费账号。
-- 用户卡片显示「独享有效」「质检中/候补/优选/未通过」「仅本人调用」「参与借票来源」及阻塞原因。本人可用性按最终待决策略展示，不由共享 enabled=false 推导为停用。
+- 用户卡片分别显示本人运行状态、质检阶段与借票来源资格，质检未通过不能显示成本人不可用，共享 enabled=false 不能推导为独享停用。
 - 沿用按兑换码首次激活计时，等待代理配置、检测或候补均不自动暂停托管期限；激活预览明确说明。质检和来源探测审计单列，target 业务按原链路结算。
 
 ## Risks / Trade-offs
@@ -331,7 +345,7 @@ groups + exclusive_owner_user_id BIGINT NULL
 
 ## Migration Plan
 
-1. 实施时选择未占用序号新增独享迁移；`261_astra_gateway_history.sql` 已存在，禁止复用 261。字段采用兼容默认值，必要的权益版本/质检绑定字段与实际实现一并核定，不在本轮执行数据库变更。
-2. `upstream_identity` 回填由一次性任务在应用层计算，默认关闭，管理员确认后执行，输出重复和无法提取身份的清单。
+1. 独享迁移为 `268_exclusive_hosting.sql`；`261_astra_gateway_history.sql` 已存在，不复用 261。字段采用兼容默认值，只在隔离测试 schema 验证，本次未执行业务库迁移。
+2. `upstream_identity` 回填使用 `cmd/exclusive-identity-backfill`，默认只读预览，管理员核对后显式 `-apply`。重复或无法提取身份的账号只输出 ID 清单，不自动删除或覆盖；详细用法及短暂表锁影响见 [验收记录](verification.md)。
 3. 功能开关 `exclusive_hosting_enabled` 默认 false，关闭时禁止新增激活并隐藏入口；已有权益和组关系仍须执行独享隔离，不能当作普通共享账号。
 4. 应急关闭新激活不等于关闭已有运行链路。停用独享业务/借票时显式停用私有组与来源资格并留存权益；回滚版本必须理解新增隔离状态，否则不得回滚到会忽略独享权限的旧代码。

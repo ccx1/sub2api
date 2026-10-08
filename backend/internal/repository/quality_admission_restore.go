@@ -36,6 +36,7 @@ func withdrawAdmission(ctx context.Context, tx *sql.Tx, c *admissionCandidate, a
 		}
 	}
 	desired = mergeAdmissionBindings(desired, restore)
+	desired = preserveAdmissionPrivate(a, current, desired)
 	if err = validateAdmissionRestore(ctx, tx, a, desired); err != nil {
 		return err
 	}
@@ -95,6 +96,7 @@ func withdrawContinuousAdmission(ctx context.Context, tx *sql.Tx, c *admissionCa
 	if m.Source != nil && findAdmissionBinding(desired, m.Source.GroupID) == nil {
 		desired = append(desired, *m.Source)
 	}
+	desired = preserveAdmissionPrivate(a, current, desired)
 	if err = validateAdmissionRestore(ctx, tx, a, desired); err != nil {
 		return err
 	}
@@ -137,6 +139,13 @@ func withdrawContinuousAdmission(ctx context.Context, tx *sql.Tx, c *admissionCa
 
 func validateAdmissionRestore(ctx context.Context, tx *sql.Tx, a *admissionAccount, bindings []admissionGroupBinding) error {
 	for _, binding := range bindings {
+		private, err := validateAdmissionPrivateBinding(ctx, tx, a, binding.GroupID)
+		if err != nil {
+			return err
+		}
+		if private {
+			continue
+		}
 		p := service.QualityAdmissionPolicy{TargetGroupID: binding.GroupID}
 		g, err := admissionTarget(ctx, tx, &p)
 		if err != nil {

@@ -195,6 +195,14 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 		}
 
 		account := selection.Account
+		account, err = s.prepareExclusiveLiveAccount(ctx, account)
+		if err != nil {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			releaseJoint()
+			return nil, err
+		}
 		if joint.leaseID == "" {
 			leaseID := generateRequestID()
 			acquireCtx, cancelAcquire := context.WithTimeout(ctx, liveRedisOperationTimeout)

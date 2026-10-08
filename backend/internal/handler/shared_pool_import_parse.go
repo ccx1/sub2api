@@ -153,6 +153,7 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	entry := sharedImportEntry{item: sharedImportItem{Index: index, Source: source}, input: service.SharedPoolAccountInput{
 		Platform: defaults.Platform, Type: defaults.Type, Concurrency: defaults.Concurrency,
 		ProxyURL: defaults.ProxyURL, Enabled: defaults.Enabled, DispatchConsent: defaults.DispatchConsent,
+		Exclusive: defaults.Exclusive,
 	}}
 	if defaults.ProtectionEnabled != nil {
 		entry.input.ProtectionEnabled = *defaults.ProtectionEnabled

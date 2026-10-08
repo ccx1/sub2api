@@ -45,7 +45,8 @@ type codexGatewayPinUpstream struct {
 }
 
 type codexGatewayRoute struct {
-	node service.AstraSourceProxyLease
+	node          service.AstraSourceProxyLease
+	donorIdentity string
 	// Process-local only: this may contain proxy credentials. Never expose it.
 	proxy   string
 	cookie  http.Cookie
@@ -67,6 +68,11 @@ func astraSourceResponseFailure(resp *http.Response) string {
 }
 
 func (s *codexGatewayPinUpstream) recordValidatedSource(ctx context.Context, id int64, started time.Time, route *codexGatewayRoute, ok bool) {
+	identity, identityErr := astraDonorIdentity(ctx, s.proxyResolver, id)
+	if ok && (identityErr != nil || route != nil && route.donorIdentity != identity) {
+		s.recordSourceReason(id, started, nil, false, "astra_source_exclusive_ineligible")
+		return
+	}
 	if ok && s.config.RotateNodes && (route == nil || s.proxyResolver == nil || s.proxyResolver.ValidateAstraSourceProxy(ctx, &route.node, 0) != nil) {
 		s.recordSourceReason(id, started, nil, false, "astra_rotation_node_unavailable")
 		return
@@ -86,12 +92,20 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 	if err := s.config.Validate(); err != nil {
 		return nil, err
 	}
+	if source && service.IsAstraSourceAcquisition(req.Context()) {
+		if err := s.validateDonor(req.Context(), accountID); err != nil {
+			return nil, err
+		}
+	}
 	req = req.Clone(service.WithHTTPUpstreamRedirectsDisabled(req.Context()))
 	if target {
 		cookie, sourceID := s.currentCookie(req.URL.Path, time.Now())
 		if cookie == nil {
 			slog.Info("codex_gateway_pin_unavailable", "target_account_id", accountID)
 			return nil, errCodexGatewayPinUnavailable
+		}
+		if err := s.validateDonor(req.Context(), sourceID); err != nil {
+			return nil, err
 		}
 		if s.config.IPAffinity {
 			s.mu.Lock()
@@ -117,6 +131,14 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 		}
 	}
 	started := time.Now()
+	donorIdentity := ""
+	if source && service.IsAstraSourceAcquisition(req.Context()) {
+		var err error
+		donorIdentity, err = astraDonorIdentity(req.Context(), s.proxyResolver, accountID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resp, err := s.delegate.DoWithTLS(req, proxy, accountID, concurrency, profile)
 	if source && s.config.RotateNodes && err == nil && resp != nil && resp.StatusCode >= 400 {
 		if reason := astraSourceResponseFailure(resp); reason != "" {
@@ -132,6 +154,7 @@ func (s *codexGatewayPinUpstream) DoWithTLS(req *http.Request, proxy string, acc
 			received := time.Now()
 			route := codexGatewayRouteFromResponse(resp, req.URL.Path, received, s.config.TTLSeconds)
 			if route != nil {
+				route.donorIdentity = donorIdentity
 				route.proxy = proxy
 				route.node = egress.node
 				if !route.node.ExpiresAt.IsZero() && route.expires.After(route.node.ExpiresAt) {
@@ -472,9 +495,12 @@ func (s *codexGatewayPinUpstream) CodexGatewayPinWSHeader(accountID int64) (stri
 	if !s.config.Enabled || !slices.Contains(s.config.TargetAccountIDs, accountID) {
 		return "", nil
 	}
-	cookie, _ := s.currentCookie("/backend-api/codex/responses", time.Now())
+	cookie, sourceID := s.currentCookie("/backend-api/codex/responses", time.Now())
 	if cookie == nil {
 		return "", errCodexGatewayPinUnavailable
+	}
+	if err := s.validateDonor(context.Background(), sourceID); err != nil {
+		return "", err
 	}
 	return cookie.Value, nil
 }

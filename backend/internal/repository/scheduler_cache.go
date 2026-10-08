@@ -1026,6 +1026,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 	}
 	keys := []string{
 		service.SharedPoolOwnerKey,
+		service.ExclusiveModeKey,
+		service.ExclusiveActiveKey,
+		service.ExclusiveExpiresAtKey,
+		service.ExclusiveGroupIDKey,
+		service.ExclusiveWithProxyKey,
 		service.SharedPoolEnabledKey,
 		service.SharedPoolAdminDisabledKey,
 		service.SharedPoolDispatchConsentKey,

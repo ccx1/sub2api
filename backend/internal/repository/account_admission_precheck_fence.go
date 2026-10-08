@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -69,9 +70,33 @@ func validateAdmissionPrecheck(ctx context.Context, exec sqlExecutor, marker *se
 		return admissionPrecheckStale()
 	}
 	rule := rules[0]
-	if marker.Generation != rule.Generation || len(groups) != 1 || groups[0] != rule.SourceGroupID ||
+	if marker.Generation != rule.Generation || !slices.Contains(groups, rule.SourceGroupID) || len(groups) < 1 || len(groups) > 2 ||
 		!matchesInitialAdmission(rule, marker.OriginalGroupIDs) {
 		return admissionPrecheckStale()
+	}
+	if len(groups) == 2 && groups[0] == groups[1] {
+		return admissionPrecheckStale()
+	}
+	for _, id := range groups {
+		if id == rule.SourceGroupID {
+			continue
+		}
+		if !slices.Contains(marker.OriginalGroupIDs, id) {
+			return admissionPrecheckStale()
+		}
+		rows, err := exec.QueryContext(ctx, `SELECT id FROM groups WHERE id=$1 AND exclusive_owner_user_id IS NOT NULL AND deleted_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		exists := rows.Next()
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return admissionPrecheckStale()
+		}
 	}
 	return nil
 }
@@ -81,7 +106,10 @@ func fenceAccountAdmission(ctx context.Context, exec sqlExecutor, a *service.Acc
 	if err != nil || marker == nil {
 		return marker, err
 	}
-	if len(a.GroupIDs) != 1 || len(groups) != 1 || a.GroupIDs[0] != groups[0] {
+	if len(a.GroupIDs) != len(groups) || len(groups) < 1 || len(groups) > 2 || !slices.Equal(a.GroupIDs, groups) {
+		return nil, admissionPrecheckStale()
+	}
+	if len(groups) == 2 && (!service.QualityAdmissionExclusiveActive(a) || !slices.Contains(groups, service.QualityAdmissionPrivateGroupID(a))) {
 		return nil, admissionPrecheckStale()
 	}
 	if err = lockAdmissionPrecheck(ctx, exec, marker); err != nil {
@@ -101,11 +129,25 @@ func persistAdmissionPrecheckCandidate(ctx context.Context, exec sqlExecutor, ac
 	if err != nil {
 		return err
 	}
-	if len(bindings) != 1 {
+	if len(bindings) < 1 || len(bindings) > 2 {
 		return admissionPrecheckStale()
 	}
-	membership := admissionMembership{Captured: true, Prechecked: true, Source: &bindings[0],
-		Original: admissionBindingsForIDs(bindings, marker.OriginalGroupIDs, priority, bindings[0].GroupID)}
+	source := &bindings[0]
+	if len(bindings) == 2 {
+		rules, err := readAdmissionRules(ctx, exec, `AND id=$1`, marker.RuleID)
+		if err != nil {
+			return err
+		}
+		if len(rules) != 1 {
+			return admissionPrecheckStale()
+		}
+		source = findAdmissionBinding(bindings, rules[0].SourceGroupID)
+	}
+	if source == nil {
+		return admissionPrecheckStale()
+	}
+	membership := admissionMembership{Captured: true, Prechecked: true, Source: source,
+		Original: admissionBindingsForIDs(bindings, marker.OriginalGroupIDs, priority, source.GroupID)}
 	raw, err := json.Marshal(membership)
 	if err != nil {
 		return err

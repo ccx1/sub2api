@@ -735,6 +735,17 @@ func (s *BillingCacheService) IncrementUserPlatformQuotaUsage(userID int64, plat
 // platform 为请求的目标平台（如 "anthropic"），传空串 "" 时跳过 user × platform quota 检查。
 func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user *User, apiKey *APIKey, group *Group, subscription *UserSubscription, platform string) error {
 	defer requesttiming.Observe(ctx, "billing_check")()
+	if group != nil && group.ExclusiveOwnerUserID != nil {
+		if user == nil || !ExclusiveOwnerGroupAllowed(group, user.ID) || !IsExclusivePrivateRequest(apiKey) {
+			return ErrBillingServiceUnavailable
+		}
+		if apiKey.HasRateLimits() {
+			if err := s.checkAPIKeyRateLimits(ctx, apiKey); err != nil {
+				return err
+			}
+		}
+		return s.checkRPM(ctx, user, group)
+	}
 	// 简易模式默认跳过所有计费检查. An explicit key-window opt-in keeps
 	// balance/subscription/platform checks bypassed while enforcing the three
 	// API-key monetary windows from the database source of truth.

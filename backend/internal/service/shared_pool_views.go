@@ -65,6 +65,16 @@ func (s *SharedPoolService) accountViews(ctx context.Context, ownerID int64, rec
 		}
 		p, q := effectiveSharedRates(settings, overrides, r.OwnerUserID)
 		v := sharedAccountView(a, r, p, q, ownerID == 0)
+		if ExclusiveAccountSelected(a) {
+			reader, ok := s.accounts.(ExclusiveAccessRepository)
+			if !ok {
+				return nil, infraerrors.ServiceUnavailable("EXCLUSIVE_STATE_UNAVAILABLE", "独享状态暂不可用")
+			}
+			v.Exclusive, err = reader.ExclusiveAccountState(ctx, a.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if v.DispatchConsent {
 			rate := effectiveSharedSettlementMultiplierForTier(settings, overrides, r.OwnerUserID, a.Platform, SharedPoolOverviewTierForAccount(a))
 			v.SettlementMultiplier = &rate

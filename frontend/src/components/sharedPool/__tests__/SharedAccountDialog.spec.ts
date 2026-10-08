@@ -27,6 +27,17 @@ function render(editing = false, overrides: Partial<SharedAccount> = {}) {
 describe('shared account creation and edit boundaries', () => {
   beforeEach(() => { vi.clearAllMocks(); create.mockResolvedValue({}); update.mockResolvedValue({}) })
 
+  it('keeps sharing as default and requires an explicit exclusive choice', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true, settlement_multiplier: undefined } })
+    wrapper.getComponent(SharedCredentialsForm).vm.$emit('change', { access_token: 'fixture-token' })
+    await wrapper.get('[data-test="exclusive-choice"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ exclusive: true, enabled: false, dispatch_consent: false }))
+    expect(wrapper.text()).toContain('sharedPool.exclusive.pendingHint')
+  })
+
   it('requires credentials for new accounts and sends only contributor fields', async () => {
     const wrapper = render()
     await wrapper.get('#shared-name').setValue(' My account ')

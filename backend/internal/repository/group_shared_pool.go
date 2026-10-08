@@ -95,6 +95,9 @@ func (r *groupRepository) SharedPoolAvailableCapacities(ctx context.Context, gro
 	accountSnapshots := make([]*service.Account, 0, len(accounts))
 	for _, row := range accounts {
 		acc := accountEntityToService(row)
+		if service.ExclusiveAccountSelected(acc) {
+			continue
+		}
 		if row.Edges.Proxy != nil {
 			acc.Proxy = proxyEntityToService(row.Edges.Proxy)
 		}

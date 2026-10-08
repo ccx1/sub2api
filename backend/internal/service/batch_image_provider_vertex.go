@@ -197,6 +197,9 @@ func (p *VertexBatchImageProvider) Submit(ctx context.Context, job *BatchImageJo
 		return nil, err
 	}
 
+	if err := batchImageCheckSubmitGuard(ctx, job); err != nil {
+		return nil, err
+	}
 	accessToken, err := p.accessToken(ctx, account)
 	if err != nil {
 		return nil, mapVertexClientError(err)
@@ -226,8 +229,13 @@ func (p *VertexBatchImageProvider) Submit(ctx context.Context, job *BatchImageJo
 		OutputConfig:   VertexBatchOutputConfig{PredictionsFormat: "jsonl", GCSDestination: VertexBatchGCSDestination{OutputURIPrefix: refs.OutputPrefixURI}},
 		InstanceConfig: &VertexBatchInstanceConfig{KeyField: "key"},
 	}
+	if err := batchImageCheckSubmitGuard(ctx, job); err != nil {
+		_ = p.objectStore.DeleteObject(ctx, accessToken, refs.InputURI)
+		return nil, err
+	}
 	created, err := p.client.CreateBatchPredictionJob(ctx, accessToken, req)
 	if err != nil {
+		_ = p.objectStore.DeleteObject(ctx, accessToken, refs.InputURI)
 		return nil, mapVertexClientError(err)
 	}
 	if created == nil || strings.TrimSpace(created.Name) == "" {
@@ -871,7 +879,7 @@ func (s *VertexGCSObjectStore) OpenObject(ctx context.Context, accessToken strin
 		return nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := s.client.Do(req)
+	resp, err := batchImageHTTPDo(s.client, req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -951,7 +959,7 @@ func doVertexJSON[T any](client *http.Client, req *http.Request) (*T, error) {
 }
 
 func doVertexDecodeJSON(client *http.Client, req *http.Request, out any) error {
-	resp, err := client.Do(req)
+	resp, err := batchImageHTTPDo(client, req)
 	if err != nil {
 		return err
 	}
@@ -963,7 +971,7 @@ func doVertexDecodeJSON(client *http.Client, req *http.Request, out any) error {
 }
 
 func doVertexNoBody(client *http.Client, req *http.Request) error {
-	resp, err := client.Do(req)
+	resp, err := batchImageHTTPDo(client, req)
 	if err != nil {
 		return err
 	}

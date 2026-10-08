@@ -39,6 +39,15 @@ const mountModal = () => mount(BulkEditKeysModal, {
 })
 
 describe('BulkEditKeysModal', () => {
+  it('labels private owner groups as zero balance charge without removing ordinary groups', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ groups: [{ id: 7, name: 'Platform group', is_exclusive: true }, { id: 9, name: 'internal-private', platform: 'openai', exclusive_owner_user_id: 1 }] as Group[] })
+    await wrapper.get('[data-test="enable-group"]').setValue(true)
+    const options = wrapper.getComponent('[data-test="group-input"]').props('options')
+    expect(options.find((option: { value: number }) => option.value === 9).label).toContain('sharedPool.exclusive.ownerAccess')
+    expect(options.find((option: { value: number }) => option.value === 7).label).toBe('Platform group')
+    expect(options.filter((option: { kind?: string }) => option.kind === 'group').every((option: { disabled: boolean }) => option.disabled)).toBe(true)
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     bulkUpdate.mockResolvedValue({ succeededIds: [1, 2], failures: [] })

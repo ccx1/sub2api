@@ -109,6 +109,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // openAIAutoReset
 		nil, // modelAvailabilityRecheck
 		nil, // sharedPoolAutoTransfer
+		nil, // exclusiveExpiry
 		nil, // promptAudit
 		nil, // pluginManager
 	)

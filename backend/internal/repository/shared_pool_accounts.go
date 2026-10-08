@@ -34,14 +34,18 @@ func (r *sharedPoolRepository) GetSharedAccount(ctx context.Context, ownerID, id
 func (r *sharedPoolRepository) ListSharedAccounts(ctx context.Context, ownerID int64, page, size int) ([]service.SharedPoolAccountRecord, int64, error) {
 	var total int64
 	search := service.SharedPoolSearch(ctx)
+	identityFilter := ""
+	if service.SharedPoolIdentityMissing(ctx) {
+		identityFilter = " AND COALESCE(s.upstream_identity,'')=''"
+	}
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_pool_accounts s JOIN accounts a ON a.id=s.account_id JOIN users u ON u.id=s.owner_user_id
-        WHERE ($1=0 OR s.owner_user_id=$1) AND a.deleted_at IS NULL AND ($2='' OR a.name ILIKE '%'||$2||'%' OR u.email ILIKE '%'||$2||'%')`, ownerID, search).Scan(&total)
+        WHERE ($1=0 OR s.owner_user_id=$1) AND a.deleted_at IS NULL AND ($2='' OR a.name ILIKE '%'||$2||'%' OR u.email ILIKE '%'||$2||'%')`+identityFilter, ownerID, search).Scan(&total)
 	if err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT s.account_id,s.owner_user_id,u.email,s.enabled,s.admin_disabled
         FROM shared_pool_accounts s JOIN accounts a ON a.id=s.account_id JOIN users u ON u.id=s.owner_user_id
-        WHERE ($1=0 OR s.owner_user_id=$1) AND a.deleted_at IS NULL AND ($4='' OR a.name ILIKE '%'||$4||'%' OR u.email ILIKE '%'||$4||'%')
+        WHERE ($1=0 OR s.owner_user_id=$1) AND a.deleted_at IS NULL AND ($4='' OR a.name ILIKE '%'||$4||'%' OR u.email ILIKE '%'||$4||'%')`+identityFilter+`
         ORDER BY s.account_id DESC LIMIT $2 OFFSET $3`, ownerID, size, (int64(page)-1)*int64(size), search)
 	if err != nil {
 		return nil, 0, err
@@ -84,6 +88,14 @@ func (r *sharedPoolRepository) CreateSharedAccount(ctx context.Context, a *servi
 	if err != nil {
 		return err
 	}
+	if service.ExclusiveAccountSelected(a) {
+		if _, err = tx.Client().ExecContext(ctx, `UPDATE shared_pool_accounts SET exclusive_mode=TRUE WHERE account_id=$1`, a.ID); err != nil {
+			return err
+		}
+	}
+	if err = RegisterExclusiveUpstreamIdentity(ctx, tx.Client(), a); err != nil {
+		return err
+	}
 	for _, id := range a.GroupIDs {
 		if _, err = tx.AccountGroup.Create().SetAccountID(a.ID).SetGroupID(id).SetPriority(a.Priority).Save(ctx); err != nil {
 			return err
@@ -108,7 +120,13 @@ func (r *sharedPoolRepository) RemoveSharedAccount(ctx context.Context, ownerID,
 		return err
 	}
 	defer tx.Rollback()
+	if err = lockAdmissionRules(ctx, tx); err != nil {
+		return err
+	}
 	if err = lockSharedAccount(ctx, tx, ownerID, id); err != nil {
+		return err
+	}
+	if err = FinishExclusiveAccountDeletion(ctx, tx, id); err != nil {
 		return err
 	}
 	groupIDs, err := sharedAccountGroupIDs(ctx, tx, id)

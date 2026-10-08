@@ -7,6 +7,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqljson"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
+	dbaccountgroup "github.com/Wei-Shaw/sub2api/ent/accountgroup"
 	dbgroup "github.com/Wei-Shaw/sub2api/ent/group"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -38,6 +39,20 @@ func validateSharedAccountGroupBindings(ctx context.Context, client *dbent.Clien
 		return translatePersistenceError(err, service.ErrAccountNotFound, nil)
 	}
 	if _, shared := account.Extra[service.SharedPoolOwnerKey]; !shared {
+		return rejectPrivateGroupBinding(ctx, client, groupIDs)
+	}
+	if service.ExclusiveAccountSelected(&service.Account{Extra: account.Extra}) {
+		current, e := client.AccountGroup.Query().Where(dbaccountgroup.AccountIDEQ(accountID)).All(ctx)
+		if e != nil {
+			return e
+		}
+		ids := make([]int64, 0, len(current))
+		for _, binding := range current {
+			ids = append(ids, binding.GroupID)
+		}
+		if !sameGroupIDSet(ids, groupIDs) {
+			return infraerrors.BadRequest("EXCLUSIVE_GROUP_PROTECTED", "独享账号分组由权益和质检流程维护")
+		}
 		return nil
 	}
 	if _, err := client.ExecContext(ctx, "UPDATE shared_pool_accounts SET assigned=TRUE,updated_at=NOW() WHERE account_id=$1", accountID); err != nil {
@@ -67,7 +82,7 @@ func validateSharedAccountGroupBindings(ctx context.Context, client *dbent.Clien
 }
 
 func sharedAccountGroupAllowed(group *service.Group, platform, kind string, consented bool) bool {
-	if group == nil || !group.IsActive() || group.Platform != platform || group.Platform == service.PlatformComposite ||
+	if group == nil || group.ExclusiveOwnerUserID != nil || !group.IsActive() || group.Platform != platform || group.Platform == service.PlatformComposite ||
 		(group.RequireOAuthOnly && kind != service.AccountTypeOAuth) {
 		return false
 	}
@@ -84,6 +99,9 @@ func sharedAccountDefaultGroupAllowed(group *service.Group, platform, kind strin
 }
 
 func validateSharedAccountsForGroup(ctx context.Context, client *dbent.Client, accountIDs []int64, groupID int64) error {
+	if err := rejectPrivateGroupBinding(ctx, client, []int64{groupID}); err != nil {
+		return err
+	}
 	accounts, err := client.Account.Query().Where(dbaccount.IDIn(accountIDs...), dbaccount.DeletedAtIsNil()).
 		Select(dbaccount.FieldID, dbaccount.FieldExtra, dbaccount.FieldPlatform, dbaccount.FieldType).Order(dbaccount.ByID()).ForUpdate().All(ctx)
 	if err != nil {
@@ -91,6 +109,9 @@ func validateSharedAccountsForGroup(ctx context.Context, client *dbent.Client, a
 	}
 	var target *service.Group
 	for _, account := range accounts {
+		if service.ExclusiveAccountSelected(&service.Account{Extra: account.Extra}) {
+			return infraerrors.BadRequest("EXCLUSIVE_GROUP_PROTECTED", "独享账号仅通过质检管理阶段组")
+		}
 		if _, shared := account.Extra[service.SharedPoolOwnerKey]; !shared {
 			continue
 		}

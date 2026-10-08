@@ -569,6 +569,7 @@ export interface ReasoningEffortMapping {
 }
 
 export interface Group {
+  exclusive_owner_user_id?: number | null
   id: number
   name: string
   description: string | null

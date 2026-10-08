@@ -19,19 +19,30 @@ const overview = (overrides: Partial<SharedPoolOverview> = {}): SharedPoolOvervi
 const render = (value: SharedPoolOverview | null = overview(), stale = false) => mount(SharedPoolCatalog, { props: { overview: value, stale } })
 
 describe('shared account resource overview', () => {
-  it('shows one card per platform and tier without the three aggregate cards', () => {
+  it('shows the exclusive count and one card per platform and tier without retired aggregate cards', () => {
     const wrapper = render(overview({ tiers: [tier(), tier({ tier: 'pro', total_accounts: 3, available_accounts: 2, participating_accounts: 0, schedulable_accounts: 0, available: false })] }))
     expect(wrapper.find('[data-test="overview-counts"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="overview-concurrency"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="your-settlement-multiplier"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-test="tier-card"]')).toHaveLength(2)
     expect(wrapper.find('[data-test="tier-card"] [data-test="your-settlement-multiplier"]').exists()).toBe(false)
-    expect(wrapper.findAll('.card')).toHaveLength(2)
+    expect(wrapper.findAll('.card')).toHaveLength(3)
     expect(wrapper.get('[data-test="participating-accounts"]').text()).toBe('7 / 9 / 10')
     expect(wrapper.get('[data-test="concurrency-usage"]').text()).toBe('8 / 36')
     expect(wrapper.text()).toContain('2026-09-20T12:00:00Z')
     expect(wrapper.find('a').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('sharedPool.usePool')
+  })
+
+  it('shows the aggregate entitlement count independently from shared tiers with old-response compatibility', async () => {
+    const wrapper = render(overview({ exclusive_accounts: 12, tiers: [] }))
+    expect(wrapper.get('[data-test="exclusive-accounts-count"]').text()).toBe('12')
+    expect(wrapper.get('[data-test="exclusive-accounts-card"]').text()).toContain('sharedPool.exclusive.currentAccountsHint')
+    expect(wrapper.get('[data-test="exclusive-accounts-card"]').find('a').exists()).toBe(false)
+    await wrapper.setProps({ overview: overview({ exclusive_accounts: undefined }) })
+    expect(wrapper.get('[data-test="exclusive-accounts-count"]').text()).toBe('0')
+    await wrapper.setProps({ overview: overview({ exclusive_accounts: 12 }), stale: true })
+    expect(wrapper.get('[data-test="exclusive-accounts-count"]').text()).toBe('—')
   })
 
   it('retains unavailable tiers with their full account counts and distinguishes platform and account types', () => {

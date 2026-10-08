@@ -162,8 +162,9 @@
                 class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
                 :title="t('keys.clickToChangeGroup')"
               >
+                <span v-if="row.group?.exclusive_owner_user_id" class="text-xs font-medium text-cyan-700 dark:text-cyan-300">{{ t('sharedPool.exclusive.groupLabel', { platform: row.group.platform }) }} · {{ t('sharedPool.exclusive.ownerAccess') }}</span>
                 <GroupBadge
-                  v-if="row.group"
+                  v-else-if="row.group"
                   :name="row.group.name"
                   :platform="row.group.platform"
                   :subscription-type="row.group.subscription_type"
@@ -581,8 +582,9 @@
             data-tour="key-form-group"
           >
             <template #selected="{ option }">
+              <span v-if="(option as unknown as GroupOption)?.privateGroup" class="text-xs text-cyan-700 dark:text-cyan-300">{{ (option as unknown as GroupOption).label }} · {{ t('sharedPool.exclusive.ownerAccess') }}</span>
               <GroupBadge
-                v-if="option"
+                v-else-if="option"
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
                 :subscription-type="(option as unknown as GroupOption).subscriptionType"
@@ -596,7 +598,10 @@
               <span v-else class="text-gray-400">{{ t('keys.selectGroup') }}</span>
             </template>
             <template #option="{ option, selected }">
+              <span v-if="option.kind === 'group'" class="text-xs font-semibold">{{ option.label }}</span>
+              <div v-else-if="(option as unknown as GroupOption).privateGroup"><p>{{ option.label }}</p><p class="mt-1 text-xs text-cyan-600">{{ t('sharedPool.exclusive.ownerAccess') }}</p></div>
               <GroupOptionItem
+                v-else
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
                 :subscription-type="(option as unknown as GroupOption).subscriptionType"
@@ -1215,9 +1220,10 @@
         </div>
         <!-- Group list -->
         <div class="max-h-80 overflow-y-auto p-1.5">
+          <template v-for="option in filteredGroupOptions" :key="option.value">
+          <p v-if="option.kind === 'group'" class="px-3 py-2 text-xs font-semibold text-gray-500">{{ option.label }}</p>
           <button
-            v-for="option in filteredGroupOptions"
-            :key="option.value ?? 'null'"
+            v-else
             @click="changeGroup(selectedKeyForGroup!, option.value)"
             :class="[
               'flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors',
@@ -1229,7 +1235,9 @@
             ]"
             :title="option.description || undefined"
           >
+            <div v-if="option.privateGroup" class="text-left"><p>{{ option.label }}</p><p class="mt-1 text-xs text-cyan-600">{{ t('sharedPool.exclusive.ownerAccess') }}</p></div>
             <GroupOptionItem
+              v-else
               :name="option.label"
               :platform="option.platform"
               :subscription-type="option.subscriptionType"
@@ -1246,6 +1254,7 @@
               "
             />
           </button>
+          </template>
           <!-- Empty state when search has no results -->
           <div v-if="filteredGroupOptions.length === 0" class="py-4 text-center text-sm text-gray-400 dark:text-gray-500">
             {{ t('keys.noGroupFound') }}
@@ -1257,6 +1266,7 @@
 </template>
 
 <script setup lang="ts">
+import { isPrivateGroup, withGroupHeadings } from '@/components/keys/exclusiveGroupOptions'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
@@ -1303,6 +1313,8 @@ const formatDateTimeLocal = (isoDate: string): string => {
 }
 
 interface GroupOption {
+  privateGroup?: boolean
+  kind?: 'group'
   value: number
   label: string
   description: string | null
@@ -1642,7 +1654,7 @@ const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
 const groupFilterOptions = computed(() => [
   { value: '', label: t('keys.allGroups') },
   { value: 0, label: t('keys.noGroup') },
-  ...groups.value.map((g) => ({ value: g.id, label: g.name }))
+  ...groups.value.map((g) => ({ value: g.id, label: isPrivateGroup(g) ? t('sharedPool.exclusive.groupLabel', { platform: g.platform }) : g.name }))
 ])
 
 const statusFilterOptions = computed(() => [
@@ -1673,7 +1685,8 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
 const groupOptions = computed(() =>
   groups.value.map((group) => ({
     value: group.id,
-    label: group.name,
+    label: isPrivateGroup(group) ? t('sharedPool.exclusive.groupLabel', { platform: group.platform }) : group.name,
+    privateGroup: isPrivateGroup(group),
     description: group.description,
     rate: group.rate_multiplier,
     userRate: userGroupRates.value[group.id] ?? null,
@@ -1693,10 +1706,10 @@ const createProviderOptions = computed(() => KEY_GROUP_PROVIDERS.map((value) => 
   count: groups.value.filter((group) => getKeyGroupProvider(group.platform) === value).length
 })))
 
-const formGroupOptions = computed(() => showEditModal.value
+const groupHeadingLabels = computed(() => ({ platform: t('sharedPool.exclusive.platformGroups'), private: t('sharedPool.exclusive.myPrivateGroups') }))
+const formGroupOptions = computed(() => withGroupHeadings(showEditModal.value
   ? groupOptions.value
-  : groupOptions.value.filter((group) => getKeyGroupProvider(group.platform) === createProvider.value)
-)
+  : groupOptions.value.filter((group) => getKeyGroupProvider(group.platform) === createProvider.value), groupHeadingLabels.value))
 
 const selectCreateProvider = (provider: KeyGroupProvider) => {
   if (createProvider.value === provider) return
@@ -1719,11 +1732,11 @@ watch([showCreateModal, createProviderOptions], ([isOpen, providers], [wasOpen])
 const groupSearchQuery = ref('')
 const filteredGroupOptions = computed(() => {
   const query = groupSearchQuery.value.trim().toLowerCase()
-  if (!query) return groupOptions.value
-  return groupOptions.value.filter((opt) => {
+  const options = !query ? groupOptions.value : groupOptions.value.filter((opt) => {
     return opt.label.toLowerCase().includes(query) ||
       (opt.description && opt.description.toLowerCase().includes(query))
   })
+  return withGroupHeadings(options, groupHeadingLabels.value)
 })
 
 const copyToClipboard = async (text: string, keyId: number) => {

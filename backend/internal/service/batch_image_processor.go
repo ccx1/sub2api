@@ -35,6 +35,10 @@ type BatchImageAccountLookup interface {
 	GetByID(ctx context.Context, id int64) (*Account, error)
 }
 
+type BatchImageExclusiveStateLookup interface {
+	ExclusiveAccountState(ctx context.Context, id int64) (*ExclusiveAccountState, error)
+}
+
 type BatchImageAccountRepositoryResolver struct {
 	Repo BatchImageAccountLookup
 }
@@ -44,6 +48,17 @@ func (r *BatchImageAccountRepositoryResolver) ResolveBatchImageAccount(ctx conte
 		return nil, ErrAccountNotFound
 	}
 	return r.Repo.GetByID(ctx, accountID)
+}
+
+func (r *BatchImageAccountRepositoryResolver) ExclusiveAccountState(ctx context.Context, accountID int64) (*ExclusiveAccountState, error) {
+	if r == nil || r.Repo == nil {
+		return nil, ErrAccountNotFound
+	}
+	reader, ok := r.Repo.(BatchImageExclusiveStateLookup)
+	if !ok {
+		return nil, ErrBatchImageExclusiveAuthorization
+	}
+	return reader.ExclusiveAccountState(ctx, accountID)
 }
 
 type BatchImageProviderProcessor struct {
@@ -86,8 +101,27 @@ func (p *BatchImageProviderProcessor) Process(ctx context.Context, batchID strin
 	if !provider.SupportsAccount(account) {
 		return BatchImageProcessResult{}, ErrBatchImageProviderUnsupportedAccount
 	}
+	if batchImageJobUsesExclusiveBilling(job) && strings.TrimSpace(batchImageDerefString(job.ProviderJobName)) == "" {
+		if err := p.ensureExclusiveJobAuthorization(ctx, job, account); err != nil {
+			_ = p.Repo.TransitionBatchImageJobStatus(ctx, job.BatchID, BatchImageJobStatusFailed, BatchImageTransitionOptions{
+				ErrorCode:    batchImageStringPtr("EXCLUSIVE_AUTHORIZATION_FAILED"),
+				ErrorMessage: batchImageStringPtr(err.Error()),
+				EventType:    "exclusive_authorization_failed",
+				EventPayload: map[string]any{"batch_id": job.BatchID},
+			})
+			job.Status = BatchImageJobStatusFailed
+			if releaseErr := p.releaseTerminalHold(ctx, job); releaseErr != nil {
+				return BatchImageProcessResult{}, releaseErr
+			}
+			return BatchImageProcessResult{Terminal: true}, nil
+		}
+	}
 	if strings.TrimSpace(batchImageDerefString(job.ProviderJobName)) == "" {
 		return BatchImageProcessResult{}, ErrBatchImageMissingProviderJobName
+	}
+	ctx, account, err = batchImagePrepareOutbound(ctx, job, account, p.AccountResolver)
+	if err != nil {
+		return BatchImageProcessResult{}, err
 	}
 
 	if job.Status == BatchImageJobStatusIndexing {
@@ -173,6 +207,21 @@ func (p *BatchImageProviderProcessor) Process(ctx context.Context, batchID strin
 	default:
 		return BatchImageProcessResult{RequeueAfter: p.requeueDelay(status.SuggestedRequeueAfter)}, nil
 	}
+}
+
+func (p *BatchImageProviderProcessor) ensureExclusiveJobAuthorization(ctx context.Context, job *BatchImageJob, account *Account) error {
+	if job == nil || account == nil || !batchImageJobUsesExclusiveBilling(job) {
+		return nil
+	}
+	stateReader, ok := p.AccountResolver.(BatchImageExclusiveStateLookup)
+	if !ok {
+		return ErrBatchImageExclusiveAuthorization
+	}
+	state, err := stateReader.ExclusiveAccountState(ctx, account.ID)
+	if err != nil || !batchImageExclusiveGrantMatches(job, state) {
+		return ErrBatchImageExclusiveAuthorization
+	}
+	return nil
 }
 
 func (p *BatchImageProviderProcessor) indexAndSettle(ctx context.Context, job *BatchImageJob, provider BatchImageProvider, account *Account) (BatchImageProcessResult, error) {

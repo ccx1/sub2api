@@ -74,6 +74,7 @@ func admitCandidate(ctx context.Context, tx *sql.Tx, c *admissionCandidate, a *a
 			desired = mergeAdmissionBindings(admissionWithoutSource(c.Membership.Original, p.SourceGroupID), desired)
 		}
 	}
+	desired = preserveAdmissionPrivate(a, current, desired)
 	if err = validateAdmissionDestinations(ctx, tx, a, p, desired); err != nil {
 		if infraerrors.Code(err) != 400 {
 			return err

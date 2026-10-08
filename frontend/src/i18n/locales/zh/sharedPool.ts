@@ -1,4 +1,6 @@
+import exclusive from './exclusive'
 export default {
+  exclusive,
   resourceOverview: '共享账号资源概览', overviewHint: '查看各平台和订阅档位的共享账号数量与运行状态。同一账号只统计一次，暂不可调度的账号也计入总数。',
   schedulableTotal: '可调度 / 账号总数', overviewCountHint: '按账号去重统计，不因接入多个分组而重复计数。',
   participatingTotal: '参与调度 / 可用账号 / 总账号', participatingConcurrency: '当前共享并发 / 参与调度总并发',

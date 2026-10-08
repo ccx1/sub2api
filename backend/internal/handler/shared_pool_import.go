@@ -35,6 +35,7 @@ type sharedImportDefaults struct {
 	ProxyURL            *string                          `json:"proxy_url"`
 	Enabled             bool                             `json:"enabled"`
 	DispatchConsent     bool                             `json:"dispatch_consent"`
+	Exclusive           *bool                            `json:"exclusive,omitempty"`
 	ProtectionEnabled   *bool                            `json:"protection_enabled"`
 	CodexTicketEnabled  *bool                            `json:"codex_ticket_enabled"`
 	ExcelBPSEnabled     *bool                            `json:"excel_bps_enabled"`

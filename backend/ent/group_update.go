@@ -209,6 +209,33 @@ func (_u *GroupUpdate) SetNillableIsSharedPool(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (_u *GroupUpdate) SetExclusiveOwnerUserID(v int64) *GroupUpdate {
+	_u.mutation.ResetExclusiveOwnerUserID()
+	_u.mutation.SetExclusiveOwnerUserID(v)
+	return _u
+}
+
+// SetNillableExclusiveOwnerUserID sets the "exclusive_owner_user_id" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableExclusiveOwnerUserID(v *int64) *GroupUpdate {
+	if v != nil {
+		_u.SetExclusiveOwnerUserID(*v)
+	}
+	return _u
+}
+
+// AddExclusiveOwnerUserID adds value to the "exclusive_owner_user_id" field.
+func (_u *GroupUpdate) AddExclusiveOwnerUserID(v int64) *GroupUpdate {
+	_u.mutation.AddExclusiveOwnerUserID(v)
+	return _u
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (_u *GroupUpdate) ClearExclusiveOwnerUserID() *GroupUpdate {
+	_u.mutation.ClearExclusiveOwnerUserID()
+	return _u
+}
+
 // SetSecurityPolicyEnabled sets the "security_policy_enabled" field.
 func (_u *GroupUpdate) SetSecurityPolicyEnabled(v bool) *GroupUpdate {
 	_u.mutation.SetSecurityPolicyEnabled(v)
@@ -1683,6 +1710,15 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.IsSharedPool(); ok {
 		_spec.SetField(group.FieldIsSharedPool, field.TypeBool, value)
 	}
+	if value, ok := _u.mutation.ExclusiveOwnerUserID(); ok {
+		_spec.SetField(group.FieldExclusiveOwnerUserID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedExclusiveOwnerUserID(); ok {
+		_spec.AddField(group.FieldExclusiveOwnerUserID, field.TypeInt64, value)
+	}
+	if _u.mutation.ExclusiveOwnerUserIDCleared() {
+		_spec.ClearField(group.FieldExclusiveOwnerUserID, field.TypeInt64)
+	}
 	if value, ok := _u.mutation.SecurityPolicyEnabled(); ok {
 		_spec.SetField(group.FieldSecurityPolicyEnabled, field.TypeBool, value)
 	}
@@ -2490,6 +2526,33 @@ func (_u *GroupUpdateOne) SetNillableIsSharedPool(v *bool) *GroupUpdateOne {
 	if v != nil {
 		_u.SetIsSharedPool(*v)
 	}
+	return _u
+}
+
+// SetExclusiveOwnerUserID sets the "exclusive_owner_user_id" field.
+func (_u *GroupUpdateOne) SetExclusiveOwnerUserID(v int64) *GroupUpdateOne {
+	_u.mutation.ResetExclusiveOwnerUserID()
+	_u.mutation.SetExclusiveOwnerUserID(v)
+	return _u
+}
+
+// SetNillableExclusiveOwnerUserID sets the "exclusive_owner_user_id" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableExclusiveOwnerUserID(v *int64) *GroupUpdateOne {
+	if v != nil {
+		_u.SetExclusiveOwnerUserID(*v)
+	}
+	return _u
+}
+
+// AddExclusiveOwnerUserID adds value to the "exclusive_owner_user_id" field.
+func (_u *GroupUpdateOne) AddExclusiveOwnerUserID(v int64) *GroupUpdateOne {
+	_u.mutation.AddExclusiveOwnerUserID(v)
+	return _u
+}
+
+// ClearExclusiveOwnerUserID clears the value of the "exclusive_owner_user_id" field.
+func (_u *GroupUpdateOne) ClearExclusiveOwnerUserID() *GroupUpdateOne {
+	_u.mutation.ClearExclusiveOwnerUserID()
 	return _u
 }
 
@@ -3996,6 +4059,15 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.IsSharedPool(); ok {
 		_spec.SetField(group.FieldIsSharedPool, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.ExclusiveOwnerUserID(); ok {
+		_spec.SetField(group.FieldExclusiveOwnerUserID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedExclusiveOwnerUserID(); ok {
+		_spec.AddField(group.FieldExclusiveOwnerUserID, field.TypeInt64, value)
+	}
+	if _u.mutation.ExclusiveOwnerUserIDCleared() {
+		_spec.ClearField(group.FieldExclusiveOwnerUserID, field.TypeInt64)
 	}
 	if value, ok := _u.mutation.SecurityPolicyEnabled(); ok {
 		_spec.SetField(group.FieldSecurityPolicyEnabled, field.TypeBool, value)

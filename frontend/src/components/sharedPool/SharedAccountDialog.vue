@@ -47,9 +47,10 @@
           <p v-else class="text-sm text-gray-500">{{ t('sharedPool.keepProxy') }} · {{ t(account.proxy_mode === 'random' ? 'sharedPool.randomProxy' : 'sharedPool.customProxy') }}</p>
           <p class="input-hint">{{ t('sharedPool.proxyHint', { rate: config.proxy_rate_bps / 100 }) }}</p>
         </div>
-        <SharedRevenueSplit :config="config" :use-random-proxy="account && !changeProxy ? account.proxy_mode === 'random' : !form.proxy_url?.trim()" inline />
-        <SharedSettlementNotice v-if="!account" :config="config" :platform="form.platform" />
-        <p v-if="!account" class="input-hint">{{ t('sharedPool.autoDispatchHint') }}</p>
+        <ExclusiveChoice v-if="!account && config.exclusive_hosting_enabled" v-model="exclusive" />
+        <SharedRevenueSplit v-if="!exclusive" :config="config" :use-random-proxy="account && !changeProxy ? account.proxy_mode === 'random' : !form.proxy_url?.trim()" inline />
+        <SharedSettlementNotice v-if="!account && !exclusive" :config="config" :platform="form.platform" />
+        <p v-if="!account && !exclusive" class="input-hint">{{ t('sharedPool.autoDispatchHint') }}</p>
         <div class="space-y-2">
           <DailyCooldownSettings v-model="dailyCooldown" :disabled="saving" @update:model-value="dailyCooldownChanged = true" />
           <p class="input-hint">{{ t('sharedPool.dailyCooldownHint') }}</p>
@@ -100,6 +101,7 @@ import Icon from '@/components/icons/Icon.vue'
 import SharedCredentialsForm from './SharedCredentialsForm.vue'
 import SharedRevenueSplit from './SharedRevenueSplit.vue'
 import SharedSettlementNotice from './SharedSettlementNotice.vue'
+import ExclusiveChoice from './ExclusiveChoice.vue'
 import { hasSettlementPolicy } from './settlementPolicy'
 import { resolveSharedAccountImportDefaults } from './sharedAccountImportDefaults'
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
@@ -120,6 +122,8 @@ const platformColors: Record<SharedPlatform, string> = {
   gemini: 'text-blue-600 dark:text-blue-400', antigravity: 'text-purple-600 dark:text-purple-400'
 }
 const importDefaults = resolveSharedAccountImportDefaults(props.account ? undefined : props.config.import_defaults)
+const exclusive = ref(props.account?.exclusive?.selected === true)
+const sharingInput = () => exclusive.value ? { exclusive: true, enabled: false, dispatch_consent: false } : { enabled: true, dispatch_consent: true }
 const form = reactive<SharedAccountInput>({
   name: props.account?.name || '', platform: props.account?.platform || props.config.platforms[0] || 'openai',
   type: props.account?.type || 'oauth', concurrency: props.account?.concurrency || 1, proxy_url: '',
@@ -176,14 +180,14 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', { ...form, enabled: true, dispatch_consent: true, ...excelBPSInput(), ...prismInput(), ...cooldownInput() })
+  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput() })
 }
 function submit() {
   if (saving.value || authorizing.value) return
   error.value = ''
   if (props.account && !form.name.trim()) { error.value = t('admin.accounts.enterAccountName'); return }
   if (!validateCooldown()) return
-  if (!props.account && !canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
+  if (!props.account && !exclusive.value && !canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
   if (!props.account && (!credentialsValid.value || !credentials.value)) { error.value = t('sharedPool.credentialsRequired'); return }
   if (freePlan.value && excelBPSEnabled.value) { error.value = t('admin.accounts.openai.excelBPSFreeUnsupported'); return }
   void save()
@@ -202,7 +206,7 @@ async function save() {
       }
       await sharedPoolAPI.update(props.account.id, input)
     } else {
-      await sharedPoolAPI.create({ ...form, enabled: true, dispatch_consent: true, ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
+      await sharedPoolAPI.create({ ...form, ...sharingInput(), ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
         ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}) })
     }
     emit('saved')

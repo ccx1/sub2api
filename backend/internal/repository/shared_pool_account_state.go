@@ -46,6 +46,10 @@ func (r *sharedPoolRepository) SetSharedAccountState(ctx context.Context, id int
 		}
 	}
 	consented, patch, err := prepareSharedDispatchState(extra, &state)
+	if service.ExclusiveAccountSelected(&service.Account{Extra: extra}) &&
+		(state.Enabled != nil && *state.Enabled || state.GroupIDs != nil || state.DispatchConsent != nil) {
+		return infraerrors.BadRequest("EXCLUSIVE_SHARING_FORBIDDEN", "独享账号不能开启共享或通过普通入口更换分组")
+	}
 	if err != nil {
 		return err
 	}

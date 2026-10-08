@@ -81,6 +81,20 @@ type BatchImageOwner struct {
 	GroupID  *int64
 }
 
+const (
+	BatchImageBillingModeStandard  = "image"
+	BatchImageBillingModeExclusive = "exclusive"
+)
+
+type batchImageExclusiveSnapshot struct {
+	BillingMode           string
+	ExclusiveEventID      int64
+	ExclusiveGroupID      int64
+	ExclusiveGrantVersion int64
+	ExclusiveWithProxy    bool
+	ExclusiveIdentity     string
+}
+
 type BatchImagePublicService struct {
 	Repo              BatchImageRepository
 	AccountRepo       BatchImageAccountSelectionRepository
@@ -90,6 +104,7 @@ type BatchImagePublicService struct {
 	ProviderRegistry  *BatchImageProviderRegistry
 	Pricing           BatchImagePricingResolver
 	BillingRepo       UsageBillingRepository
+	APIKeyRepo        APIKeyRepository
 	AuthCache         APIKeyAuthCacheInvalidator
 	Config            *config.Config
 }
@@ -182,7 +197,7 @@ type BatchImageItemsQuery struct {
 	Cursor string
 }
 
-func NewBatchImagePublicService(repo BatchImageRepository, accountRepo AccountRepository, groupRepo GroupRepository, userGroupRateRepo UserGroupRateRepository, queue BatchImageQueue, pricing *BatchImageModelPricingResolver, billingRepo UsageBillingRepository, authCache APIKeyAuthCacheInvalidator, cfg *config.Config) *BatchImagePublicService {
+func NewBatchImagePublicService(repo BatchImageRepository, accountRepo AccountRepository, groupRepo GroupRepository, userGroupRateRepo UserGroupRateRepository, queue BatchImageQueue, pricing *BatchImageModelPricingResolver, billingRepo UsageBillingRepository, apiKeyRepo APIKeyRepository, authCache APIKeyAuthCacheInvalidator, cfg *config.Config) *BatchImagePublicService {
 	return &BatchImagePublicService{
 		Repo:              repo,
 		AccountRepo:       accountRepo,
@@ -192,6 +207,7 @@ func NewBatchImagePublicService(repo BatchImageRepository, accountRepo AccountRe
 		ProviderRegistry:  NewBatchImageProviderRegistryFromConfig(cfg),
 		Pricing:           pricing,
 		BillingRepo:       billingRepo,
+		APIKeyRepo:        apiKeyRepo,
 		AuthCache:         authCache,
 		Config:            cfg,
 	}
@@ -235,9 +251,25 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	if err != nil {
 		return nil, err
 	}
+	exclusiveSnapshot, err := s.resolveExclusiveSnapshot(ctx, owner, account)
+	if err != nil {
+		return nil, err
+	}
 	pricingSnapshot, err := s.resolvePricingSnapshot(ctx, owner, normalized, provider.Name(), account)
 	if err != nil {
 		return nil, err
+	}
+	if exclusiveSnapshot.BillingMode == BatchImageBillingModeExclusive {
+		pricingSnapshot.HoldUnitPrice = 0
+		pricingSnapshot.HoldAmount = 0
+	}
+	apiKeyRateLimitEnabled := false
+	if exclusiveSnapshot.BillingMode == BatchImageBillingModeExclusive {
+		key, keyErr := s.checkExclusiveKey(ctx, owner)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		apiKeyRateLimitEnabled = key != nil && key.HasRateLimits()
 	}
 	parentBatchID := batchImageOptionalStringPtr(normalized.ParentBatchID)
 	if parentBatchID != nil {
@@ -278,6 +310,13 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		BillableUnitPrice:       pricingSnapshot.BillableUnitPrice,
 		HoldUnitPrice:           pricingSnapshot.HoldUnitPrice,
 		PricingSnapshotVersion:  1,
+		BillingMode:             exclusiveSnapshot.BillingMode,
+		ExclusiveEventID:        exclusiveSnapshot.ExclusiveEventID,
+		ExclusiveGroupID:        exclusiveSnapshot.ExclusiveGroupID,
+		ExclusiveGrantVersion:   exclusiveSnapshot.ExclusiveGrantVersion,
+		APIKeyRateLimitEnabled:  apiKeyRateLimitEnabled,
+		ExclusiveWithProxy:      exclusiveSnapshot.ExclusiveWithProxy,
+		ExclusiveIdentity:       exclusiveSnapshot.ExclusiveIdentity,
 		Currency:                "USD",
 		HoldID:                  &holdID,
 		IdempotencyKey:          batchImageOptionalStringPtr(idempotencyKey),
@@ -346,6 +385,24 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		return nil, err
 	}
 	job.Status = BatchImageJobStatusUploading
+	if batchImageJobUsesExclusiveBilling(job) {
+		latest, latestErr := s.AccountRepo.GetByID(ctx, account.ID)
+		if latestErr != nil || latest == nil {
+			_ = s.Repo.RecordBatchImageJobSubmitFailure(ctx, job.BatchID, "EXCLUSIVE_AUTHORIZATION_FAILED", "exclusive account unavailable", true)
+			return nil, ErrBatchImageExclusiveAuthorization
+		}
+		account = latest
+	}
+	ctx = s.exclusiveSubmitContext(ctx, owner, job)
+	if err := batchImageCheckSubmitGuard(ctx, job); err != nil {
+		_ = s.Repo.RecordBatchImageJobSubmitFailure(ctx, job.BatchID, "EXCLUSIVE_AUTHORIZATION_FAILED", err.Error(), true)
+		return nil, err
+	}
+	ctx, account, err = batchImagePrepareOutbound(ctx, job, account, s.AccountRepo)
+	if err != nil {
+		_ = s.Repo.RecordBatchImageJobSubmitFailure(ctx, job.BatchID, "EXCLUSIVE_PROXY_UNAVAILABLE", err.Error(), true)
+		return nil, err
+	}
 
 	hbCtx, hbCancel := context.WithCancel(ctx)
 	hbDone := make(chan struct{})
@@ -637,7 +694,10 @@ func (s *BatchImagePublicService) ListModels(ctx context.Context, owner BatchIma
 		}
 		for i := range accounts {
 			account := accounts[i]
-			if !account.IsSchedulable() || !provider.SupportsAccount(&account) || isSharedPoolBillingAccount(&account) {
+			if !account.IsSchedulable() || !provider.SupportsAccount(&account) {
+				continue
+			}
+			if _, err := s.resolveExclusiveSnapshot(ctx, owner, &account); err != nil {
 				continue
 			}
 			for _, model := range batchImageModelsFromAccountMapping(&account) {
@@ -730,6 +790,10 @@ func (s *BatchImagePublicService) Cancel(ctx context.Context, owner BatchImageOw
 		account, err := s.AccountRepo.GetByID(ctx, *job.AccountID)
 		if err != nil {
 			return nil, ErrBatchImageCancelFailed
+		}
+		ctx, account, err = batchImagePrepareOutbound(ctx, job, account, s.AccountRepo)
+		if err != nil {
+			return nil, ErrBatchImageCancelFailed.WithCause(err)
 		}
 		if err := provider.Cancel(ctx, job, account); err != nil {
 			return nil, ErrBatchImageCancelFailed
@@ -953,7 +1017,10 @@ func (s *BatchImagePublicService) selectProviderAndAccount(ctx context.Context, 
 		})
 		for i := range accounts {
 			account := accounts[i]
-			if !account.IsSchedulable() || !account.IsModelSupportedInGroup(owner.GroupID, model) || isSharedPoolBillingAccount(&account) {
+			if !account.IsSchedulable() || !account.IsModelSupportedInGroup(owner.GroupID, model) {
+				continue
+			}
+			if _, err := s.resolveExclusiveSnapshot(ctx, owner, &account); err != nil {
 				continue
 			}
 			if provider.SupportsAccount(&account) {
@@ -965,6 +1032,63 @@ func (s *BatchImagePublicService) selectProviderAndAccount(ctx context.Context, 
 		return nil, nil, ErrBatchImageNoAccountAvailable
 	}
 	return nil, nil, ErrBatchImageNoAccountAvailable
+}
+
+func (s *BatchImagePublicService) resolveExclusiveSnapshot(ctx context.Context, owner BatchImageOwner, account *Account) (batchImageExclusiveSnapshot, error) {
+	standard := batchImageExclusiveSnapshot{BillingMode: BatchImageBillingModeStandard}
+	if account == nil {
+		return standard, ErrBatchImageNoAccountAvailable
+	}
+	if owner.GroupID == nil || *owner.GroupID <= 0 {
+		if isSharedPoolBillingAccount(account) || ExclusiveAccountSelected(account) {
+			return standard, ErrBatchImageNoAccountAvailable
+		}
+		return standard, nil
+	}
+	if s.GroupRepo == nil {
+		return standard, ErrBatchImageSettlementPricingMissing
+	}
+	group, err := s.GroupRepo.GetByIDLite(ctx, *owner.GroupID)
+	if err != nil || group == nil {
+		return standard, ErrBatchImageSettlementPricingMissing
+	}
+	if group.ExclusiveOwnerUserID == nil {
+		if isSharedPoolBillingAccount(account) || ExclusiveAccountSelected(account) {
+			return standard, ErrBatchImageNoAccountAvailable
+		}
+		return standard, nil
+	}
+	if !group.IsActive() || !ExclusiveOwnerGroupAllowed(group, owner.UserID) ||
+		!ExclusiveAccountSelected(account) || !batchImageExclusiveOwnerMatches(account, owner.UserID) ||
+		sharedPoolBillingOwnerID(account.Extra[ExclusiveGroupIDKey]) != group.ID {
+		return standard, ErrBatchImageNoAccountAvailable
+	}
+	stateReader, ok := s.AccountRepo.(ExclusiveAccessRepository)
+	if !ok {
+		return standard, ErrBatchImageNoAccountAvailable
+	}
+	state, err := stateReader.ExclusiveAccountState(ctx, account.ID)
+	if err != nil || state == nil || !state.Active || !state.Usable || state.OwnerUserID != owner.UserID ||
+		!batchImageExclusiveStateActive(state) || !ExclusiveSystemProxyAllowed(account, state) ||
+		state.GroupID != group.ID || state.EventID <= 0 || state.Version <= 0 || state.UpstreamIdentity == "" {
+		return standard, ErrBatchImageNoAccountAvailable
+	}
+	return batchImageExclusiveSnapshot{
+		BillingMode:           BatchImageBillingModeExclusive,
+		ExclusiveEventID:      state.EventID,
+		ExclusiveGroupID:      state.GroupID,
+		ExclusiveGrantVersion: state.Version,
+		ExclusiveWithProxy:    state.WithProxy,
+		ExclusiveIdentity:     state.UpstreamIdentity,
+	}, nil
+}
+
+func batchImageExclusiveOwnerMatches(account *Account, userID int64) bool {
+	return account != nil && userID > 0 && sharedPoolBillingOwnerID(account.Extra[SharedPoolOwnerKey]) == userID
+}
+
+func batchImageJobUsesExclusiveBilling(job *BatchImageJob) bool {
+	return job != nil && strings.EqualFold(strings.TrimSpace(job.BillingMode), BatchImageBillingModeExclusive)
 }
 
 func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {

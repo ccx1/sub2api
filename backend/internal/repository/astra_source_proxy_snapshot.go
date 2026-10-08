@@ -52,6 +52,11 @@ func (r *accountRepository) astraProxyAccount(ctx context.Context, id int64, sou
 	if source && !account.IsRandomProxy() {
 		return nil, service.ErrAstraProxySourceUnsupported
 	}
+	if source {
+		if err := service.ValidateExclusiveAstraDonor(ctx, r, account); err != nil {
+			return nil, err
+		}
+	}
 	return account, nil
 }
 

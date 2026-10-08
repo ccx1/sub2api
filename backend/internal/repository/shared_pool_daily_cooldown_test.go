@@ -34,6 +34,10 @@ func expectSharedDailyCooldownLock(mock sqlmock.Sqlmock) *sqlmock.ExpectedQuery 
 }
 
 func expectSharedDailyCooldownProfile(mock sqlmock.Sqlmock, in service.SharedPoolAccountUpdate) {
+	if in.ProxyChanged {
+		mock.ExpectQuery(`(?s)SELECT a.id,s.owner_user_id,.*FROM accounts a JOIN shared_pool_accounts.*WHERE a.id=\$1`).
+			WithArgs(int64(41)).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	}
 	mock.ExpectExec(`(?s)UPDATE accounts SET name=\$2,concurrency=\$3,.*extra=CASE WHEN NOT \$5 THEN COALESCE\(extra,'\{\}'::jsonb\).*WHERE id=\$1`).
 		WithArgs(int64(41), in.Name, in.Concurrency, nil, in.ProxyChanged, in.ProxyID).
 		WillReturnResult(sqlmock.NewResult(0, 1))

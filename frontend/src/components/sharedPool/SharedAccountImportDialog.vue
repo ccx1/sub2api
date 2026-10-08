@@ -2,7 +2,7 @@
   <BaseDialog :show="show" :title="t('sharedPool.importAccounts')" width="wide" :close-on-escape="!importing" :show-close-button="!importing" @close="close">
     <form id="shared-import-form" class="space-y-5" :aria-busy="importing" @submit.prevent="submit">
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ t('sharedPool.importHint') }}</p>
-      <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-600 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-400">{{ t('sharedPool.importPolicy') }}</p>
+      <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-600 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-400">{{ t(exclusive ? 'sharedPool.exclusive.pendingHint' : 'sharedPool.importPolicy') }}</p>
       <fieldset :disabled="importing" class="min-w-0 space-y-5" @input="result = null">
         <div>
           <label class="input-label" for="shared-import-files">{{ t('admin.accounts.dataImportFile') }}</label>
@@ -40,8 +40,9 @@
             <input id="shared-import-proxy" v-model="defaults.proxy_url" type="password" autocomplete="new-password" class="input" :placeholder="t('sharedPool.proxyPlaceholder')" />
             <p class="input-hint">{{ t('sharedPool.proxyHint', { rate: config.proxy_rate_bps / 100 }) }}</p>
           </div>
-          <SharedRevenueSplit :config="config" :use-random-proxy="!defaults.proxy_url?.trim()" inline />
-          <SharedSettlementNotice :config="config" :platform="defaults.platform" />
+          <ExclusiveChoice v-if="config.exclusive_hosting_enabled" v-model="exclusive" />
+          <SharedRevenueSplit v-if="!exclusive" :config="config" :use-random-proxy="!defaults.proxy_url?.trim()" inline />
+          <SharedSettlementNotice v-if="!exclusive" :config="config" :platform="defaults.platform" />
           <div class="space-y-2">
             <DailyCooldownSettings v-model="dailyCooldown" :disabled="importing" @update:model-value="dailyCooldownChanged = true; result = null" />
             <p class="input-hint">{{ t('sharedPool.dailyCooldownHint') }}</p>
@@ -86,6 +87,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import SharedRevenueSplit from './SharedRevenueSplit.vue'
 import SharedSettlementNotice from './SharedSettlementNotice.vue'
+import ExclusiveChoice from './ExclusiveChoice.vue'
 import { hasSettlementPolicy } from './settlementPolicy'
 import { resolveSharedAccountImportDefaults } from './sharedAccountImportDefaults'
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
@@ -108,6 +110,7 @@ const { excel_bps_options: initialExcelBPSOptions, ...initialDefaults } = {
   ...resolveSharedAccountImportDefaults(props.config.import_defaults, props.initialDefaults)
 }
 const defaults = reactive<SharedImportDefaults & { excel_bps_enabled: boolean }>({ name: '', concurrency: 1, proxy_url: '', ...initialDefaults, enabled: true })
+const exclusive = ref(props.initialDefaults?.exclusive === true)
 const excelBPSOptions = ref(sharedExcelBPSOptions(initialExcelBPSOptions))
 const prismEnabled = ref(initialDefaults.prism_browser_enabled === true)
 const prismOptions = ref(normalizePrismBrowserOptions({ models: initialDefaults.prism_browser_models }))
@@ -163,14 +166,14 @@ async function getSources(): Promise<SharedImportInput['sources']> {
 }
 async function submit() {
   if (importing.value) return
-  if (!canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
+  if (!exclusive.value && !canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
   const cooldownError = dailyCooldownValidationError(dailyCooldown.value)
   if (cooldownError) { error.value = t(cooldownError); result.value = null; return }
   importing.value = true; error.value = ''; result.value = null
   try {
     const cooldown = dailyCooldownChanged.value || props.initialDefaults?.daily_cooldown !== undefined
       ? { daily_cooldown: withDailyCooldownExtra(undefined, dailyCooldown.value).daily_cooldown } : {}
-    const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, enabled: true, dispatch_consent: true, ...cooldown, name: defaults.name?.trim(),
+    const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, ...(exclusive.value || defaults.exclusive !== undefined ? { exclusive: exclusive.value } : {}), enabled: !exclusive.value, dispatch_consent: !exclusive.value, ...cooldown, name: defaults.name?.trim(),
       prism_browser_enabled: prismEnabled.value, prism_browser_models: prismEnabled.value ? [...prismOptions.value.models] : [],
       ...(defaults.excel_bps_enabled ? { excel_bps_options: sharedExcelBPSOptions(excelBPSOptions.value) } : {}) } }
     const payload = JSON.stringify(input)

@@ -1,6 +1,8 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <div class="mb-4 flex flex-wrap gap-2" role="tablist" :aria-label="t('sharedPool.groups')"><button v-for="kind in ['platform', 'private'] as const" :key="kind" role="tab" :aria-selected="groupKind === kind" class="btn" :class="groupKind === kind ? 'btn-primary' : 'btn-secondary'" @click="groupKind = kind">{{ t(kind === 'private' ? 'sharedPool.exclusive.privateGroups' : 'sharedPool.exclusive.platformGroups') }}</button></div>
+    <ExclusiveGroupsPanel v-if="groupKind === 'private'" />
+    <TablePageLayout v-else>
       <template #filters>
         <div
           class="flex flex-col justify-between gap-4 lg:flex-row lg:items-start"
@@ -4424,6 +4426,7 @@
 </template>
 
 <script setup lang="ts">
+import ExclusiveGroupsPanel from '@/components/sharedPool/ExclusiveGroupsPanel.vue'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAppStore } from "@/stores/app";
@@ -4973,6 +4976,7 @@ const capacityMap = ref<
   >
 >(new Map());
 const searchQuery = ref("");
+const groupKind = ref<'platform' | 'private'>('platform');
 const filters = reactive({
   platform: "",
   status: "",

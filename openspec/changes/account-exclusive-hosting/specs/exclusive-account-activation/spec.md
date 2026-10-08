@@ -5,7 +5,7 @@
 ## ADDED Requirements
 
 ### Requirement: 独享意向账号创建时不授权共享
-创建与导入 MUST 支持「参与共享 / 仅自己使用」。选择仅自己使用时 MUST 保持未共享且未同意对外调度，MUST NOT 依赖共享结算倍率；文件、导入默认和批量设置 MUST NOT 覆盖该用途。独享权益 MUST 仍通过兑换激活取得。
+创建与导入 MUST 默认共享，独享开关 MUST 默认关闭；仅显式开启时保持未共享，MUST NOT 依赖共享结算倍率。文件或默认配置 MUST NOT 覆盖显式用途，独享权益 MUST 通过兑换激活取得。
 
 #### Scenario: 导入文件含共享开关
 - **WHEN** 用户选择仅自己使用，但文件或默认配置含 enabled/dispatch_consent=true
@@ -145,7 +145,7 @@
 
 #### Scenario: 质检规则缺失或通道不支持
 - **WHEN** 激活账号没有可用质检规则，或当前平台/通道不能进行要求的原生检测
-- **THEN** 激活 MUST 返回具体原因，兑换次数与计时 MUST 不变，MUST NOT 静默跳过质检
+- **THEN** 合法激活 MUST 成功并提示质检待配置，本人使用 MUST 不受质检阻塞；MUST NOT 冒充通过质检或开放借票
 
 #### Scenario: 首次激活
 - **WHEN** 用户对未开启共享、身份可识别、平台与档次符合兑换码的账号提交有效兑换码

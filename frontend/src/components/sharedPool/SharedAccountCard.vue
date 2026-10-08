@@ -13,20 +13,21 @@
       <span v-if="!account.groups?.length" class="text-xs text-amber-600">{{ t('sharedPool.noGroup') }}</span>
     </div>
     <SharedAccountUsage v-if="!admin && account.type === 'oauth'" :account="account" :busy="busy" @busy-change="usageBusy = $event" @usage-updated="emit('usageUpdated')" />
-    <dl class="mt-3 grid grid-cols-3 gap-2 text-sm">
+    <ExclusiveAccountStatus :account="account" />
+    <dl v-if="!account.exclusive?.selected" class="mt-3 grid grid-cols-3 gap-2 text-sm">
       <div class="min-w-0"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.today') }}</dt><dd class="mt-1 break-all font-semibold tabular-nums">{{ money(account.today_earnings) }}</dd></div>
       <div class="min-w-0"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.total') }}</dt><dd class="mt-1 break-all font-semibold tabular-nums">{{ money(account.total_earnings) }}</dd></div>
       <div class="min-w-0" :title="t('sharedPool.estimateHint')"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.estimate') }}</dt><dd class="mt-1 break-all tabular-nums">{{ account.estimated_earnings == null ? t('sharedPool.unavailable') : money(account.estimated_earnings) }}</dd></div>
     </dl>
-    <SharedRevenueSplit class="mt-3 leading-relaxed" :config="account" :use-random-proxy="account.proxy_mode === 'random'" inline />
-    <p class="mt-2 text-xs text-gray-500 dark:text-dark-400" data-test="account-settlement">{{ account.dispatch_consent ? t('sharedPool.settlementMultiplier') : t('sharedPool.legacySettlement') }}<template v-if="account.dispatch_consent && account.subscription_tier"> · {{ subscriptionTierLabel }}</template><span v-if="account.dispatch_consent"> {{ validSettlementMultiplier(account.settlement_multiplier) ? `${account.settlement_multiplier}x` : '—' }}</span></p>
+    <SharedRevenueSplit v-if="!account.exclusive?.selected" class="mt-3 leading-relaxed" :config="account" :use-random-proxy="account.proxy_mode === 'random'" inline />
+    <p v-if="!account.exclusive?.selected" class="mt-2 text-xs text-gray-500 dark:text-dark-400" data-test="account-settlement">{{ account.dispatch_consent ? t('sharedPool.settlementMultiplier') : t('sharedPool.legacySettlement') }}<template v-if="account.dispatch_consent && account.subscription_tier"> · {{ subscriptionTierLabel }}</template><span v-if="account.dispatch_consent"> {{ validSettlementMultiplier(account.settlement_multiplier) ? `${account.settlement_multiplier}x` : '—' }}</span></p>
     <div class="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
       <span>{{ t(account.proxy_mode === 'random' ? 'sharedPool.randomProxy' : 'sharedPool.customProxy') }}</span>
       <span :title="t('sharedPool.lastUsed')">{{ account.last_used_at ? formatDateTime(account.last_used_at) : t('sharedPool.neverUsed') }}</span>
     </div>
     <div class="mt-3 border-t border-gray-200 pt-3 dark:border-dark-700">
       <template v-if="!admin">
-        <div v-if="!account.dispatch_consent" class="mb-3 space-y-2 text-xs text-amber-700 dark:text-amber-400">
+        <div v-if="!account.dispatch_consent && !account.exclusive?.selected" class="mb-3 space-y-2 text-xs text-amber-700 dark:text-amber-400">
           <p>{{ t('sharedPool.legacyConsentHint') }}</p>
           <button type="button" class="btn btn-secondary btn-sm" :disabled="actionBusy" data-test="authorize-dispatch" @click="emit('authorize')">{{ t('sharedPool.authorizeDispatch') }}</button>
         </div>
@@ -41,6 +42,8 @@
           </div>
         </div>
         <div class="mt-3 flex flex-wrap items-center gap-2">
+          <button v-if="exclusiveEnabled && account.exclusive?.selected && !entitlementActive" class="btn btn-primary btn-sm" :disabled="actionBusy || account.exclusive.identity_required || account.admin_disabled" data-test="activate-exclusive" @click="emit('activateExclusive')">{{ t('sharedPool.exclusive.activate') }}</button>
+          <button v-if="exclusiveEnabled && !entitlementActive" class="btn btn-secondary btn-sm" :disabled="actionBusy" data-test="switch-exclusive" @click="emit('exclusiveMode', !account.exclusive?.selected)">{{ t(account.exclusive?.selected ? 'sharedPool.exclusive.leave' : 'sharedPool.exclusive.onlyMe') }}</button>
           <button type="button" class="btn btn-secondary btn-sm" :disabled="actionBusy" @click="emit('edit')">{{ t('common.edit') }}</button>
           <button type="button" class="btn btn-secondary btn-sm" :disabled="actionBusy" @click="emit('test')">{{ t('sharedPool.test') }}</button>
           <button type="button" class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400" :disabled="actionBusy" @click="emit('remove')">{{ t('sharedPool.remove') }}</button>
@@ -60,11 +63,14 @@ import type { SharedAccount } from '@/api/sharedPool'
 import Toggle from '@/components/common/Toggle.vue'
 import SharedRevenueSplit from './SharedRevenueSplit.vue'
 import SharedAccountUsage from './SharedAccountUsage.vue'
+import ExclusiveAccountStatus from './ExclusiveAccountStatus.vue'
+import { exclusiveEntitlementActive, exclusiveStatusKey } from './exclusiveState'
 import { subscriptionTierOptions, validSettlementMultiplier } from './settlementPolicy'
-const props = defineProps<{ account: SharedAccount; busy?: boolean; admin?: boolean }>()
-const emit = defineEmits<{ authorize: []; protection: [enabled: boolean]; edit: []; test: []; remove: []; allocate: []; usageUpdated: [] }>()
+const props = defineProps<{ account: SharedAccount; busy?: boolean; admin?: boolean; exclusiveEnabled?: boolean }>()
+const emit = defineEmits<{ authorize: []; protection: [enabled: boolean]; edit: []; test: []; remove: []; allocate: []; usageUpdated: []; activateExclusive: []; exclusiveMode: [enabled: boolean] }>()
 const usageBusy = ref(false)
 const actionBusy = computed(() => props.busy || usageBusy.value)
+const entitlementActive = computed(() => exclusiveEntitlementActive(props.account.exclusive))
 const dailyCooldown = computed(() => normalizeDailyCooldown(props.account.daily_cooldown))
 const { t, te } = useI18n()
 const groupPreviewLimit = 3
@@ -80,6 +86,7 @@ const money = (amount: number) => `$${Number(amount || 0).toFixed(4)}`
 const status = computed(() => {
   const account = props.account
   if (account.admin_disabled) return t('sharedPool.adminDisabled')
+  if (account.exclusive?.selected) return t(exclusiveStatusKey(account.exclusive))
   if (!account.enabled) return t('sharedPool.disabled')
   if (props.admin && !account.group_ids?.length) return t('sharedPool.waiting')
   const key = `sharedPool.status.${account.status}`

@@ -32,6 +32,7 @@ type SharedPoolOverviewTier struct {
 
 type SharedPoolOverview struct {
 	SharedPoolOverviewMetrics
+	ExclusiveAccounts    int64                    `json:"exclusive_accounts"`
 	SettlementMultiplier float64                  `json:"settlement_multiplier"`
 	PlatformRateBPS      int                      `json:"platform_rate_bps"`
 	ProxyRateBPS         int                      `json:"proxy_rate_bps"`
@@ -91,6 +92,14 @@ func (s *SharedPoolService) Overview(ctx context.Context, userID int64, cfg conf
 		return nil, err
 	}
 	result := buildSharedPoolOverview(accounts, cfg, time.Now())
+	if source, ok := s.repo.(interface {
+		CountExclusiveAccounts(context.Context) (int64, error)
+	}); ok {
+		result.ExclusiveAccounts, err = source.CountExclusiveAccounts(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	result.SettlementMultiplier = effectiveSharedSettlementMultiplier(settings, rates, userID)
 	result.PlatformRateBPS, result.ProxyRateBPS = effectiveSharedRates(settings, rates, userID)
 	return result, nil

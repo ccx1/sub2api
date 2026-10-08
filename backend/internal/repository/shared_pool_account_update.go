@@ -23,6 +23,9 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 		return err
 	}
 	if in.Credentials != nil {
+		if err = ValidateExclusiveIdentityUpdate(ctx, tx, id, in.Credentials); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE shared_pool_accounts SET credential_fingerprint=$2,updated_at=NOW() WHERE account_id=$1`, id, in.Fingerprint)
 		if isSharedPoolUniqueConflict(err) {
 			return serviceSharedConflict()
@@ -32,6 +35,15 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 		}
 	}
 	var credentials any
+	if in.ProxyChanged {
+		state, err := readExclusiveAccountState(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if state != nil && state.Active && !state.WithProxy && in.ProxyID == nil {
+			return exclusiveError("EXCLUSIVE_PROXY_NOT_PURCHASED", "独享权益不含平台代理，请保留自有代理")
+		}
+	}
 	if in.Credentials != nil {
 		raw, e := json.Marshal(in.Credentials)
 		if e != nil {

@@ -104,6 +104,9 @@ func (r *redeemCodeRepository) List(ctx context.Context, params pagination.Pagin
 
 func (r *redeemCodeRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, codeType, status, search string) ([]service.RedeemCode, *pagination.PaginationResult, error) {
 	q := r.client.RedeemCode.Query()
+	if codeType == "" {
+		q.Where(redeemcode.TypeNEQ(service.RedeemTypeExclusiveAccount))
+	}
 
 	if codeType != "" {
 		q = q.Where(redeemcode.TypeEQ(codeType))
@@ -196,6 +199,9 @@ func redeemCodeListOrder(params pagination.PaginationParams) []func(*entsql.Sele
 }
 
 func (r *redeemCodeRepository) Update(ctx context.Context, code *service.RedeemCode) error {
+	if code.Type == service.RedeemTypeExclusiveAccount {
+		return exclusiveError("EXCLUSIVE_CODE_MANAGED", "独享兑换码请在独享管理中调整")
+	}
 	up := r.client.RedeemCode.UpdateOneID(code.ID).
 		SetCode(code.Code).
 		SetType(code.Type).
@@ -280,6 +286,11 @@ func (r *redeemCodeRepository) batchUpdate(ctx context.Context, client *dbent.Cl
 	}
 	if len(existing) != len(ids) {
 		return 0, service.ErrRedeemCodeNotFound
+	}
+	for _, code := range existing {
+		if code.Type == service.RedeemTypeExclusiveAccount {
+			return 0, exclusiveError("EXCLUSIVE_CODE_MANAGED", "独享兑换码请在独享管理中调整")
+		}
 	}
 	if fields.TouchesUsedSensitiveFields() {
 		for _, code := range existing {

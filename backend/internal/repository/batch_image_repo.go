@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -611,7 +612,7 @@ func (r *batchImageRepository) ListStaleUnsubmittedBatchImageJobs(ctx context.Co
 	rows, err := r.sql.QueryContext(ctx, batchImageJobSelectSQL+`
  WHERE status IN ('created', 'uploading')
    AND provider_job_name IS NULL
-   AND COALESCE(hold_amount, estimated_cost, 0) > 0
+   AND (COALESCE(hold_amount, estimated_cost, 0) > 0 OR billing_mode = 'exclusive')
    AND updated_at <= $1
  ORDER BY updated_at ASC, id ASC
  LIMIT $2`, cutoff, limit)
@@ -740,6 +741,9 @@ func (r *batchImageRepository) AppendBatchImageEvent(ctx context.Context, batchI
 }
 
 func createBatchImageJobWithSQL(ctx context.Context, sqlq batchImageSQLExecutor, params service.CreateBatchImageJobParams) (*service.BatchImageJob, error) {
+	if strings.TrimSpace(params.BillingMode) == "" {
+		params.BillingMode = service.BatchImageBillingModeStandard
+	}
 	return scanBatchImageJob(sqlq.QueryRowContext(ctx, `
 INSERT INTO batch_image_jobs (
     batch_id, user_id, api_key_id, account_id, provider, model, task_name, parent_batch_id, status,
@@ -748,8 +752,11 @@ INSERT INTO batch_image_jobs (
     estimated_cost, hold_amount, actual_cost,
     base_unit_price, group_rate_multiplier, account_rate_multiplier,
     batch_discount_multiplier, hold_multiplier, billable_unit_price, hold_unit_price,
-    pricing_snapshot_version,
-    currency, hold_id,
+	pricing_snapshot_version,
+	billing_mode, exclusive_event_id, exclusive_group_id, exclusive_grant_version,
+	api_key_rate_limit_enabled,
+	exclusive_with_proxy, exclusive_identity,
+	currency, hold_id,
     idempotency_key, request_hash, manifest_hash, retry_count, session_id, output_expires_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -759,8 +766,10 @@ INSERT INTO batch_image_jobs (
     $22, $23, $24,
     $25, $26, $27, $28,
     $29,
-    $30, $31,
-    $32, $33, $34, $35, $36, $37
+	$30, $31, $32, $33,
+    $34, $35, $36,
+    $37, $38,
+    $39, $40, $41, $42, $43, $44
 )
 RETURNING `+batchImageJobColumns,
 		params.BatchID, params.UserID, params.APIKeyID, params.AccountID, params.Provider, params.Model, params.TaskName, params.ParentBatchID, params.Status,
@@ -770,6 +779,9 @@ RETURNING `+batchImageJobColumns,
 		params.BaseUnitPrice, params.GroupRateMultiplier, params.AccountRateMultiplier,
 		params.BatchDiscountMultiplier, params.HoldMultiplier, params.BillableUnitPrice, params.HoldUnitPrice,
 		params.PricingSnapshotVersion,
+		params.BillingMode, nullableBatchImageInt64(params.ExclusiveEventID), nullableBatchImageInt64(params.ExclusiveGroupID), nullableBatchImageInt64(params.ExclusiveGrantVersion),
+		params.APIKeyRateLimitEnabled,
+		params.ExclusiveWithProxy, params.ExclusiveIdentity,
 		params.Currency, params.HoldID,
 		params.IdempotencyKey, params.RequestHash, params.ManifestHash, params.RetryCount, params.SessionID, params.OutputExpiresAt,
 	))
@@ -815,6 +827,13 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+func nullableBatchImageInt64(v int64) any {
+	if v <= 0 {
+		return nil
+	}
+	return v
+}
+
 const batchImageJobColumns = `
 id, batch_id, user_id, api_key_id, account_id, provider, model, task_name, parent_batch_id, status,
 provider_job_name, provider_input_ref, provider_output_ref, gcs_input_uri, gcs_output_uri,
@@ -823,6 +842,9 @@ estimated_cost, hold_amount, actual_cost,
 base_unit_price, group_rate_multiplier, account_rate_multiplier,
 batch_discount_multiplier, hold_multiplier, billable_unit_price, hold_unit_price,
 pricing_snapshot_version,
+billing_mode, exclusive_event_id, exclusive_group_id, exclusive_grant_version,
+api_key_rate_limit_enabled,
+exclusive_with_proxy, exclusive_identity,
 currency, hold_id,
 idempotency_key, request_hash, manifest_hash,
 retry_count, version, session_id, output_expires_at, input_deleted_at, output_deleted_at, downloaded_at, user_deleted_at,
@@ -838,6 +860,9 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 	var parentBatchID sql.NullString
 	var holdAmount, actualCost sql.NullFloat64
 	var holdID, idempotencyKey, requestHash, manifestHash sql.NullString
+	var billingMode sql.NullString
+	var exclusiveEventID, exclusiveGroupID, exclusiveGrantVersion sql.NullInt64
+	var apiKeyRateLimitEnabled bool
 	var sessionID sql.NullString
 	var outputExpiresAt, inputDeletedAt, outputDeletedAt, downloadedAt, userDeletedAt sql.NullTime
 	var lastErrorCode, lastErrorMessage sql.NullString
@@ -851,6 +876,9 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 		&job.BaseUnitPrice, &job.GroupRateMultiplier, &job.AccountRateMultiplier,
 		&job.BatchDiscountMultiplier, &job.HoldMultiplier, &job.BillableUnitPrice, &job.HoldUnitPrice,
 		&job.PricingSnapshotVersion,
+		&billingMode, &exclusiveEventID, &exclusiveGroupID, &exclusiveGrantVersion,
+		&apiKeyRateLimitEnabled,
+		&job.ExclusiveWithProxy, &job.ExclusiveIdentity,
 		&job.Currency, &holdID,
 		&idempotencyKey, &requestHash, &manifestHash,
 		&job.RetryCount, &job.Version, &sessionID, &outputExpiresAt, &inputDeletedAt, &outputDeletedAt, &downloadedAt, &userDeletedAt,
@@ -875,6 +903,11 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 	job.IdempotencyKey = batchImageNullStringPtr(idempotencyKey)
 	job.RequestHash = batchImageNullStringPtr(requestHash)
 	job.ManifestHash = batchImageNullStringPtr(manifestHash)
+	job.BillingMode = billingMode.String
+	job.ExclusiveEventID = exclusiveEventID.Int64
+	job.ExclusiveGroupID = exclusiveGroupID.Int64
+	job.ExclusiveGrantVersion = exclusiveGrantVersion.Int64
+	job.APIKeyRateLimitEnabled = apiKeyRateLimitEnabled
 	job.SessionID = batchImageNullStringPtr(sessionID)
 	job.OutputExpiresAt = batchImageNullTimePtr(outputExpiresAt)
 	job.InputDeletedAt = batchImageNullTimePtr(inputDeletedAt)

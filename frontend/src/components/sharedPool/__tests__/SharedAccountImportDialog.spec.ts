@@ -28,6 +28,16 @@ async function choose(wrapper: ReturnType<typeof render>, files: File[]) {
 
 describe('shared account import', () => {
   beforeEach(() => { vi.clearAllMocks(); importAccounts.mockResolvedValue(response) })
+  it('imports exclusive intent without settlement and clears inherited intent when switched back', async () => {
+    const wrapper = render({ exclusive: true, enabled: false, concurrency: 1, protection_enabled: true })
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true, settlement_multiplier: undefined } })
+    await wrapper.get('textarea').setValue('{}'); await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(importAccounts).toHaveBeenLastCalledWith(expect.objectContaining({ defaults: expect.objectContaining({ exclusive: true, enabled: false, dispatch_consent: false }) }), expect.any(String))
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true } })
+    await wrapper.get('[data-test="exclusive-choice"]').trigger('click')
+    await wrapper.get('textarea').setValue('{"accounts":[]}'); await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(importAccounts).toHaveBeenLastCalledWith(expect.objectContaining({ defaults: expect.objectContaining({ exclusive: false, enabled: true, dispatch_consent: true }) }), expect.any(String))
+  })
 
   it.each([undefined, false, true])('automatically enables scheduling without a switch when inherited enabled is %s', async enabled => {
     const wrapper = render(enabled === undefined ? undefined : { enabled, dispatch_consent: false, concurrency: 1, protection_enabled: true })

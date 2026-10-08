@@ -19,6 +19,16 @@ const (
 var ErrSharedPoolAccountNotFound = infraerrors.NotFound("SHARED_ACCOUNT_NOT_FOUND", "共享账号不存在")
 
 type sharedPoolSearchContextKey struct{}
+type sharedPoolIdentityMissingContextKey struct{}
+
+func WithSharedPoolIdentityMissing(ctx context.Context, missing bool) context.Context {
+	return context.WithValue(ctx, sharedPoolIdentityMissingContextKey{}, missing)
+}
+
+func SharedPoolIdentityMissing(ctx context.Context) bool {
+	missing, _ := ctx.Value(sharedPoolIdentityMissingContextKey{}).(bool)
+	return missing
+}
 
 func WithSharedPoolSearch(ctx context.Context, search string) context.Context {
 	return context.WithValue(ctx, sharedPoolSearchContextKey{}, search)
@@ -74,6 +84,7 @@ type SharedPoolAccountInput struct {
 	ConfirmDisable      bool                     `json:"confirm_disable"`
 	Enabled             bool                     `json:"enabled"`
 	DispatchConsent     bool                     `json:"dispatch_consent"`
+	Exclusive           *bool                    `json:"exclusive,omitempty"`
 	Credentials         map[string]any           `json:"credentials"`
 	DailyCooldown       *SharedPoolDailyCooldown `json:"daily_cooldown,omitempty"`
 }
@@ -149,6 +160,7 @@ type SharedPoolAccountView struct {
 	ProxyRateBPS        int                      `json:"proxy_rate_bps"`
 	LastUsedAt          *time.Time               `json:"last_used_at"`
 	CreatedAt           time.Time                `json:"created_at"`
+	Exclusive           *ExclusiveAccountState   `json:"exclusive,omitempty"`
 }
 
 type SharedPoolAccountPage struct {
@@ -182,11 +194,14 @@ func SharedPoolSharingAllowed(a *Account) bool {
 	}
 	enabled, _ := a.Extra[SharedPoolEnabledKey].(bool)
 	disabled, _ := a.Extra[SharedPoolAdminDisabledKey].(bool)
+	if ExclusiveAccountSelected(a) {
+		return ExclusiveAccountActive(a) && !disabled
+	}
 	return enabled && !disabled
 }
 
 func PreserveSharedPoolExtra(current, incoming map[string]any) {
-	for _, key := range []string{SharedPoolOwnerKey, SharedPoolEnabledKey, SharedPoolAdminDisabledKey, SharedPoolDispatchConsentKey, SharedPoolSettlementMultiplierKey, SharedPoolSubscriptionTierKey} {
+	for _, key := range []string{SharedPoolOwnerKey, SharedPoolEnabledKey, SharedPoolAdminDisabledKey, SharedPoolDispatchConsentKey, SharedPoolSettlementMultiplierKey, SharedPoolSubscriptionTierKey, ExclusiveModeKey, ExclusiveActiveKey, ExclusiveExpiresAtKey, ExclusiveGroupIDKey, ExclusiveWithProxyKey} {
 		if value, ok := current[key]; ok {
 			incoming[key] = value
 		} else {

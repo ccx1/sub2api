@@ -14,13 +14,14 @@ vi.mock('vue-i18n', async () => ({
 }))
 
 const original = { platform_rate_bps: 2000, proxy_rate_bps: 100, max_concurrency: 10, default_group_ids: {}, settlement_multiplier: 1 }
-function accountPage(platform: number, proxy: number) {
-  return { items: [{ id: 7, name: 'Shared account', platform_rate_bps: platform, proxy_rate_bps: proxy }], total: 1 }
+function accountPage(platform: number, proxy: number, total = 1) {
+  return { items: [{ id: 7, name: 'Shared account', platform_rate_bps: platform, proxy_rate_bps: proxy }], total }
 }
 async function render() {
   const wrapper = mount(SharedPoolView, { global: { stubs: {
-    AppLayout: { template: '<div><slot /></div>' }, RouterLink: true, Pagination: true,
+    AppLayout: { template: '<div><slot /></div>' }, RouterLink: true,
     SharedPoolAdminAccountsTable: { props: ['accounts', 'loading', 'searching'], emits: ['allocate'], template: '<div><div v-for="account in accounts" :key="account.id" data-test="rates">{{ account.platform_rate_bps }}/{{ account.proxy_rate_bps }}<button data-test="allocate" @click="$emit(\'allocate\', account)">Allocate</button></div></div>' },
+    Pagination: { props: ['page', 'total'], emits: ['update:page'], template: '<button v-if="total > 20" data-test="next-page" @click="$emit(\'update:page\', page + 1)">Next</button>' },
     SharedPoolAllocationDialog: { props: ['account', 'groups'], emits: ['saved', 'close'], template: '<button data-test="save-allocation" @click="$emit(\'saved\')">Save allocation</button>' }, SharedEarningsTable: true
   } } })
   await flushPromises()
@@ -84,11 +85,27 @@ describe('shared pool administrator rate refresh', () => {
     await wrapper.get('input[aria-label="common.search"]').setValue('  owner@example.com  ')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(accounts).toHaveBeenLastCalledWith(1, 'owner@example.com')
+    expect(accounts).toHaveBeenLastCalledWith(1, 'owner@example.com', false)
     await wrapper.get('input[aria-label="common.search"]').setValue('not submitted')
     await wrapper.get('header > button').trigger('click')
     await flushPromises()
-    expect(accounts).toHaveBeenLastCalledWith(1, 'owner@example.com')
+    expect(accounts).toHaveBeenLastCalledWith(1, 'owner@example.com', false)
+    wrapper.unmount()
+  })
+
+  it('combines the identity-missing server filter with search and resets to page one', async () => {
+    accounts.mockResolvedValue(accountPage(2000, 100, 21))
+    const wrapper = await render()
+    await wrapper.get('[data-test="next-page"]').trigger('click')
+    await flushPromises()
+    expect(accounts).toHaveBeenLastCalledWith(2, '', false)
+    await wrapper.get('[data-test="identity-missing-filter"]').setValue(true)
+    await flushPromises()
+    expect(accounts).toHaveBeenLastCalledWith(1, '', true)
+    await wrapper.get('input[aria-label="common.search"]').setValue('owner@example.com')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(accounts).toHaveBeenLastCalledWith(1, 'owner@example.com', true)
     wrapper.unmount()
   })
 

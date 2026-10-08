@@ -112,6 +112,9 @@ func (p *GeminiAPIBatchImageProvider) Submit(ctx context.Context, job *BatchImag
 		displayName = strings.TrimSpace(input.BatchID)
 	}
 
+	if err := batchImageCheckSubmitGuard(ctx, job); err != nil {
+		return nil, err
+	}
 	uploaded, err := p.client.UploadJSONL(ctx, apiKey, displayName, bytes.NewReader(jsonl))
 	if err != nil {
 		return nil, mapGeminiClientError(err)
@@ -120,8 +123,13 @@ func (p *GeminiAPIBatchImageProvider) Submit(ctx context.Context, job *BatchImag
 		return nil, geminiProviderError("GEMINI_INVALID_RESPONSE", "Gemini upload response is missing file name", nil)
 	}
 
+	if err := batchImageCheckSubmitGuard(ctx, job); err != nil {
+		_ = p.client.DeleteFile(ctx, apiKey, uploaded.Name)
+		return nil, err
+	}
 	batch, err := p.client.CreateBatch(ctx, apiKey, input.Model, uploaded.Name, displayName)
 	if err != nil {
+		_ = p.client.DeleteFile(ctx, apiKey, uploaded.Name)
 		return nil, mapGeminiClientError(err)
 	}
 	if batch == nil || strings.TrimSpace(batch.Name) == "" {
@@ -591,7 +599,7 @@ func (c *GeminiBatchHTTPClient) DownloadFile(ctx context.Context, apiKey string,
 		return nil, "", err
 	}
 	req.Header.Set("x-goog-api-key", apiKey)
-	resp, err := c.client.Do(req)
+	resp, err := batchImageHTTPDo(c.client, req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -627,7 +635,7 @@ func (c *GeminiBatchHTTPClient) doBatchJob(req *http.Request) (*GeminiBatchJob, 
 }
 
 func (c *GeminiBatchHTTPClient) doNoBody(req *http.Request) error {
-	resp, err := c.client.Do(req)
+	resp, err := batchImageHTTPDo(c.client, req)
 	if err != nil {
 		return err
 	}
@@ -639,7 +647,7 @@ func (c *GeminiBatchHTTPClient) doNoBody(req *http.Request) error {
 }
 
 func (c *GeminiBatchHTTPClient) doJSON(req *http.Request, out any) error {
-	resp, err := c.client.Do(req)
+	resp, err := batchImageHTTPDo(c.client, req)
 	if err != nil {
 		return err
 	}

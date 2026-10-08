@@ -352,6 +352,12 @@ type CompositeRoutePreviewRequest struct {
 // List handles listing all groups with pagination
 // GET /api/v1/admin/groups
 func (h *GroupHandler) List(c *gin.Context) {
+	kind := c.DefaultQuery("kind", "platform")
+	if kind != "platform" && kind != "private" {
+		response.BadRequest(c, "分组类型无效")
+		return
+	}
+	c.Request = c.Request.WithContext(service.WithExclusiveGroupKind(c.Request.Context(), kind))
 	if h.rejectUnsupportedSimpleModeOperation(c, simpleModeGroupList) {
 		return
 	}
@@ -545,6 +551,11 @@ func parsePositiveIDParam(c *gin.Context, name string) (int64, bool) {
 // bound to them even after the group is disabled).
 // GET /api/v1/admin/groups/all
 func (h *GroupHandler) GetAll(c *gin.Context) {
+	kind := c.DefaultQuery("kind", "platform")
+	if kind != "platform" && kind != "private" {
+		response.BadRequest(c, "分组类型无效")
+		return
+	}
 	if h.rejectUnsupportedSimpleModeOperation(c, simpleModeGroupGetAll) {
 		return
 	}
@@ -576,6 +587,13 @@ func (h *GroupHandler) GetAll(c *gin.Context) {
 		}
 		groups = visible
 	}
+	filtered := make([]service.Group, 0, len(groups))
+	for _, group := range groups {
+		if (group.ExclusiveOwnerUserID != nil) == (kind == "private") {
+			filtered = append(filtered, group)
+		}
+	}
+	groups = filtered
 	if h.isSimpleMode() {
 		simpleGroups := make([]simpleModeGroupResponse, 0, len(groups))
 		for i := range groups {

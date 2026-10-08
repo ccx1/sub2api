@@ -95,6 +95,9 @@ func (s *AccountTestService) prepareAstraGatewaySource(ctx context.Context, id i
 	if err != nil || account == nil || !account.IsOpenAIOAuthLike() || account.Status != StatusActive {
 		return errors.New("source_account_unavailable")
 	}
+	if err := ValidateExclusiveAstraDonor(ctx, s.accountRepo, account); err != nil {
+		return err
+	}
 	if s.cfg.AstraRouting(ctx).CookiePool.RotateNodes && (openAICodexStateProbeUnsupportedReason(account, "gpt-6-astra", false) != "" || account.IsPrismBrowserEnabledForModel("gpt-6-astra")) {
 		return errors.New("source_probe_unsupported")
 	}

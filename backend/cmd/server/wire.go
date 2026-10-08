@@ -139,6 +139,7 @@ func provideCleanup(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	modelAvailabilityRecheck *service.ModelAvailabilityRecheckService,
 	sharedPoolAutoTransfer *service.SharedPoolAutoTransferService,
+	exclusiveExpiry *service.ExclusiveExpiryWorker,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -156,6 +157,9 @@ func provideCleanup(
 			{"SharedPoolAutoTransferService", func() error {
 				if sharedPoolAutoTransfer != nil {
 					sharedPoolAutoTransfer.Stop()
+				}
+				if exclusiveExpiry != nil {
+					exclusiveExpiry.Stop()
 				}
 				return nil
 			}},

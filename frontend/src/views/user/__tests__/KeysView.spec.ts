@@ -729,6 +729,19 @@ describe('user KeysView column settings', () => {
       expect(wrapper.findAllComponents({ name: 'Select' })[0].props('options')).toHaveLength(14)
     })
 
+    it('separates owner private groups without changing normal exclusive platform groups', async () => {
+      getAvailableGroups.mockResolvedValue([
+        { ...availableGroups[1], is_exclusive: true },
+        { ...availableGroups[1], id: 90, name: 'internal-private-name', exclusive_owner_user_id: 1 }
+      ])
+      const wrapper = await openCreate()
+      const options = groupSelect(wrapper).props('options')
+      expect(options.filter((option: { disabled?: boolean }) => !option.disabled).map((option: { value: number }) => option.value)).toEqual([2, 90])
+      expect(options.find((option: { value: number }) => option.value === 2).label).toBe(availableGroups[1].name)
+      expect(options.find((option: { value: number }) => option.value === 90).privateGroup).toBe(true)
+      expect(options.filter((option: { kind?: string }) => option.kind === 'group')).toHaveLength(2)
+    })
+
     it('ignores retired shared pool links without opening key creation', async () => {
       route.query = { shared_group_id: '2' }
       getAvailableGroups.mockResolvedValue(availableGroups.map(group => ({ ...group, is_shared_pool: group.id === 2 })))

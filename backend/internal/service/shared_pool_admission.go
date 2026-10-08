@@ -11,6 +11,9 @@ type sharedRateResolver func(context.Context, int64, int64, float64) float64
 
 // 抢到槽位后重读持久化账号，排队、粘性及长连接不能用旧授权继续接收新请求。
 func sharedPoolAdmissionLatest(ctx context.Context, selected *Account, repo AccountRepository, resolve sharedRateResolver) (*Account, bool, string) {
+	if !ExclusiveBusinessCandidateAllowed(ctx, selected) {
+		return selected, true, "exclusive_owner_required"
+	}
 	if !isSharedPoolBillingAccount(selected) {
 		return selected, false, ""
 	}
@@ -25,6 +28,14 @@ func sharedPoolAdmissionLatest(ctx context.Context, selected *Account, repo Acco
 	snapshot := *latest
 	latest = &snapshot
 	latest.SharedPoolSettlement = nil
+	if ExclusiveAccountSelected(latest) {
+		ctx, available := latestSharedPoolDispatchContext(ctx, repo)
+		if !available {
+			return latest, true, "exclusive_group_unavailable"
+		}
+		vetoed, reason := exclusiveBusinessAdmission(ctx, latest, repo)
+		return latest, vetoed, reason
+	}
 	if SharedPoolDispatchConsented(latest) {
 		var groupAvailable bool
 		ctx, groupAvailable = latestSharedPoolDispatchContext(ctx, repo)
@@ -67,6 +78,9 @@ func latestSharedPoolDispatchContext(ctx context.Context, repo AccountRepository
 }
 
 func sharedPoolAdmission(ctx context.Context, account *Account, resolve sharedRateResolver) (bool, string) {
+	if !ExclusiveBusinessCandidateAllowed(ctx, account) {
+		return true, "exclusive_owner_required"
+	}
 	if !isSharedPoolBillingAccount(account) {
 		return false, ""
 	}
