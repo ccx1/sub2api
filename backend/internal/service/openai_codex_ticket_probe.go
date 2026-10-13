@@ -164,6 +164,9 @@ func diagnosticResponseID(capture *codexTicketExchangeCapture) string {
 }
 
 func (s *OpenAIGatewayService) buildOpenAICodexTicketProbeRequest(ctx context.Context, in openAICodexTicketProbeInput) (*http.Request, error) {
+	if err := guardLocalAccountExecution(ctx, in.Account, s.accountRepo); err != nil {
+		return nil, err
+	}
 	sessionID, err := s.openAICodexTicketProbeSessionID(ctx, in)
 	if err != nil {
 		return nil, err
@@ -231,6 +234,9 @@ func (s *OpenAIGatewayService) buildOpenAICodexTicketProbeRequest(ctx context.Co
 
 // 合成探测与业务复验均走现有专用传输；保留 TLS 配置，不经过插件路由。
 func (s *OpenAIGatewayService) doOpenAICodexTicketProbe(req *http.Request, in openAICodexTicketProbeInput) (*http.Response, error) {
+	if err := guardLocalAccountExecution(req.Context(), in.Account, s.accountRepo); err != nil {
+		return nil, err
+	}
 	profile, err := resolveMode1TLSProfile(in.Account)
 	if err != nil {
 		return nil, errors.New("codex ticket probe TLS profile unavailable")

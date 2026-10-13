@@ -53,7 +53,13 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	settingRepository := repository.NewSettingRepository(client)
 	groupRepository := repository.NewGroupRepositoryWithProxyHealth(client, db, proxyLatencyCache)
 	proxyRepository := repository.NewProxyRepositoryWithProxyPool(client, db, redisClient)
-	settingService := service.ProvideSettingService(settingRepository, groupRepository, proxyRepository, configConfig)
+	vm2APIRepository := repository.NewVM2APIRepository(db)
+	secretEncryptor, err := repository.NewAESEncryptor(configConfig)
+	if err != nil {
+		return nil, err
+	}
+	vm2APIService := service.ProvideVM2APIService(vm2APIRepository, secretEncryptor, configConfig)
+	settingService := service.ProvideSettingService(settingRepository, groupRepository, proxyRepository, configConfig, vm2APIService)
 	proxyPoolAllocator := repository.NewProxyPoolAllocator(client, redisClient, proxyLatencyCache, settingService)
 	accountRepository := repository.NewAccountRepositoryWithProxyPool(client, db, schedulerCache, proxyPoolAllocator)
 	userRepository := repository.NewUserRepository(client, db)
@@ -94,10 +100,6 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	geminiTokenCache := repository.NewGeminiTokenCache(redisClient)
 	compositeTokenCacheInvalidator := service.NewCompositeTokenCacheInvalidator(geminiTokenCache)
 	httpUpstream := repository.NewHTTPUpstream(configConfig)
-	secretEncryptor, err := repository.NewAESEncryptor(configConfig)
-	if err != nil {
-		return nil, err
-	}
 	leaderLockCache := repository.NewLeaderLockCache(redisClient)
 	ollamaCloudUsageService := service.ProvideOllamaCloudUsageService(accountRepository, httpUpstream, settingService, secretEncryptor, configConfig, leaderLockCache, db)
 	accountOpsRepository := repository.NewAccountOpsRepository(db)
@@ -406,7 +408,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	userPlatformQuotaUsageFlusher := service.ProvideUserPlatformQuotaUsageFlusher(configConfig, billingCache, serviceUserPlatformQuotaRepository, timingWheelService)
 	modelAvailabilityRecheckService := service.ProvideModelAvailabilityRecheckService(accountRepository, accountTestService, leaderLockCache, db)
 	exclusiveExpiryWorker := service.ProvideExclusiveExpiryWorker(exclusiveHostingService)
-	v2 := provideCleanup(manager, client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, concurrencyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, qualityAdmissionService, accountOpsService, accountTokenGuardService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, spendGuardService, proxyQualityGuardService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, modelAvailabilityRecheckService, sharedPoolAutoTransferService, exclusiveExpiryWorker, promptService, pluginManager)
+	v2 := provideCleanup(manager, client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, concurrencyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, qualityAdmissionService, accountOpsService, accountTokenGuardService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, spendGuardService, proxyQualityGuardService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, modelAvailabilityRecheckService, sharedPoolAutoTransferService, exclusiveExpiryWorker, promptService, pluginManager, vm2APIService)
 	application := &Application{
 		Server:        httpServer,
 		PromptAudit:   promptService,
@@ -503,6 +505,7 @@ func provideCleanup(
 	exclusiveExpiry *service.ExclusiveExpiryWorker,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	vm2apiService *service.VM2APIService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -526,6 +529,12 @@ func provideCleanup(
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()
+				}
+				return nil
+			}},
+			{"VM2APIService", func() error {
+				if vm2apiService != nil {
+					vm2apiService.Stop()
 				}
 				return nil
 			}},

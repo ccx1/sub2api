@@ -3193,7 +3193,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			reqLog.Warn("openai.websocket_bind_sticky_session_after_profit_admission_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 		}
 
-		token, _, err := h.gatewayService.GetRequestCredential(ctx, c, account)
+		token := ""
+		var credentialErr error
+		if !account.IsVM2APIExecution() {
+			token, _, credentialErr = h.gatewayService.GetRequestCredential(ctx, c, account)
+		}
+		err = credentialErr
 		if err != nil {
 			reqLog.Warn("openai.websocket_get_access_token_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 			if ctx.Err() != nil {
@@ -3574,7 +3579,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					turnErr,
 				)
 				if turnErr != nil {
-					if result == nil || result.ImageCount <= 0 {
+					if result == nil || (result.ImageCount <= 0 && (!account.IsVM2APIExecution() ||
+						(result.Usage.InputTokens <= 0 && result.Usage.OutputTokens <= 0 && result.Usage.CacheReadInputTokens <= 0))) {
 						return
 					}
 					// cyber 命中时该 turn 的用量已由 recordCyberPolicyIfMarked(forwardErrored=true)

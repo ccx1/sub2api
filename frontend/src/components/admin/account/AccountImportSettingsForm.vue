@@ -1,5 +1,7 @@
 <template>
-  <fieldset :disabled="disabled" class="min-w-0 space-y-5" data-testid="import-settings-fields">
+  <div class="space-y-5">
+    <AccountExecutionSettings v-model="execution" :disabled="disabled" />
+  <fieldset :disabled="disabled || execution.mode === 'vm2api'" class="min-w-0 space-y-5" data-testid="import-settings-fields">
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="flex items-center justify-between gap-3">
         <span id="import-default-protection" class="text-sm">{{ t('admin.accounts.dataImportProtection') }}</span>
@@ -58,9 +60,12 @@
       <CodexTicketProxySettings v-if="ticketConfigured" v-model="ticket" :proxies="proxies" :region-enabled="regionConfigured && region.mode !== 'off'" :region-country="regionCountry" :disabled="disabled" />
     </div>
   </fieldset>
+  </div>
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import { executionExtra, executionSelectionError, type AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Group, Proxy } from '@/types'
@@ -82,6 +87,23 @@ const props = withDefaults(defineProps<{ proxies: Proxy[]; groups?: Group[]; dis
 const settings = defineModel<AccountImportSettings>({ required: true })
 const validationError = defineModel<string | null>('validationError', { default: null })
 const { t } = useI18n()
+const execution = computed<AccountExecutionSelection>({
+  get: () => ({ mode: settings.value.execution_mode || 'local', connectionId: settings.value.vm2api_connection_id || '' }),
+  set: value => {
+    settings.value.execution_mode = value.mode === 'vm2api' ? 'vm2api' : 'local'
+    settings.value.vm2api_connection_id = value.connectionId
+  }
+})
+watch(() => settings.value.execution_mode, mode => {
+  if (mode !== 'vm2api') return
+  settings.value.codex_ticket_enabled = false
+  settings.value.protection_enabled = false
+  settings.value.excel_bps_enabled = false
+  const extra = executionExtra(settings.value.extra, execution.value) || {}
+  for (const key of ['execution_mode', 'vm2api_connection_id', 'codex_ticket_enabled', 'openai_codex_ticket_enabled', 'openai_cps_enabled', 'openai_cps_ticket_enabled', 'openai_excel_bps', 'anti_degradation', 'protection_scope', 'proxy_mode', 'tls_fingerprint_enabled']) delete extra[key]
+  settings.value.extra = extra
+  settings.value.proxy_mode = 'preserve'; settings.value.proxy_id = null
+}, { immediate: true })
 const proxyModes = ['preserve', 'direct', 'fixed', 'random'] as const
 const groupError = ref<string | null>(null)
 const updateExtra = (patch: Record<string, unknown>) => { settings.value.extra = { ...settings.value.extra, ...patch } }
@@ -161,6 +183,7 @@ const ticketConfigured = computed({
   set: value => { if (value) updateExtra(codexTicketProxyExtra(readCodexTicketProxy())); else clearExtra('codex_ticket_proxy_') }
 })
 const error = computed(() => {
+  if (execution.value.mode === 'vm2api') return executionSelectionError(execution.value)
   if (settings.value.excel_bps_enabled && excelBPSOptions.value.auto_move_on_403) {
     const target = excelBPSOptions.value.target_group_id
     if (target === null || (target !== 0 && !props.groups.some(group => group.id === target && group.platform === 'openai'))) return 'admin.accounts.openai.excelBPS403SelectTarget'

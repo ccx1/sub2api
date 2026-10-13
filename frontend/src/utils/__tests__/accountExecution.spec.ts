@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { applyExecutionSelection, applyImportExecution, executionSelectionError, readAccountExecution, supportsVMExecution } from '../accountExecution'
+
+describe('account execution payload boundaries', () => {
+  const vm = { mode: 'vm2api' as const, connectionId: ' conn ' }
+  it('defaults existing accounts to local and imports to inherit', () => {
+    expect(readAccountExecution().mode).toBe('local')
+    expect(readAccountExecution(undefined, true).mode).toBe('inherit')
+    expect(supportsVMExecution('gemini', 'oauth')).toBe(false)
+    expect(supportsVMExecution('openai', 'apikey')).toBe(false)
+    expect(supportsVMExecution('anthropic', 'setup-token')).toBe(true)
+    expect(executionSelectionError({ mode: 'vm2api', connectionId: ' ' })).toBe('vm2api.connectionRequired')
+  })
+  it('clears local execution strategies without losing identity, billing or groups', () => {
+    const source = { credentials: { access_token: 'fixture' }, proxy_id: 7, group_ids: [9], rate_multiplier: 2, extra: { openai_cps_enabled: true, openai_cps_profile: {}, openai_excel_bps: true, openai_prism_browser: true, openai_codex_ticket_enabled: true, random_proxy_pool_ids: [8], proxy_region_country: 'JP', local_billing: true } }
+    const result = applyExecutionSelection(source, vm)
+    expect(result.extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_codex_ticket_enabled: false, openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_excel_bps: false, openai_prism_browser: false, local_billing: true })
+    expect(result.extra).not.toHaveProperty('random_proxy_pool_ids')
+    expect(result.extra).not.toHaveProperty('openai_cps_profile')
+    expect(result.proxy_id).toBe(0)
+    expect(result.credentials).toEqual(source.credentials)
+    expect(result.group_ids).toEqual([9])
+    expect(source.extra.openai_cps_enabled).toBe(true)
+  })
+  it('preserves local strategy values and inherit is a no-op', () => {
+    const source = { extra: { openai_cps_enabled: true }, proxy_id: 7 }
+    expect(applyExecutionSelection(source, { mode: 'local', connectionId: 'old' })).toMatchObject({ proxy_id: 7, extra: { openai_cps_enabled: true, execution_mode: 'local' } })
+    expect(applyExecutionSelection(source, { mode: 'inherit', connectionId: '' })).toBe(source)
+  })
+  it('keeps per-account file strategies above the batch selection, including contradictory inputs for server validation', () => {
+    const local = { extra: { execution_mode: 'local', openai_cps_enabled: true } }
+    expect(applyImportExecution(local, vm)).toBe(local)
+    const contradictory = { extra: { execution_mode: 'vm2api', openai_cps_enabled: true } }
+    expect(applyImportExecution(contradictory, vm)).toBe(contradictory)
+    const explicitCPS = { extra: { openai_cps_enabled: true } }
+    expect(applyImportExecution(explicitCPS, vm)).toBe(explicitCPS)
+    expect(applyImportExecution({ extra: {} }, vm).extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
+  })
+  it('shared and exclusive payloads use public fields while retaining their separate rights', () => {
+    const result = applyExecutionSelection({ exclusive: true, dispatch_consent: false, proxy_url: 'old', excel_bps_enabled: true }, vm, true)
+    expect(result).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', exclusive: true, dispatch_consent: false, proxy_url: '', excel_bps_enabled: false, protection_enabled: false })
+    expect(result).not.toHaveProperty('extra')
+  })
+})

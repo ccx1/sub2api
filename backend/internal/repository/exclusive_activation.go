@@ -124,6 +124,9 @@ func validateExclusiveCodeUse(code *service.ExclusiveCode, userID int64) error {
 	return nil
 }
 func validateExclusiveActivationAccount(ctx context.Context, tx *sql.Tx, a *admissionAccount, code *service.ExclusiveCode, userID int64) (string, error) {
+	if a.IsVM2APIExecution() && !code.WithProxy {
+		return "", exclusiveError("VM2API_EXCLUSIVE_PROXY_UNSUPPORTED", "VM 托管尚不支持自有代理独享，请使用含平台代理的独享码或本地执行")
+	}
 	if a.DeletedAt != nil || a.Platform != code.Platform {
 		return "", exclusiveError("EXCLUSIVE_ACCOUNT_INVALID", "账号已删除或平台不符")
 	}

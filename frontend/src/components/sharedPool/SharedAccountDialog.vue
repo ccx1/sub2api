@@ -2,6 +2,8 @@
   <BaseDialog :show="show" :title="t(account ? 'sharedPool.edit' : 'sharedPool.create')" :width="account ? 'normal' : 'wide'" :close-on-escape="!saving" :show-close-button="!saving" @close="close">
     <form id="shared-account-form" @submit.prevent="submit">
       <fieldset :disabled="saving" class="min-w-0 space-y-5">
+        <AccountExecutionSettings v-if="supportsVMExecution(form.platform, form.type)" v-model="execution" :allow-inherit="!account" shared :disabled="saving" />
+        <p v-if="account?.execution_mode === 'vm2api'" class="input-hint">{{ t('vm2api.status') }}: {{ account.vm2api?.observed_state || account.vm2api_state || t('vm2api.noStatus') }} · {{ account.vm2api?.vm_id || account.vm2api_vm_id }}</p>
         <div v-if="account" class="flex min-w-0 items-center gap-3 border-b border-gray-200 pb-4 dark:border-dark-700">
           <PlatformIcon :platform="account.platform" size="md" />
           <div class="min-w-0"><p class="break-words font-semibold text-gray-900 dark:text-white">{{ account.name }}</p><p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ platformNames[account.platform] }}</p></div>
@@ -40,7 +42,7 @@
           <label for="shared-concurrency" class="input-label">{{ t('sharedPool.concurrency') }}</label>
           <input id="shared-concurrency" v-model.number="form.concurrency" required type="number" min="1" :max="config.max_concurrency" step="1" class="input" />
         </div>
-        <div class="space-y-2">
+        <div v-if="execution.mode !== 'vm2api'" class="space-y-2">
           <label for="shared-proxy" class="input-label">{{ t('sharedPool.proxy') }}</label>
           <label v-if="account" class="flex items-center gap-2 text-sm"><input v-model="changeProxy" type="checkbox" />{{ t('sharedPool.replaceProxy') }}</label>
           <input v-if="!account || changeProxy" id="shared-proxy" v-model="form.proxy_url" type="password" autocomplete="new-password" class="input" :placeholder="t('sharedPool.proxyPlaceholder')" />
@@ -55,13 +57,13 @@
           <DailyCooldownSettings v-model="dailyCooldown" :disabled="saving" @update:model-value="dailyCooldownChanged = true" />
           <p class="input-hint">{{ t('sharedPool.dailyCooldownHint') }}</p>
         </div>
-        <div v-if="!account">
+        <div v-if="!account && execution.mode !== 'vm2api'">
           <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-4 dark:border-dark-600">
             <input v-model="form.protection_enabled" type="checkbox" class="mt-1 h-4 w-4 rounded text-primary-600" />
             <span><span class="block text-sm font-medium">{{ t('sharedPool.protection') }}</span><span class="mt-1 block text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.protectionHint') }}</span></span>
           </label>
         </div>
-        <div v-if="supportsExcelBPS" class="space-y-3">
+        <div v-if="supportsExcelBPS && execution.mode !== 'vm2api'" class="space-y-3">
           <div class="flex items-start justify-between gap-4">
             <div><label for="shared-excel-bps" class="input-label">{{ t('sharedPool.excelBPS') }}</label><p class="input-hint">{{ t('sharedPool.excelBPSHint') }}</p></div>
             <Toggle id="shared-excel-bps" v-model="excelBPSEnabled" :aria-label="t('sharedPool.excelBPS')" :disabled="saving || (freePlan && !excelBPSEnabled)" />
@@ -70,7 +72,7 @@
           <ExcelBPSOptionsFields v-if="excelBPSEnabled" v-model="excelBPSOptions" :disabled="saving" test-id-prefix="shared-excel-bps"
             class="rounded-lg border border-gray-200 p-3 dark:border-dark-600" />
         </div>
-        <div v-if="supportsPrism" class="space-y-3">
+        <div v-if="supportsPrism && execution.mode !== 'vm2api'" class="space-y-3">
           <div class="flex items-start justify-between gap-4">
             <label for="shared-prism" class="input-label">{{ t('admin.accounts.openai.prismBrowser') }}</label>
             <Toggle id="shared-prism" v-model="prismEnabled" :aria-label="t('admin.accounts.openai.prismBrowser')" :disabled="saving" />
@@ -92,6 +94,8 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import { applyExecutionSelection, executionSelectionError, supportsVMExecution, type AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -115,6 +119,7 @@ import { sharedPoolAPI, type SharedAccount, type SharedAccountInput, type Shared
 const props = defineProps<{ show: boolean; account?: SharedAccount | null; config: SharedConfig }>()
 const emit = defineEmits<{ close: []; saved: []; import: [defaults: SharedImportDefaults] }>()
 const { t } = useI18n()
+const execution = ref<AccountExecutionSelection>({ mode: props.account?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.account?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
 const platforms = computed(() => Array.from(new Set([...props.config.platforms, ...(props.account ? [props.account.platform] : [])])))
 const platformNames: Record<SharedPlatform, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', antigravity: 'Antigravity' }
 const platformColors: Record<SharedPlatform, string> = {
@@ -130,6 +135,9 @@ const form = reactive<SharedAccountInput>({
   enabled: props.account?.enabled ?? true, protection_enabled: props.account?.protection_enabled ?? importDefaults.protection_enabled
 })
 const accountTypes = computed<SharedAccountInput['type'][]>(() => form.platform === 'antigravity' ? ['oauth'] : ['oauth', 'apikey'])
+watch([() => form.platform, () => form.type], () => {
+  if (!supportsVMExecution(form.platform, form.type)) execution.value = { mode: 'inherit', connectionId: '' }
+}, { immediate: true })
 const isOpenAIOAuth = computed(() => form.platform === 'openai' && form.type === 'oauth')
 const canConsent = computed(() => hasSettlementPolicy(props.config))
 // 编辑时仅对后端标记为支持 BPS 的账号显示；只在开关或子选项变化时提交，避免覆盖 403 自动关闭等并行变化。
@@ -180,10 +188,13 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput() })
+  if (validateCooldown()) emit('import', applyExecutionSelection({ ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput() }, execution.value, true))
 }
 function submit() {
   if (saving.value || authorizing.value) return
+  const executionError = executionSelectionError(execution.value)
+  if (executionError) { error.value = t(executionError); return }
+  if (execution.value.mode === 'vm2api') { excelBPSEnabled.value = false; prismEnabled.value = false }
   error.value = ''
   if (props.account && !form.name.trim()) { error.value = t('admin.accounts.enterAccountName'); return }
   if (!validateCooldown()) return
@@ -204,10 +215,10 @@ async function save() {
         ...(supportsExcelBPS.value && excelBPSChanged.value ? excelBPSInput() : {}),
         ...(supportsPrism.value && prismChanged.value ? prismInput() : {})
       }
-      await sharedPoolAPI.update(props.account.id, input)
+      await sharedPoolAPI.update(props.account.id, applyExecutionSelection(input, execution.value, true))
     } else {
-      await sharedPoolAPI.create({ ...form, ...sharingInput(), ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
-        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}) })
+      await sharedPoolAPI.create(applyExecutionSelection({ ...form, ...sharingInput(), ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
+        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}) }, execution.value, true))
     }
     emit('saved')
   } catch (e: unknown) { error.value = (e as Error).message || t('sharedPool.actionFailed') }

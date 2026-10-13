@@ -60,6 +60,8 @@ type DataProxy struct {
 // 影子的独立调度配置(priority/并发/分组/status 管理员可单独调)亦不在本备份范围,属已知局限
 // (外审第6轮裁决:保持排除 + 前端警告,而非升级格式做完整往返)。
 type DataAccount struct {
+	ExecutionMode       *string        `json:"execution_mode,omitempty"`
+	VM2APIConnectionID  *string        `json:"vm2api_connection_id,omitempty"`
 	ProtectionEnabled   *bool          `json:"protection_enabled,omitempty"`
 	CodexTicketEnabled  *bool          `json:"codex_ticket_enabled,omitempty"`
 	UseImportDefaults   *bool          `json:"use_import_defaults,omitempty"`
@@ -79,6 +81,8 @@ type DataAccount struct {
 }
 
 type DataImportRequest struct {
+	ExecutionMode        *string     `json:"execution_mode,omitempty"`
+	VM2APIConnectionID   *string     `json:"vm2api_connection_id,omitempty"`
 	UseImportDefaults    *bool       `json:"use_import_defaults"`
 	GroupIDs             []int64     `json:"group_ids"`
 	Data                 DataPayload `json:"data"`
@@ -454,6 +458,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 		}
 
 		enrichCredentialsFromIDToken(&item)
+		item.Extra = importedExecutionExtra(item, req)
 
 		accountInput := &service.CreateAccountInput{
 			Name:                 item.Name,

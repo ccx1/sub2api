@@ -112,6 +112,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // exclusiveExpiry
 		nil, // promptAudit
 		nil, // pluginManager
+		nil, // vm2apiService
 	)
 
 	require.NotPanics(t, func() {

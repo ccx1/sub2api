@@ -70,6 +70,8 @@ type SharedPoolAccountRecord struct {
 }
 
 type SharedPoolAccountInput struct {
+	ExecutionMode       *string                  `json:"execution_mode,omitempty"`
+	VM2APIConnectionID  *string                  `json:"vm2api_connection_id,omitempty"`
 	Name                string                   `json:"name"`
 	Platform            string                   `json:"platform"`
 	Type                string                   `json:"type"`
@@ -90,13 +92,14 @@ type SharedPoolAccountInput struct {
 }
 
 type SharedPoolAccountUpdate struct {
-	Name          string
-	Concurrency   int
-	ProxyChanged  bool
-	ProxyID       *int64
-	Credentials   map[string]any
-	Fingerprint   string
-	DailyCooldown *SharedPoolDailyCooldown
+	ExecutionExtra map[string]any
+	Name           string
+	Concurrency    int
+	ProxyChanged   bool
+	ProxyID        *int64
+	Credentials    map[string]any
+	Fingerprint    string
+	DailyCooldown  *SharedPoolDailyCooldown
 	// ExcelBPSChanged 时先清除整族 BPS 键，再写入 ExcelBPSExtra；nil 表示关闭协议。
 	ExcelBPSChanged     bool
 	ExcelBPSExtra       map[string]any
@@ -124,6 +127,11 @@ type SharedPoolAccountState struct {
 }
 
 type SharedPoolAccountView struct {
+	VM2API *VM2APIAccountStatus `json:"vm2api,omitempty"`
+	ExecutionMode            string   `json:"execution_mode"`
+	VM2APIConnectionID       string   `json:"vm2api_connection_id,omitempty"`
+	VM2APIState              string   `json:"vm2api_state,omitempty"`
+	VM2APIVMID               string   `json:"vm2api_vm_id,omitempty"`
 	ID                       int64    `json:"id"`
 	OwnerUserID              int64    `json:"owner_user_id,omitempty"`
 	OwnerEmail               string   `json:"owner_email,omitempty"`

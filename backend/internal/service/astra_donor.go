@@ -41,6 +41,9 @@ func ValidateExclusiveAstraDonor(ctx context.Context, repo any, a *Account) erro
 }
 
 func ExclusiveSystemProxyAllowed(a *Account, state *ExclusiveAccountState) bool {
+	if a != nil && a.IsVM2APIExecution() {
+		return state != nil && state.WithProxy
+	}
 	return a != nil && state != nil && (state.WithProxy || !a.IsRandomProxy() && a.ProxyID != nil && *a.ProxyID > 0)
 }
 

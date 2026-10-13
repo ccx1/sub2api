@@ -1,4 +1,6 @@
 import { apiClient, buildApiUrl } from './client'
+import type { AccountExecutionMode } from '@/utils/accountExecution'
+import type { VM2APIStatus } from './admin/vm2api'
 import type { Account, AccountUsageInfo, ClaudeModel } from '@/types'
 import type { OpenAIQuotaUsage, OpenAIQuotaResetResult } from '@/api/admin/accounts'
 import type { ExcelBPSOptions } from '@/utils/excelBPSOptions'
@@ -31,6 +33,11 @@ export interface SharedPoolOverview extends SharedPoolCapacity {
   updated_at: string; tiers: SharedPoolTier[]
 }
 export interface SharedAccount {
+  execution_mode?: AccountExecutionMode
+  vm2api_connection_id?: string
+  vm2api?: VM2APIStatus | null
+  vm2api_state?: string
+  vm2api_vm_id?: string
   id: number; name: string; platform: SharedPlatform; type: 'oauth' | 'apikey'
   subscription_tier?: string | null
   subscription_tier_override?: string
@@ -62,6 +69,8 @@ export interface SharedExclusiveState {
 }
 export interface ExclusiveUserGroup { id: number; name: string; platform: SharedPlatform; exclusive_owner_user_id: number }
 export interface SharedAccountInput {
+  execution_mode?: AccountExecutionMode
+  vm2api_connection_id?: string
   exclusive?: boolean
   name: string; platform: SharedPlatform; type: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; protection_enabled: boolean; enabled: boolean
@@ -77,8 +86,10 @@ export interface SharedAccountInput {
 export interface SharedAccountAllocationInput {
   group_ids?: number[]; admin_disabled?: boolean; enabled?: boolean; subscription_tier?: string; priority?: number
 }
-export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models'>
+export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models'>
 export interface SharedAccountImportDefaults {
+  execution_mode?: AccountExecutionMode
+  vm2api_connection_id?: string
   protection_enabled: boolean; codex_ticket_enabled: boolean; excel_bps_enabled: boolean
   excel_bps_options: ExcelBPSOptions
   prism_browser_enabled?: boolean
@@ -90,6 +101,8 @@ export interface SharedConfig extends SharedSettlementPolicy {
   import_defaults?: SharedAccountImportDefaults
 }
 export interface SharedImportDefaults {
+  execution_mode?: AccountExecutionMode
+  vm2api_connection_id?: string
   exclusive?: boolean
   name?: string; platform?: SharedPlatform; type?: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; enabled: boolean; protection_enabled: boolean

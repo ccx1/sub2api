@@ -45,6 +45,7 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
+      <AccountExecutionSettings v-if="supportsVMExecution(form.platform, form.type)" v-model="execution" allow-inherit :disabled="submitting" />
       <div>
         <label class="input-label">{{ t('admin.accounts.accountName') }}</label>
         <input
@@ -3037,6 +3038,7 @@
       </div>
 
       <AccountProxyRegionSettings
+        v-if="execution.mode !== 'vm2api'"
         v-model="proxyRegion"
         :credentials="form.credentials"
         :proxies="proxies"
@@ -3047,7 +3049,7 @@
         :disabled="submitting"
       />
 
-      <div v-if="supportsCodexTicketProxy(form)" class="space-y-2">
+      <div v-if="execution.mode !== 'vm2api' && supportsCodexTicketProxy(form)" class="space-y-2">
         <label class="flex items-center gap-2 text-sm">
           <input v-model="codexTicketProxyConfigured" type="checkbox" data-testid="codex-ticket-proxy-override" :disabled="submitting || openaiOAuth.loading.value" />
           {{ t('admin.accountImportSettings.ticketOverride') }}
@@ -3055,7 +3057,7 @@
         <p v-if="!codexTicketProxyConfigured" class="input-hint">{{ t('admin.accountImportSettings.ticketInheritHint') }}</p>
       </div>
       <CodexTicketProxySettings
-        v-if="supportsCodexTicketProxy(form) && codexTicketProxyConfigured"
+        v-if="execution.mode !== 'vm2api' && supportsCodexTicketProxy(form) && codexTicketProxyConfigured"
         v-model="codexTicketProxy"
         :region-enabled="proxyRegion.mode !== 'off'"
         :region-country="randomProxyRegionCountry"
@@ -3064,7 +3066,7 @@
       />
 
       <CodexTicketCredentialSettings
-        v-if="supportsCodexTicketProxy(form)"
+        v-if="execution.mode !== 'vm2api' && supportsCodexTicketProxy(form)"
         v-model="codexTicketCredential"
         :disabled="submitting || openaiOAuth.loading.value"
       />
@@ -3165,7 +3167,7 @@
       <!-- OpenAI Codex namespace 工具摊平（兼容开关，仅 OAuth） -->
       <div v-if="form.platform === 'openai' && form.type === 'oauth'" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="prismBrowserEnabled" type="checkbox" data-testid="create-prism-toggle" @change="prismBrowserTouched = true" />
+          <input v-model="prismBrowserEnabled" type="checkbox" data-testid="create-prism-toggle" :disabled="execution.mode === 'vm2api'" @change="prismBrowserTouched = true" />
           <span>{{ t('admin.accounts.openai.prismBrowser') }}</span>
         </label>
         <PrismBrowserOptionsFields v-if="prismBrowserEnabled" v-model="prismBrowserOptions" test-id-prefix="create-prism" />
@@ -3179,6 +3181,7 @@
           </div>
           <button type="button" role="switch" :aria-checked="excelBPSEnabled"
             :aria-label="t('admin.accounts.openai.excelBPS')" data-testid="create-excel-bps-toggle"
+            :disabled="execution.mode === 'vm2api'"
             @click="excelBPSEnabled = !excelBPSEnabled; excelBPSTouched = true"
             :class="['relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2', excelBPSEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']">
             <span :class="['pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition', excelBPSEnabled ? 'translate-x-5' : 'translate-x-0']" />
@@ -4001,6 +4004,8 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from './AccountExecutionSettings.vue'
+import { applyExecutionSelection, executionSelectionError, readAccountExecution, supportsVMExecution } from '@/utils/accountExecution'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4281,6 +4286,7 @@ interface TempUnschedRuleForm {
 
 // State
 const step = ref(1)
+const execution = ref(readAccountExecution(undefined, true))
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
@@ -4921,6 +4927,12 @@ const handleRandomProxyChange = (enabled: boolean) => {
 }
 
 const withProxySelection = <T extends { proxy_id?: number | null; extra?: Record<string, unknown> }>(payload: T): T => {
+  if (supportsVMExecution(form.platform, form.type) && execution.value.mode !== 'inherit') {
+    const executionError = executionSelectionError(execution.value)
+    if (executionError) throw new Error(t(executionError))
+    payload = applyExecutionSelection(payload, execution.value)
+    if (execution.value.mode === 'vm2api') return payload
+  }
   const regionError = accountProxyRegionValidationError(proxyRegion.value)
   if (regionError) throw new Error(t(regionError))
   if (proxyRegionSelection.value !== null) payload = { ...payload, extra: { ...payload.extra, ...accountProxyRegionExtra(proxyRegion.value) } }
@@ -5664,6 +5676,7 @@ const resetForm = () => {
 }
 
 const handleClose = () => {
+  execution.value = readAccountExecution(undefined, true)
   antigravityMixedChannelConfirmed.value = false
   clearMixedChannelDialog()
   emit('close')
@@ -5927,9 +5940,18 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
   applyVertexServiceAccountJson(await file.text())
 }
 
+watch(() => execution.value.mode, mode => {
+  if (mode !== 'vm2api') return
+  excelBPSEnabled.value = false; prismBrowserEnabled.value = false
+  randomProxyEnabled.value = false; codexTicketProxyConfigured.value = false
+  tlsFingerprintEnabled.value = false
+})
+
 const handleSubmit = async () => {
   if (submitting.value || openaiOAuth.loading.value) return
-  if (!validateCodexTicketProxy()) return
+  const executionError = executionSelectionError(execution.value)
+  if (executionError) { appStore.showError(t(executionError)); return }
+  if (execution.value.mode !== 'vm2api' && !validateCodexTicketProxy()) return
   if (form.platform === 'openai' && accountCategory.value === 'oauth-based' && !validateExcelBPSSelection()) return
   const cooldownError = dailyCooldownValidationError(dailyCooldown.value)
   if (cooldownError || (randomProxyEnabled.value && !isValidRandomProxyReuseMinutes(randomProxyMaxReuseMinutes.value))) {

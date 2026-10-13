@@ -23,6 +23,15 @@ function render(busy = false) {
 }
 
 describe('shared account card controls', () => {
+  it('shows VM state and removes local probe, protection and ticket controls', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api', vm2api_connection_id: 'conn', vm2api_vm_id: 'slot', vm2api_state: 'ready' } })
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('ready')
+    expect(wrapper.findComponent(SharedAccountUsage).exists()).toBe(false)
+    expect(wrapper.findComponent(Toggle).exists()).toBe(false)
+    expect(wrapper.find('[data-test="ticket-state"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
   it.each([true, false])('keeps future entitlement locked when its private group is disabled and API active is %s', async active => {
     const wrapper = render()
     await wrapper.setProps({ exclusiveEnabled: true, account: { ...account, enabled: false, exclusive: { selected: true, active, expires_at: '2099-01-01T00:00:00Z', with_proxy: true, borrow_ready: false, usable: false, private_group_active: false } } })

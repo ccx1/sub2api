@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SharedAccountImportDialog from '../SharedAccountImportDialog.vue'
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { sharedConnections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM' }]) } }))
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
 import type { SharedImportDefaults } from '@/api/sharedPool'
 
 const { importAccounts, showSuccess, showWarning } = vi.hoisted(() => ({ importAccounts: vi.fn(), showSuccess: vi.fn(), showWarning: vi.fn() }))
@@ -27,6 +30,14 @@ async function choose(wrapper: ReturnType<typeof render>, files: File[]) {
 }
 
 describe('shared account import', () => {
+  it('passes VM defaults for shared or exclusive imports with local execution cleared', async () => {
+    const wrapper = render({ exclusive: true, enabled: false, concurrency: 1, protection_enabled: true, excel_bps_enabled: true })
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.get('textarea').setValue('{}')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(importAccounts).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining({ exclusive: true, execution_mode: 'vm2api', vm2api_connection_id: 'conn', codex_ticket_enabled: false, excel_bps_enabled: false, protection_enabled: false, proxy_url: '' }) }), expect.any(String))
+    wrapper.unmount()
+  })
   beforeEach(() => { vi.clearAllMocks(); importAccounts.mockResolvedValue(response) })
   it('imports exclusive intent without settlement and clears inherited intent when switched back', async () => {
     const wrapper = render({ exclusive: true, enabled: false, concurrency: 1, protection_enabled: true })

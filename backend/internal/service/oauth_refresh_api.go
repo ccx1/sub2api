@@ -177,6 +177,9 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 	if account == nil {
 		return nil, errors.New("oauth refresh account is nil")
 	}
+	if err := guardLocalAccountExecution(ctx, account, api.accountRepo); err != nil {
+		return nil, err
+	}
 	if executor == nil {
 		return nil, errors.New("oauth refresh executor is nil")
 	}
@@ -224,6 +227,9 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 	}
 	if freshAccount.ID != account.ID {
 		return nil, fmt.Errorf("%w: account identity mismatch", errOAuthRefreshAccountRereadFailed)
+	}
+	if freshAccount.IsVM2APIExecution() {
+		return nil, ErrVM2APIDirectExecution
 	}
 	if !freshAccount.IsActive() {
 		if requestPath {
@@ -292,6 +298,19 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 
 	// 5. 设置版本号 + 更新 DB
 	if newCredentials != nil {
+		if err := guardLocalAccountExecution(ctx, freshAccount, api.accountRepo); err != nil {
+			return nil, err
+		}
+		// 上游返回时账号可能已切换 VM，迟到刷新不能重新写回本地 Token。
+		if VM2APIAccountEligible(freshAccount) {
+			latestAccount, readErr := api.accountRepo.GetByID(ctx, freshAccount.ID)
+			if readErr != nil || latestAccount == nil {
+				return nil, errOAuthRefreshAccountRereadFailed
+			}
+			if latestAccount.IsVM2APIExecution() {
+				return nil, ErrVM2APIDirectExecution
+			}
+		}
 		newCredentials["_token_version"] = time.Now().UnixMilli()
 		if freshAccount.IsGrokOAuth() {
 			conditionalRepo, ok := api.accountRepo.(GrokOAuthRefreshSuccessRepository)

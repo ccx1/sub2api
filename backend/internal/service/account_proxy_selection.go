@@ -152,6 +152,9 @@ func ResolveRandomProxy(ctx context.Context, account *Account, selector RandomPr
 // existing dependency is an AccountRepository interface. Implementations that
 // support random proxy selection opt in via the optional interface above.
 func ResolveRandomProxyFromSource(ctx context.Context, account *Account, source any) error {
+	if account.IsVM2APIExecution() {
+		return nil
+	}
 	if account == nil {
 		return nil
 	}

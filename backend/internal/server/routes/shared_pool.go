@@ -13,6 +13,7 @@ func registerSharedPoolRoutes(authenticated *gin.RouterGroup, h *handler.SharedP
 	p.GET("/overview", h.Overview)
 	p.GET("/pools", h.Pools)
 	p.GET("/config", h.Config)
+	p.GET("/vm2api/connections", h.VM2APIConnections)
 	p.GET("/accounts", h.Accounts)
 	p.POST("/accounts", h.Create)
 	p.POST("/accounts/import", h.ImportAccounts)

@@ -1,3 +1,4 @@
+import vm2api from './vm2api'
 import qualityOps from './qualityOps'
 import qualityAdmission from './qualityAdmission'
 import accountOps from './accountOps'
@@ -21,6 +22,7 @@ import accountProxyGroups from './accountProxyGroups'
 import requestTiming from './requestTiming'
 
 export default {
+  vm2api,
   qualityOps,
   qualityAdmission,
   accountOps,

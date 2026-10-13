@@ -20,17 +20,23 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 		}
 	}()
 	if input.SkipImportDefaults || s.settingService == nil {
-		return &prepared, nil
+		return &prepared, applyAccountImportExecutionDefaults(&prepared, &AccountImportSettings{})
 	}
 	settings, err := s.settingService.GetAccountImportSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !settings.Enabled {
-		return &prepared, nil
+		return &prepared, applyAccountImportExecutionDefaults(&prepared, &AccountImportSettings{})
 	}
 	if prepared.Extra == nil {
 		prepared.Extra = make(map[string]any)
+	}
+	if err := applyAccountImportExecutionDefaults(&prepared, settings); err != nil {
+		return nil, err
+	}
+	if (&Account{Extra: prepared.Extra}).IsVM2APIExecution() {
+		return &prepared, nil
 	}
 	if prepared.ProtectionEnabled == nil && !hasAccountImportExtra(prepared.Extra, []string{AntiDegradationExtraKey, AntiDegradeMarkerExtraKey, ProtectionScopeExtraKey}) {
 		prepared.ProtectionEnabled = cloneAccountValuePointer(&settings.ProtectionEnabled)

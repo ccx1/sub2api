@@ -63,7 +63,7 @@ func shouldUseAstraManagedTicket(s *OpenAIGatewayService, ctx context.Context, a
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, resultErr error) {
 	ctx = astraBorrowingForwardContext(ctx, account)
 	ctx = WithOpenAIExcelBPSRouting(ctx, body)
-	if astraSchedulingAppliesToRequest(s.cfg.AstraRouting(ctx), account, gjson.GetBytes(body, "model").String(), getOpenAIGroupIDFromContext(c)) {
+	if !account.IsVM2APIExecution() && astraSchedulingAppliesToRequest(s.cfg.AstraRouting(ctx), account, gjson.GetBytes(body, "model").String(), getOpenAIGroupIDFromContext(c)) {
 		if err := s.checkAstraSchedulingRoute(ctx, account); err != nil {
 			return nil, err
 		}
@@ -85,6 +85,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, markOpenAIInitialAdmissionError(admissionErr)
 	}
 	account = latest
+	if account.IsVM2APIExecution() {
+		return s.forwardVM2APIResponses(ctx, c, account, body)
+	}
 	if AstraBorrowingRequiredFromContext(ctx) && !s.astraSchedulingUsesBorrowedProxy(ctx, account, astraSchedulingProxyRequest{model: extractOpenAICodexTicketModel(body), allowed: !isOpenAIResponsesCompactPath(c)}) {
 		return nil, ErrAstraProxyLeaseChanged
 	}
@@ -1723,6 +1726,9 @@ func shouldAdaptDeepSeekResponsesClientTools(account *Account, body []byte, comp
 }
 
 func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token string, isStream bool, promptCacheKey string, isCodexCLI bool) (*http.Request, error) {
+	if account.IsVM2APIExecution() {
+		return nil, ErrVM2APIDirectExecution
+	}
 	defer requesttiming.Observe(ctx, "build_upstream_request")()
 	// Determine target URL based on account type
 	var targetURL string

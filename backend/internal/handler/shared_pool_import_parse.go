@@ -153,7 +153,8 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	entry := sharedImportEntry{item: sharedImportItem{Index: index, Source: source}, input: service.SharedPoolAccountInput{
 		Platform: defaults.Platform, Type: defaults.Type, Concurrency: defaults.Concurrency,
 		ProxyURL: defaults.ProxyURL, Enabled: defaults.Enabled, DispatchConsent: defaults.DispatchConsent,
-		Exclusive: defaults.Exclusive,
+		Exclusive:     defaults.Exclusive,
+		ExecutionMode: defaults.ExecutionMode, VM2APIConnectionID: defaults.VM2APIConnectionID,
 	}}
 	if defaults.ProtectionEnabled != nil {
 		entry.input.ProtectionEnabled = *defaults.ProtectionEnabled
@@ -198,6 +199,24 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	}
 	for i, warning := range entry.warnings {
 		entry.warnings[i] = fmt.Sprintf("第 %d 个账号：%s", index, warning)
+	}
+	if objectValue {
+		extra, _ := object["extra"].(map[string]any)
+		for key, target := range map[string]**string{"execution_mode": &entry.input.ExecutionMode, "vm2api_connection_id": &entry.input.VM2APIConnectionID} {
+			raw, ok := object[key]
+			if !ok {
+				raw, ok = extra[key]
+			}
+			if !ok {
+				continue
+			}
+			value, valid := raw.(string)
+			if !valid {
+				entry.item.Message = "文件中的 VM 执行策略格式无效"
+				continue
+			}
+			*target = &value
+		}
 	}
 	return entry
 }

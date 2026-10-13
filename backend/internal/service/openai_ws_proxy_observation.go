@@ -83,7 +83,7 @@ func (c *randomProxyObservedWSFrameConn) reportTransportFailure(ctx context.Cont
 }
 
 func observeRandomProxyWSTerminal(ctx context.Context, account *Account, source any, model string, payload []byte) {
-	if account == nil || !account.IsRandomProxy() {
+	if account == nil || account.IsVM2APIExecution() || !account.IsRandomProxy() {
 		return
 	}
 	if openAIWSPayloadTransientStatus(payload) >= 500 {

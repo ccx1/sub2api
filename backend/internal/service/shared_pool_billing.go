@@ -142,7 +142,7 @@ func applySharedPoolBillingSnapshot(cmd *UsageBillingCommand, account *Account, 
 			}
 		}
 	}
-	cmd.UsesPlatformProxy = account.IsRandomProxy() && account.ProxyID != nil && *account.ProxyID > 0
+	cmd.UsesPlatformProxy = !account.IsVM2APIExecution() && account.IsRandomProxy() && account.ProxyID != nil && *account.ProxyID > 0
 	if cmd.UsesPlatformProxy {
 		id := *account.ProxyID
 		cmd.SharedPoolProxyID = &id

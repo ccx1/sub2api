@@ -330,6 +330,9 @@ func (a *Account) IsSchedulable() bool {
 }
 
 func (a *Account) isSchedulableAt(now time.Time) bool {
+	if a.IsVM2APIExecution() && a.GetExtraString("vm2api_state") != "ready" {
+		return false
+	}
 	if !SharedPoolSharingAllowed(a) || !a.IsActive() || !a.Schedulable {
 		return false
 	}
@@ -361,6 +364,9 @@ func (a *Account) isSchedulableAt(now time.Time) bool {
 // IsOpenAICodexQuotaExhausted 检查尚未重置的可信用量；缺少重置时间时，
 // 只允许带有效采样时间的快照暂停调度，确保两小时过期后可以重新探测。
 func (a *Account) IsOpenAICodexQuotaExhausted(now time.Time) bool {
+	if a.IsVM2APIExecution() {
+		return false
+	}
 	if a == nil || a.Platform != PlatformOpenAI || !openAICodexSnapshotIdentityTrusted(a) {
 		return false
 	}
@@ -2093,6 +2099,9 @@ func (a *Account) GetOpenAISessionID() string {
 }
 
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
+	if a.IsVM2APIExecution() {
+		return capability == "" || capability == OpenAIEndpointCapabilityResponses || capability == OpenAIEndpointCapabilityChatCompletions
+	}
 	if a == nil {
 		return false
 	}
@@ -2291,6 +2300,9 @@ func (a *Account) openAIEndpointCapabilitySet() (map[string]bool, bool) {
 }
 
 func (a *Account) SupportsOpenAIImageCapability(capability OpenAIImagesCapability) bool {
+	if a.IsVM2APIExecution() {
+		return capability == ""
+	}
 	if capability == "" {
 		return true
 	}
@@ -2375,6 +2387,9 @@ func (a *Account) IsOveragesEnabled() bool {
 // 兼容字段：accounts.extra.openai_oauth_passthrough（历史 OAuth 开关）。
 // 字段缺失或类型不正确时，按 false（关闭）处理。
 func (a *Account) IsOpenAIPassthroughEnabled() bool {
+	if a.IsVM2APIExecution() {
+		return false
+	}
 	if a.IsCopilotSDKEnabled() {
 		return true
 	}
@@ -2395,6 +2410,9 @@ const excelBPSExtraKey = "openai_excel_bps"
 // IsExcelBPSEnabled routes an existing ChatGPT OAuth account to the Excel gateway.
 // Credentials and refresh remain on the original account; no sidecar is involved.
 func (a *Account) IsExcelBPSEnabled() bool {
+	if a.IsVM2APIExecution() {
+		return false
+	}
 	if a == nil || a.Platform != PlatformOpenAI || a.Type != AccountTypeOAuth || a.IsShadow() || a.IsOpenAIAgentIdentity() || a.IsOpenAIPersonalAccessToken() {
 		return false
 	}
@@ -2601,6 +2619,9 @@ func normalizeOpenAIWSIngressDefaultMode(mode string) string {
 // 3. 兼容 enabled 旧字段（bool）
 // 4. defaultMode（非法时回退 ctx_pool）
 func (a *Account) ResolveOpenAIResponsesWebSocketV2Mode(defaultMode string) string {
+	if a.IsVM2APIExecution() {
+		return OpenAIWSIngressModeHTTPBridge
+	}
 	if a.IsCopilotSDKEnabled() || a.isExcelBPSAllModelsEnabled() {
 		return OpenAIWSIngressModeOff
 	}

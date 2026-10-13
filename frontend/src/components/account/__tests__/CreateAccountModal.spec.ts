@@ -1,6 +1,8 @@
 import { defineComponent } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 
 enableAutoUnmount(afterEach)
 
@@ -208,6 +210,15 @@ async function openCodexImportStep(toggleClicks = 0, bpsToggleClicks = 0) {
 }
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
+  it('imports a Codex account with VM execution and no active local policy', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('VM import')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click'); await flushPromises()
+    expect(importCodexSessionMock.mock.lastCall?.[0]).toMatchObject({ proxy_id: 0, codex_ticket_enabled: false, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, codex_ticket_enabled: false } })
+  })
   it('preserves omitted Prism defaults and submits an explicit model scope', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

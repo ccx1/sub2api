@@ -608,11 +608,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	// A handler may reuse the same gin context across account failover attempts.
 	// Never let an OAuth attempt's response aliases leak into the next account.
 	setCodexToolNameReverse(c, nil)
-	if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
-		return err
-	}
-	if err := validateOpenAIWSBearerToken(account, token); err != nil {
-		return err
+	if !account.IsVM2APIExecution() {
+		if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
+			return err
+		}
+		if err := validateOpenAIWSBearerToken(account, token); err != nil {
+			return err
+		}
 	}
 
 	// 预取一次 OpenAI Fast Policy settings，绑定到 ctx，让该 WS session
@@ -645,7 +647,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	// a later bridge/ctx_pool account retry.
 	ingressReader := openAIWSGetIngressReader(c, clientConn)
 	ingressReader.setWaitFrameMode(false)
-	forceHTTPBridge := account.Platform == PlatformGrok ||
+	forceHTTPBridge := account.IsVM2APIExecution() || account.Platform == PlatformGrok ||
 		(s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account))
 	modeRouterV2Enabled := s != nil && s.cfg != nil && s.cfg.Gateway.OpenAIWS.ModeRouterV2Enabled
 	ingressMode := OpenAIWSIngressModeCtxPool
@@ -732,6 +734,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	wsPath := "-"
 	if forceHTTPBridge {
 		wsHost = "xai-http-bridge"
+		if account.IsVM2APIExecution() {
+			wsHost = "vm2api-http-bridge"
+		}
 		wsPath = "/v1/responses"
 	} else {
 		var err error
@@ -813,12 +818,14 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if strategyScope == "" {
 			strategyScope = CodexRequestStrategyScopeDedicated
 		}
-		if sanitized, changed, policyErr := s.applyCodexRequestBodyPolicyForScope(ctx, normalized, account, strategyScope); policyErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", policyErr)
-		} else if changed {
-			normalized = sanitized
-			values = gjson.GetManyBytes(normalized, "type", "model", "prompt_cache_key", "previous_response_id")
-			eventType = strings.TrimSpace(values[0].String())
+		if !account.IsVM2APIExecution() {
+			if sanitized, changed, policyErr := s.applyCodexRequestBodyPolicyForScope(ctx, normalized, account, strategyScope); policyErr != nil {
+				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", policyErr)
+			} else if changed {
+				normalized = sanitized
+				values = gjson.GetManyBytes(normalized, "type", "model", "prompt_cache_key", "previous_response_id")
+				eventType = strings.TrimSpace(values[0].String())
+			}
 		}
 		switch eventType {
 		case "":
@@ -849,12 +856,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			normalized = next
 		}
 		responsesLite := isOpenAIResponsesLiteWebSocketPayload(normalized)
-		if compatibilityBody, compatibilityChanged, compatibilityErr := normalizeOpenAIResponsesWebSocketCompatibilityBody(normalized, account, responsesLite); compatibilityErr != nil {
+		normalizeCompatibility := func(body []byte) ([]byte, bool, error) {
+			if account.IsVM2APIExecution() {
+				return normalizeVM2APIWSPayload(body)
+			}
+			return normalizeOpenAIResponsesWebSocketCompatibilityBody(body, account, responsesLite)
+		}
+		if compatibilityBody, compatibilityChanged, compatibilityErr := normalizeCompatibility(normalized); compatibilityErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", compatibilityErr)
 		} else if compatibilityChanged {
 			normalized = compatibilityBody
 		}
-		if account.IsOpenAIOAuthLike() {
+		if account.IsOpenAIOAuthLike() && !account.IsVM2APIExecution() {
 			aliasedBody, reverse, aliased, aliasErr := aliasOpenAIOAuthReservedToolNamesBody(normalized)
 			if aliasErr != nil {
 				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, aliasErr.Error(), aliasErr)
@@ -900,22 +913,24 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			normalized = next
 		}
 		accountIdentitySourceRaw := append([]byte(nil), normalized...)
-		accountScopedPayload, accountScoped, scopeErr := applyCodexAccountIdentityClientMetadataRaw(normalized, codexAccountIdentitySource(c, account), getAPIKeyIDFromContext(c))
-		if scopeErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket identity metadata", scopeErr)
+		if !account.IsVM2APIExecution() {
+			accountScopedPayload, accountScoped, scopeErr := applyCodexAccountIdentityClientMetadataRaw(normalized, codexAccountIdentitySource(c, account), getAPIKeyIDFromContext(c))
+			if scopeErr != nil {
+				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket identity metadata", scopeErr)
+			}
+			if accountScoped {
+				normalized = accountScopedPayload
+			}
+			// 指纹收敛：客户端直连 WS（ctx_pool 与 HTTP bridge）与 HTTP 入口同语义。
+			// 帧体在此改写；同一份 IDs 暂存到 context，供握手头（buildOpenAIWSHeaders）
+			// 与 bridge 出站头（buildUpstreamRequestOpenAIPassthrough）读取。
+			fpPayload, fpIDs, fpErr := s.applyCodexFingerprintToWSPayload(ctx, c, account, normalized)
+			if fpErr != nil {
+				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket identity metadata", fpErr)
+			}
+			normalized = fpPayload
+			stageCodexFingerprintIDs(c, fpIDs)
 		}
-		if accountScoped {
-			normalized = accountScopedPayload
-		}
-		// 指纹收敛：客户端直连 WS（ctx_pool 与 HTTP bridge）与 HTTP 入口同语义。
-		// 帧体在此改写；同一份 IDs 暂存到 context，供握手头（buildOpenAIWSHeaders）
-		// 与 bridge 出站头（buildUpstreamRequestOpenAIPassthrough）读取。
-		fpPayload, fpIDs, fpErr := s.applyCodexFingerprintToWSPayload(ctx, c, account, normalized)
-		if fpErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket identity metadata", fpErr)
-		}
-		normalized = fpPayload
-		stageCodexFingerprintIDs(c, fpIDs)
 		if responsesLite {
 			litePayload, _, liteErr := normalizeOpenAIResponsesLitePayloadForAccount(normalized, account)
 			if liteErr != nil {
@@ -933,7 +948,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if isCodexCLI {
 			codexImageGenerationExplicitToolPolicy = account.CodexImageGenerationExplicitToolPolicy()
 		}
-		codexBridgeEnabled := isCodexCLI &&
+		codexBridgeEnabled := !account.IsVM2APIExecution() && isCodexCLI &&
 			!isOpenAIResponsesLiteWebSocketPayload(normalized) &&
 			imageGenerationAllowed &&
 			codexImageGenerationExplicitToolPolicy != codexImageGenerationExplicitToolPolicyStrip &&
@@ -1340,27 +1355,37 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if err := validateMode1StagedRequest(c, account, bridgePayloadRaw); err != nil {
 				return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 			}
-			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
-				ctx,
-				c,
-				account,
-				token,
-				bridgePayloadRaw,
-				bridgePayloadBytes,
-				currentBridgePayload.originalModel,
-				currentBridgePayload.imageBillingModel,
-				currentBridgePayload.imageSizeTier,
-				currentBridgePayload.imageInputSize,
-				grokCacheIdentity,
-				turn,
-				func(message []byte) error { return writeClientMessage(ctx, message) },
-			)
+			runBridge := func(turnCtx context.Context, write func([]byte) error) (*OpenAIForwardResult, error) {
+				return s.proxyOpenAIWSHTTPBridgeTurn(
+					turnCtx,
+					c,
+					account,
+					token,
+					bridgePayloadRaw,
+					bridgePayloadBytes,
+					currentBridgePayload.originalModel,
+					currentBridgePayload.imageBillingModel,
+					currentBridgePayload.imageSizeTier,
+					currentBridgePayload.imageInputSize,
+					grokCacheIdentity,
+					turn,
+					write,
+				)
+			}
+			writeBridge := func(message []byte) error { return writeClientMessage(ctx, message) }
+			var result *OpenAIForwardResult
+			var bridgeErr error
+			if account.IsVM2APIExecution() {
+				result, bridgeErr = runVM2APIWSBridgeTurn(ctx, c, vm2apiWSBridgeTurnOptions{Model: currentBridgePayload.originalModel, Write: writeBridge, Run: runBridge})
+			} else {
+				result, bridgeErr = runBridge(ctx, writeBridge)
+			}
 			if bridgeErr != nil && isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
 			}
 			if bridgeErr != nil && ctx.Err() != nil {
 				bridgeErr = clientReader.closeForControl(ctx)
-			} else if errors.Is(bridgeErr, errOpenAIWSUsageDrainExpired) && clientReader.disconnected() {
+			} else if errors.Is(bridgeErr, errOpenAIWSUsageDrainExpired) && clientReader.disconnected() && !account.IsVM2APIExecution() {
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turn, nil, nil)
 				}

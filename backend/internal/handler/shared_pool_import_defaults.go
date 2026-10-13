@@ -13,6 +13,8 @@ type sharedAccountImportSettings interface {
 
 // 只公开共享池允许继承的配置，代理和分组仍由共享池自己的规则决定。
 type sharedAccountImportDefaults struct {
+	ExecutionMode       string                  `json:"execution_mode"`
+	VM2APIConnectionID  string                  `json:"vm2api_connection_id,omitempty"`
 	ProtectionEnabled   bool                    `json:"protection_enabled"`
 	CodexTicketEnabled  bool                    `json:"codex_ticket_enabled"`
 	ExcelBPSEnabled     bool                    `json:"excel_bps_enabled"`
@@ -38,6 +40,7 @@ func (h *SharedPoolHandler) accountImportDefaults(ctx context.Context) (*sharedA
 		return nil, nil
 	}
 	return &sharedAccountImportDefaults{
+		ExecutionMode: settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID,
 		ProtectionEnabled: settings.ProtectionEnabled, CodexTicketEnabled: settings.CodexTicketEnabled,
 		ExcelBPSEnabled: settings.ExcelBPSEnabled, ExcelBPSOptions: sharedImportExcelBPSOptions(settings.ExcelBPSOptions),
 		PrismBrowserEnabled: settings.Extra["openai_prism_browser"] == true,
@@ -52,6 +55,30 @@ func sharedImportExcelBPSOptions(options service.ExcelBPSOptions) service.ExcelB
 }
 
 func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, defaults *sharedAccountImportDefaults, choices sharedImportDefaults) {
+	if input.ExecutionMode == nil && choices.ExecutionMode != nil {
+		input.ExecutionMode = choices.ExecutionMode
+	}
+	if input.VM2APIConnectionID == nil && choices.VM2APIConnectionID != nil {
+		input.VM2APIConnectionID = choices.VM2APIConnectionID
+	}
+	localExplicit := (input.ExcelBPSEnabled != nil && *input.ExcelBPSEnabled) || (input.PrismBrowserEnabled != nil && *input.PrismBrowserEnabled)
+	eligible := service.VM2APIAccountEligible(&service.Account{Platform: input.Platform, Type: input.Type})
+	if input.ExecutionMode == nil && defaults != nil && !localExplicit && eligible {
+		input.ExecutionMode = new(defaults.ExecutionMode)
+	}
+	if input.ExecutionMode != nil && *input.ExecutionMode == service.AccountExecutionModeVM2API {
+		if input.VM2APIConnectionID == nil && defaults != nil {
+			input.VM2APIConnectionID = new(defaults.VM2APIConnectionID)
+		}
+		if input.Platform == service.PlatformOpenAI && input.CodexTicketEnabled == nil {
+			input.CodexTicketEnabled = new(false)
+		}
+		input.ProtectionEnabled = false
+		return
+	}
+	if input.ExecutionMode != nil && *input.ExecutionMode == service.AccountExecutionModeLocal {
+		input.VM2APIConnectionID = nil
+	}
 	if choices.ProtectionEnabled != nil {
 		input.ProtectionEnabled = *choices.ProtectionEnabled
 	} else if defaults != nil {

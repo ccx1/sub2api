@@ -420,6 +420,8 @@ func registerGroupRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
 	accounts := admin.Group("/accounts")
 	{
+		accounts.GET("/:id/vm2api", h.Admin.Setting.GetVM2APIAccountBinding)
+		accounts.POST("/:id/vm2api/reconcile", h.Admin.Setting.RetryVM2APIAccount)
 		accounts.GET("", h.Admin.Account.List)
 		accounts.GET("/anti-degrade/strategies", h.Admin.AntiDegrade.Strategies)
 		accounts.GET("/protection/settings", h.Admin.AntiDegrade.GetProtectionSettings)
@@ -668,6 +670,11 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
 		adminSettings.GET("/account-import", h.Admin.Setting.GetAccountImportSettings)
 		adminSettings.PUT("/account-import", h.Admin.Setting.UpdateAccountImportSettings)
+		adminSettings.GET("/vm2api/connections", h.Admin.Setting.ListVM2APIConnections)
+		adminSettings.PUT("/vm2api/connections", h.Admin.Setting.SaveVM2APIConnection)
+		adminSettings.POST("/vm2api/connections/:id/test", h.Admin.Setting.TestVM2APIConnection)
+		adminSettings.GET("/vm2api/bindings", h.Admin.Setting.ListVM2APIBindings)
+		adminSettings.POST("/vm2api/accounts/:id/retry", h.Admin.Setting.RetryVM2APIAccount)
 		adminSettings.GET("/codex-tickets", h.Admin.Setting.GetCodexTicketSettings)
 		adminSettings.PUT("/codex-tickets", h.Admin.Setting.UpdateCodexTicketSettings)
 		adminSettings.GET("/codex-tickets/ip-status", h.Admin.Setting.GetCodexTicketIPStatus)

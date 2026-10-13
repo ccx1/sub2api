@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -63,6 +64,18 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	if exclusive {
 		extra[ExclusiveModeKey] = true
 	}
+	if in.ExecutionMode != nil {
+		extra[AccountExecutionModeExtraKey] = *in.ExecutionMode
+	}
+	if in.VM2APIConnectionID != nil {
+		extra[VM2APIConnectionIDExtraKey] = *in.VM2APIConnectionID
+	}
+	if (&Account{Extra: extra}).IsVM2APIExecution() {
+		if in.ProxyURL != nil && strings.TrimSpace(*in.ProxyURL) != "" {
+			return nil, infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "VM 出口由托管连接配置")
+		}
+		extra[ProxyModeExtraKey] = "direct"
+	}
 	if dailyCooldown != nil {
 		extra[DailyCooldownExtraKey] = dailyCooldown.ExtraValue()
 	}
@@ -87,6 +100,10 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	if err != nil {
 		return nil, err
 	}
+	if (&Account{Extra: extra}).IsVM2APIExecution() {
+		extra[ProxyModeExtraKey] = "direct"
+		delete(extra, RandomProxyEmptyPoolPolicyExtraKey)
+	}
 	a, err := buildAccountForCreate(&CreateAccountInput{Name: strings.TrimSpace(in.Name), Platform: in.Platform, Type: in.Type,
 		Concurrency: in.Concurrency, Priority: cfg.DefaultPriority, Credentials: credentials, ProxyID: proxyID}, extra)
 	if err != nil {
@@ -95,11 +112,14 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	if err := s.prepareSharedDispatch(ctx, cfg, a, in.DispatchConsent); err != nil {
 		return nil, err
 	}
+	if err := s.vm2apiRuntime().ValidateAccount(ctx, a); err != nil {
+		return nil, err
+	}
 	if err := prepareAccountAdmission(ctx, s.accounts, a); err != nil {
 		return nil, err
 	}
 	persist := func() error { return s.repo.CreateSharedAccount(ctx, a, userID, fingerprint) }
-	if in.ProtectionEnabled {
+	if in.ProtectionEnabled && !a.IsVM2APIExecution() {
 		err = s.protection.CreateProtectedAccount(ctx, a, persist)
 	} else {
 		a.Extra[AntiDegradationExtraKey] = false
@@ -122,7 +142,7 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	if err != nil {
 		return nil, err
 	}
-	if in.CodexTicketEnabled != nil {
+	if in.CodexTicketEnabled != nil && !(in.ExecutionMode != nil && *in.ExecutionMode == AccountExecutionModeVM2API && !*in.CodexTicketEnabled) {
 		return nil, infraerrors.Forbidden("SHARED_CODEX_TICKET_ADMIN_ONLY", "打票功能由管理员统一控制")
 	}
 	if in.Platform != a.Platform || in.Type != a.Type {
@@ -143,6 +163,51 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	}
 	input := SharedPoolAccountUpdate{Name: strings.TrimSpace(in.Name), Concurrency: in.Concurrency,
 		ProxyChanged: in.ProxyURL != nil, DailyCooldown: dailyCooldown}
+	if a.IsVM2APIExecution() && in.ProxyURL != nil && strings.TrimSpace(*in.ProxyURL) != "" {
+		return nil, infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "VM 出口由托管连接配置")
+	}
+	if in.ExecutionMode != nil || in.VM2APIConnectionID != nil {
+		next := *a
+		next.Extra = maps.Clone(a.Extra)
+		if next.Extra == nil {
+			next.Extra = map[string]any{}
+		}
+		if in.ExecutionMode != nil {
+			next.Extra[AccountExecutionModeExtraKey] = *in.ExecutionMode
+		}
+		if in.VM2APIConnectionID != nil {
+			next.Extra[VM2APIConnectionIDExtraKey] = *in.VM2APIConnectionID
+		}
+		if next.IsVM2APIExecution() && !a.IsVM2APIExecution() {
+			if (in.ExcelBPSEnabled != nil && *in.ExcelBPSEnabled) || (in.PrismBrowserEnabled != nil && *in.PrismBrowserEnabled) {
+				return nil, infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 与本地执行策略互斥")
+			}
+			for _, key := range vm2APILocalExecutionKeys {
+				next.Extra[key] = false
+			}
+		}
+		if len(in.Credentials) > 0 {
+			next.Credentials = in.Credentials
+		}
+		if next.IsVM2APIExecution() && in.ProxyURL != nil {
+			if strings.TrimSpace(*in.ProxyURL) != "" {
+				return nil, infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "VM 出口由托管连接配置")
+			}
+			next.ProxyID = nil
+			next.Extra[ProxyModeExtraKey] = "direct"
+		}
+		if err := validateVM2APIExecutionChange(ctx, s.vm2apiRuntime(), a, &next); err != nil {
+			return nil, err
+		}
+		input.ExecutionExtra = map[string]any{AccountExecutionModeExtraKey: next.ExecutionMode(), VM2APIConnectionIDExtraKey: next.GetExtraString(VM2APIConnectionIDExtraKey)}
+		if next.IsVM2APIExecution() {
+			input.ExecutionExtra[ProxyModeExtraKey] = "direct"
+			for _, key := range vm2APILocalExecutionKeys {
+				input.ExecutionExtra[key] = false
+			}
+		}
+	}
+
 	if input.PrismBrowserExtra, err = sharedPrismBrowserExtra(in, a); err != nil {
 		return nil, err
 	}
@@ -164,14 +229,31 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		}
 	}
 	updated := *a
+	updated.Extra = maps.Clone(a.Extra)
+	if updated.Extra == nil {
+		updated.Extra = map[string]any{}
+	}
+	for key, value := range input.ExecutionExtra {
+		updated.Extra[key] = value
+	}
 	if input.Credentials != nil {
 		updated.Credentials = input.Credentials
+	}
+	if input.ProxyChanged {
+		updated.ProxyID = input.ProxyID
+	}
+	for key, value := range input.PrismBrowserExtra {
+		updated.Extra[key] = value
 	}
 	if in.ExcelBPSEnabled != nil {
 		input.ExcelBPSChanged = true
 		if input.ExcelBPSExtra, err = sharedExcelBPSExtra(in, &updated); err != nil {
 			return nil, err
 		}
+		replaceExcelBPSExtra(updated.Extra, input.ExcelBPSExtra)
+	}
+	if err := ValidateAccountExecutionPolicy(&updated); err != nil {
+		return nil, err
 	}
 	if err = s.repo.UpdateSharedAccount(ctx, userID, id, input); err != nil {
 		return nil, err
@@ -221,6 +303,9 @@ func sharedExcelBPSExtra(in SharedPoolAccountInput, account *Account) (map[strin
 }
 
 func (s *SharedPoolService) ensureSharedPrivacy(ctx context.Context, a *Account) {
+	if a.IsVM2APIExecution() {
+		return
+	}
 	if a.Type != AccountTypeOAuth || (a.Platform != PlatformOpenAI && a.Platform != PlatformAntigravity) {
 		return
 	}

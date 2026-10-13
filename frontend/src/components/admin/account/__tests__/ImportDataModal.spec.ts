@@ -3,6 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
 import ImportDataModal from '../ImportDataModal.vue'
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 
@@ -88,6 +90,15 @@ function getLocaleMessage(locale: 'en' | 'zh', key: string): string {
 }
 
 describe('admin account ImportDataModal', () => {
+  it('applies batch VM only to accounts without their own execution mode', async () => {
+    const wrapper = mountModal()
+    const accounts = [accountPayload, { ...accountPayload, name: 'local', extra: { execution_mode: 'local' } }]
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.get('textarea').setValue(JSON.stringify(accounts)); await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(batchCreate.mock.lastCall?.[0][0].extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
+    expect(batchCreate.mock.lastCall?.[0][1]).toEqual(accounts[1])
+    wrapper.unmount()
+  })
   it.each([false, true])('preserves explicit Prism fields over enabled import defaults: %s', async enabled => {
     batchCreate.mockResolvedValue({ success: 1, failed: 0, results: [{ success: true, id: 71 }] })
     const account = { ...accountPayload, extra: { openai_prism_browser: enabled, openai_prism_browser_models: enabled ? ['gpt-6-luna'] : [] } }

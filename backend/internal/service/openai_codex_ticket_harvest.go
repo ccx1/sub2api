@@ -264,7 +264,7 @@ func (s *OpenAIGatewayService) openAICodexTicketProbeAllowed(ctx context.Context
 }
 
 func openAICodexTicketHarvestEnabled(account *Account) bool {
-	if account == nil || account.Status != StatusActive || !account.Schedulable ||
+	if account == nil || account.IsVM2APIExecution() || account.Status != StatusActive || !account.Schedulable ||
 		!SharedPoolSharingAllowed(account) || !OpenAICodexTicketAccountEnabled(account) {
 		return false
 	}

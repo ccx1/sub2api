@@ -6,6 +6,8 @@ export interface AccountImportSettings {
   protection_enabled: boolean
   codex_ticket_enabled: boolean
   excel_bps_enabled: boolean
+  execution_mode?: 'local' | 'vm2api'
+  vm2api_connection_id?: string
   excel_bps_options: ExcelBPSOptions
   proxy_mode: 'preserve' | 'direct' | 'fixed' | 'random'
   proxy_id: number | null
@@ -13,7 +15,7 @@ export interface AccountImportSettings {
 }
 
 export function defaultAccountImportSettings(): AccountImportSettings {
-  return { enabled: false, protection_enabled: true, codex_ticket_enabled: true, excel_bps_enabled: false, excel_bps_options: defaultExcelBPSOptions(), proxy_mode: 'preserve', proxy_id: null, extra: {} }
+  return { enabled: false, execution_mode: 'local', vm2api_connection_id: '', protection_enabled: true, codex_ticket_enabled: true, excel_bps_enabled: false, excel_bps_options: defaultExcelBPSOptions(), proxy_mode: 'preserve', proxy_id: null, extra: {} }
 }
 
 export async function getAccountImportSettings(): Promise<AccountImportSettings> {

@@ -142,6 +142,7 @@ func provideCleanup(
 	exclusiveExpiry *service.ExclusiveExpiryWorker,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	vm2apiService *service.VM2APIService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -166,6 +167,12 @@ func provideCleanup(
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()
+				}
+				return nil
+			}},
+			{"VM2APIService", func() error {
+				if vm2apiService != nil {
+					vm2apiService.Stop()
 				}
 				return nil
 			}},

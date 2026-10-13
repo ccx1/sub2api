@@ -379,6 +379,9 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
+	if account.IsVM2APIExecution() {
+		return s.testVM2APIConnection(c, account, modelID, prompt, mode, testOpts)
+	}
 	if IsNativeQualityProbe(ctx) && !QualityAdmissionAccountEligible(account, QualityAdmissionPolicy{ModelID: modelID}) {
 		return s.sendErrorAndEnd(c, "Account is not eligible for native quality verification")
 	}

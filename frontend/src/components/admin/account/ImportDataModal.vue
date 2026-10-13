@@ -7,6 +7,7 @@
     @close="handleClose"
   >
     <form id="import-data-form" class="space-y-4" @submit.prevent="handleImport()">
+      <AccountExecutionSettings v-model="execution" allow-inherit :disabled="importing" />
       <div v-if="authStore.isObserver" class="space-y-2">
         <GroupSelector v-model="groupIDs" :groups="groups" />
         <p class="input-hint">{{ t('admin.users.observerImportHint') }}</p>
@@ -125,6 +126,8 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import { applyImportExecution, executionSelectionError, readAccountExecution } from '@/utils/accountExecution'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -167,6 +170,7 @@ watch(() => props.show, async (show) => {
   }
 })
 
+const execution = ref(readAccountExecution(undefined, true))
 const importing = ref(false)
 const editAfterImport = ref(false)
 const jsonText = ref('')
@@ -195,6 +199,7 @@ watch(
   () => props.show,
   (open) => {
     if (open) {
+      execution.value = readAccountExecution(undefined, true)
       jsonText.value = ''
       files.value = []
       dragDepth.value = 0
@@ -369,7 +374,7 @@ const importParsedPayload = async (payload: unknown): Promise<AdminDataImportRes
     return toBatchImportResult(await adminAPI.accounts.batchCreate(withObserverGroups(payload.accounts), { use_import_defaults: true }))
   }
   return adminAPI.accounts.importData({
-    data: payload as AdminDataPayload,
+    data: withImportExecution(payload as AdminDataPayload),
     ...(authStore.isObserver ? { group_ids: groupIDs.value } : {}),
     skip_default_group_bind: true,
     use_import_defaults: true
@@ -377,7 +382,11 @@ const importParsedPayload = async (payload: unknown): Promise<AdminDataImportRes
 }
 
 const withObserverGroups = (accounts: CreateAccountRequest[]): CreateAccountRequest[] =>
-  authStore.isObserver ? accounts.map(account => ({ ...account, group_ids: [...groupIDs.value] })) : accounts
+  accounts.map(account => applyImportExecution(authStore.isObserver ? { ...account, group_ids: [...groupIDs.value] } : account, execution.value))
+
+const withImportExecution = (payload: AdminDataPayload): AdminDataPayload => ({
+  ...payload, accounts: payload.accounts.map(account => applyImportExecution(account, execution.value))
+})
 
 const importTextPayload = async (): Promise<AdminDataImportResult | null> => {
   let parsed: unknown
@@ -411,7 +420,7 @@ const importSelectedFiles = async (): Promise<AdminDataImportResult | null> => {
   const dataPayload = mergeDataPayloads(dataPayloads)
 
   return adminAPI.accounts.importData({
-    data: dataPayload,
+    data: withImportExecution(dataPayload),
     ...(authStore.isObserver ? { group_ids: groupIDs.value } : {}),
     skip_default_group_bind: true,
     use_import_defaults: true
@@ -420,6 +429,8 @@ const importSelectedFiles = async (): Promise<AdminDataImportResult | null> => {
 
 const handleImport = async (editAfter = false) => {
   if (importing.value) return
+  const executionError = executionSelectionError(execution.value)
+  if (executionError) { appStore.showError(t(executionError)); return }
   const directText = jsonText.value.trim()
   if (!directText && files.value.length === 0) {
     appStore.showError(t('admin.accounts.dataImportSelectFile'))

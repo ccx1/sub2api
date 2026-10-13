@@ -11,6 +11,8 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
+      <AccountExecutionSettings v-if="supportsVMExecution(account.platform, account.type) && !isSparkShadow" v-model="execution" :disabled="submitting" />
+      <VM2APIAccountStatus v-if="account.extra?.execution_mode === 'vm2api'" :account-id="account.id" />
       <div>
         <label class="input-label">{{ t('common.name') }}</label>
         <input v-model="form.name" type="text" required class="input" data-tour="edit-account-form-name" />
@@ -32,7 +34,7 @@
         data-testid="openai-prism-browser-oauth-settings"
       >
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="prismBrowserEnabled" type="checkbox" data-testid="openai-prism-browser-oauth-toggle" />
+          <input v-model="prismBrowserEnabled" type="checkbox" data-testid="openai-prism-browser-oauth-toggle" :disabled="execution.mode === 'vm2api'" />
           <span>{{ t('admin.accounts.openai.prismBrowser') }}</span>
         </label>
         <p class="input-hint">{{ t('admin.accounts.openai.prismBrowserDesc') }}</p>
@@ -1682,7 +1684,7 @@
         </div>
       </div>
 
-      <div v-if="!isSparkShadow && !authStore.isObserver">
+      <div v-if="execution.mode !== 'vm2api' && !isSparkShadow && !authStore.isObserver">
         <div class="mb-1 flex items-center gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
           <ProxyAdBanner />
@@ -1704,7 +1706,7 @@
       </div>
 
       <AccountProxyRegionSettings
-        v-if="!isSparkShadow"
+        v-if="execution.mode !== 'vm2api' && !isSparkShadow"
         v-model="proxyRegion"
         v-model:fallback-country="proxyRegionFallbackCountry"
         :credentials="account.credentials"
@@ -1716,7 +1718,7 @@
       />
 
       <CodexTicketProxySettings
-        v-if="supportsCodexTicketProxy(account)"
+        v-if="execution.mode !== 'vm2api' && supportsCodexTicketProxy(account)"
         v-model="codexTicketProxy"
         :region-enabled="proxyRegion.mode !== 'off'"
         :region-country="randomProxyRegionCountry"
@@ -1849,7 +1851,7 @@
           </div>
           <button type="button" role="switch" :aria-checked="excelBPSEnabled"
             :aria-label="t('admin.accounts.openai.excelBPS')" data-testid="excel-bps-toggle"
-            :disabled="isFreePlan && !excelBPSEnabled"
+            :disabled="execution.mode === 'vm2api' || (isFreePlan && !excelBPSEnabled)"
             @click="excelBPSEnabled = !excelBPSEnabled"
             :class="['relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2', excelBPSEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']">
             <span :class="['pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition', excelBPSEnabled ? 'translate-x-5' : 'translate-x-0']" />
@@ -3348,6 +3350,9 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from './AccountExecutionSettings.vue'
+import VM2APIAccountStatus from './VM2APIAccountStatus.vue'
+import { applyExecutionSelection, executionSelectionError, readAccountExecution, supportsVMExecution } from '@/utils/accountExecution'
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -3668,6 +3673,7 @@ interface TempUnschedRuleForm {
 }
 
 // State
+const execution = ref(readAccountExecution(props.account?.extra as Record<string, unknown>))
 const submitting = ref(false)
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
@@ -4965,6 +4971,7 @@ watch(
       return
     }
     if (!wasShow || newAccount !== previousAccount) {
+      execution.value = readAccountExecution(newAccount.extra as Record<string, unknown>)
       syncFormFromAccount(newAccount)
       loadTLSProfiles()
     }
@@ -5570,18 +5577,30 @@ const applyRandomProxySelectionToPayload = (updatePayload: Record<string, unknow
     : nextExtra
 }
 
+watch(() => execution.value.mode, mode => {
+  if (mode !== 'vm2api') return
+  excelBPSEnabled.value = false; prismBrowserEnabled.value = false
+  randomProxyEnabled.value = false; tlsFingerprintEnabled.value = false
+})
+
 const handleSubmit = async () => {
   if (!props.account || submitting.value) return
+  const executionError = executionSelectionError(execution.value)
+  if (executionError) { appStore.showError(t(executionError)); return }
+  if (execution.value.mode === 'vm2api') {
+    excelBPSEnabled.value = false; prismBrowserEnabled.value = false
+    randomProxyEnabled.value = false; tlsFingerprintEnabled.value = false
+  }
   if (isFreePlan.value && excelBPSEnabled.value) {
     appStore.showError(t('admin.accounts.openai.excelBPSFreeUnsupported'))
     return
   }
-  const regionError = !isSparkShadow.value && accountProxyRegionValidationError(proxyRegion.value)
+  const regionError = execution.value.mode !== 'vm2api' && !isSparkShadow.value && accountProxyRegionValidationError(proxyRegion.value)
   if (regionError) {
     appStore.showError(t(regionError))
     return
   }
-  const ticketProxyError = supportsCodexTicketProxy(props.account) &&
+  const ticketProxyError = execution.value.mode !== 'vm2api' && supportsCodexTicketProxy(props.account) &&
     (codexTicketProxyValidationError(codexTicketProxy.value, props.proxies) || codexTicketCredentialValidationError(codexTicketCredential.value))
   if (ticketProxyError) {
     appStore.showError(t(ticketProxyError))
@@ -6415,6 +6434,11 @@ const handleSubmit = async () => {
     }
 
     applyRandomProxySelectionToPayload(updatePayload)
+    if (supportsVMExecution(props.account.platform, props.account.type) && !isSparkShadow.value) {
+      Object.assign(updatePayload, applyExecutionSelection(updatePayload, execution.value))
+      // VM 编辑只更新账号策略；重新授权由凭证交接入口负责，避免把脱敏凭证重新导入。
+      if (execution.value.mode === 'vm2api') delete updatePayload.credentials
+    }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
       await submitUpdateAccount(accountID, updatePayload)

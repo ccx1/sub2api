@@ -186,6 +186,7 @@ func openAITurnRouteFingerprint(a *Account) [32]byte {
 	}
 	routeExtra := make(map[string]any)
 	for _, key := range []string{
+		AccountExecutionModeExtraKey, VM2APIConnectionIDExtraKey, "vm2api_vm_id", "vm2api_state",
 		codexFingerprintSeedExtraKey, codexFingerprintModeExtraKey,
 		"openai_passthrough", "openai_oauth_passthrough", "openai_excel_bps", "openai_excel_bps_models", "openai_prism_browser", PrismBrowserModelsKey,
 		"openai_oauth_responses_websockets_v2_mode", "openai_apikey_responses_websockets_v2_mode",
@@ -382,6 +383,18 @@ func (s *OpenAIGatewayService) admitOpenAITurnWithGroup(
 		return nil, denyOpenAITurn("model_not_allowed_in_group")
 	}
 	if !latest.IsOpenAI() {
+		return latest, nil
+	}
+	if latest.IsVM2APIExecution() {
+		if err := ValidateAccountExecutionPolicy(latest); err != nil {
+			return nil, err
+		}
+		if s.vm2api == nil {
+			return nil, ErrVM2APINotReady
+		}
+		if _, err := s.vm2api.ResolveAccount(ctx, latest); err != nil {
+			return nil, err
+		}
 		return latest, nil
 	}
 	if openAITurnRouteFingerprint(latest) != openAITurnRouteFingerprint(selected) {

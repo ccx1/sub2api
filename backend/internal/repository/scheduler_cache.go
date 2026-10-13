@@ -1025,6 +1025,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		return nil
 	}
 	keys := []string{
+		service.AccountExecutionModeExtraKey, service.VM2APIConnectionIDExtraKey,
+		"vm2api_state", "vm2api_vm_id", "vm2api_identity_digest",
 		service.SharedPoolOwnerKey,
 		service.ExclusiveModeKey,
 		service.ExclusiveActiveKey,

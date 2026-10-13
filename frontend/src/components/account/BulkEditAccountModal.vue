@@ -6,6 +6,10 @@
     @close="handleClose"
   >
     <form id="bulk-edit-account-form" class="space-y-5" @submit.prevent="() => handleSubmit()">
+      <div class="space-y-3">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableExecution" type="checkbox" :disabled="submitting" data-testid="bulk-execution-enabled" />{{ t('vm2api.applyBulk') }}</label>
+        <AccountExecutionSettings v-if="enableExecution" v-model="execution" :disabled="submitting" />
+      </div>
       <!-- Info -->
       <div class="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
         <p class="text-sm text-blue-700 dark:text-blue-400">
@@ -1667,6 +1671,8 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from './AccountExecutionSettings.vue'
+import { applyExecutionSelection, executionSelectionError, readAccountExecution } from '@/utils/accountExecution'
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -1898,6 +1904,8 @@ const enableOpenAICompactModelMapping = ref(false)
 const enableRpmLimit = ref(false)
 
 // State - field values
+const enableExecution = ref(false)
+const execution = ref(readAccountExecution())
 const submitting = ref(false)
 const showMixedChannelWarning = ref(false)
 const mixedChannelWarningMessage = ref('')
@@ -2459,6 +2467,12 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     updates.credentials = credentials
   }
 
+  if (enableExecution.value) {
+    const executionError = executionSelectionError(execution.value)
+    if (executionError) { appStore.showError(t(executionError)); return null }
+    Object.assign(updates, applyExecutionSelection(updates, execution.value))
+    if (execution.value.mode === 'vm2api') delete updates.credentials
+  }
   return Object.keys(updates).length > 0 ? updates : null
 }
 
@@ -2504,6 +2518,10 @@ const preCheckMixedChannelRisk = async (built: Record<string, unknown>): Promise
 
 const handleSubmit = async () => {
   if (submitting.value) return
+  if (enableExecution.value && execution.value.mode === 'vm2api') {
+    enableProxy.value = false; enableProxyRegion.value = false; enableCodexTicketProxy.value = false
+    enableExcelBPS.value = false; enablePrismBrowser.value = false
+  }
   const regionError = enableProxyRegion.value && accountProxyRegionValidationError(proxyRegion.value)
   if (regionError) {
     appStore.showError(t(regionError))
@@ -2539,6 +2557,7 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
+    enableExecution.value ||
     enableProxyRegion.value ||
     enableCodexTicketProxy.value ||
     enableDailyCooldown.value ||
@@ -2704,6 +2723,8 @@ watch(
   () => props.show,
   (newShow) => {
     if (!newShow) {
+      enableExecution.value = false
+      execution.value = readAccountExecution()
       // Reset all enable flags
       enableBaseUrl.value = false
       enableModelRestriction.value = false

@@ -27,6 +27,8 @@ func (h *SettingHandler) UpdateAccountImportSettings(c *gin.Context) {
 		ProtectionEnabled  *bool                   `json:"protection_enabled" binding:"required"`
 		CodexTicketEnabled *bool                   `json:"codex_ticket_enabled" binding:"required"`
 		ExcelBPSEnabled    bool                    `json:"excel_bps_enabled"`
+		ExecutionMode      string                  `json:"execution_mode"`
+		VM2APIConnectionID string                  `json:"vm2api_connection_id"`
 		ExcelBPSOptions    service.ExcelBPSOptions `json:"excel_bps_options"`
 		ProxyMode          string                  `json:"proxy_mode" binding:"required,oneof=preserve direct fixed random"`
 		ProxyID            *int64                  `json:"proxy_id"`
@@ -44,6 +46,7 @@ func (h *SettingHandler) UpdateAccountImportSettings(c *gin.Context) {
 		Enabled: *req.Enabled, ProtectionEnabled: *req.ProtectionEnabled,
 		CodexTicketEnabled: *req.CodexTicketEnabled, ExcelBPSEnabled: req.ExcelBPSEnabled, ExcelBPSOptions: req.ExcelBPSOptions, ProxyMode: req.ProxyMode,
 		ProxyID: req.ProxyID, Extra: req.Extra,
+		ExecutionMode: req.ExecutionMode, VM2APIConnectionID: req.VM2APIConnectionID,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)

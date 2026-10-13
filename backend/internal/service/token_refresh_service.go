@@ -611,6 +611,9 @@ func (s *TokenRefreshService) processCandidatePage(
 	groups := make(map[string][]*Account)
 	for i := range accounts {
 		account := &accounts[i]
+		if account.IsVM2APIExecution() {
+			continue
+		}
 		state := providerStates[account.Platform]
 		if state == nil || state.registration.refresher == nil || !state.registration.refresher.CanRefresh(account) {
 			continue
@@ -836,6 +839,9 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 	refreshWindow time.Duration,
 	gate refreshAttemptGate,
 ) error {
+	if guardLocalAccountExecution(ctx, account, s.accountRepo) != nil {
+		return errRefreshSkipped
+	}
 	ctx = s.withGrokRefreshRuntimeSnapshot(ctx, account)
 	var lastErr error
 	maxRetries := s.maxRetries()
@@ -918,6 +924,9 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 		attemptTimedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 		cancelAttempt()
 		releaseAttempt()
+		if errors.Is(err, ErrVM2APIDirectExecution) {
+			return errRefreshSkipped
+		}
 		persistedAfterAttemptDeadline := attemptTimedOut && credentialsPersisted && err == nil
 		if attemptTimedOut && !persistedAfterAttemptDeadline && !isProviderScopedTerminalRefreshError(err) {
 			cause := err
@@ -1159,6 +1168,9 @@ func (s *TokenRefreshService) retryBackoff(accountID int64, attempt int) time.Du
 
 // postRefreshActions 刷新成功后的后续动作（清除错误状态、缓存失效、调度器同步等）
 func (s *TokenRefreshService) postRefreshActions(ctx context.Context, account *Account) {
+	if guardLocalAccountExecution(ctx, account, s.accountRepo) != nil {
+		return
+	}
 	s.clearAntigravityForceTokenRefresh(ctx, account, "success")
 
 	// Antigravity 账户：如果之前是因为缺少 project_id 而标记为 error，现在成功获取到了，清除错误状态
@@ -1240,6 +1252,9 @@ func (s *TokenRefreshService) postRefreshStateSyncWithCleanup(parent context.Con
 }
 
 func (s *TokenRefreshService) postRefreshStateSync(ctx context.Context, account *Account) {
+	if guardLocalAccountExecution(ctx, account, s.accountRepo) != nil {
+		return
+	}
 	// 对所有 OAuth 账号调用缓存失效（InvalidateToken 内部根据平台判断是否需要处理）
 	if s.cacheInvalidator != nil && account.Type == AccountTypeOAuth {
 		if err := s.cacheInvalidator.InvalidateToken(ctx, account); err != nil {
@@ -1464,7 +1479,7 @@ func isNonRetryableRefreshError(err error) bool {
 // ensureOpenAIPrivacy 检查 OpenAI OAuth 账号是否已设置 privacy_mode，
 // 未设置则调用 disableOpenAITraining 并持久化结果到 Extra。
 func (s *TokenRefreshService) ensureOpenAIPrivacy(ctx context.Context, account *Account) {
-	if account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
+	if guardLocalAccountExecution(ctx, account, s.accountRepo) != nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
 		return
 	}
 	if s.privacyClientFactory == nil {
@@ -1488,6 +1503,9 @@ func (s *TokenRefreshService) ensureOpenAIPrivacy(ctx context.Context, account *
 
 	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
 	if mode == "" {
+		return
+	}
+	if guardLocalAccountExecution(ctx, account, s.accountRepo) != nil {
 		return
 	}
 

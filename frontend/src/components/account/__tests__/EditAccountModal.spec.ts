@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]), status: vi.fn().mockResolvedValue({ observed_state: 'ready' }) } }))
 
 const { updateAccountMock, checkMixedChannelRiskMock, authIsSimpleMode } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
@@ -329,6 +331,16 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('saves a ready VM account without local OAuth tokens or local strategies', async () => {
+    const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: true, codex_ticket_enabled: true } }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect(wrapper.getComponent(AccountExecutionSettings).props('modelValue')).toEqual({ mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, codex_ticket_enabled: false }) }))
+    expect(updateAccountMock.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    wrapper.unmount()
+  })
   it('passes the resolved subscription country only for OAuth accounts', () => {
     const oauth = buildOpenAIOAuthParentAccount()
     oauth.credentials = { access_token: 'oauth-token', price_country: ' jp ' }

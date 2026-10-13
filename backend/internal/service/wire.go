@@ -851,8 +851,9 @@ func ProvideOpsIngressRejectAggregator(opsRepo OpsRepository, opsService *OpsSer
 }
 
 // ProvideSettingService wires SettingService with group reader and proxy repo.
-func ProvideSettingService(settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config) *SettingService {
+func ProvideSettingService(settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config, vm2api *VM2APIService) *SettingService {
 	svc := NewSettingService(settingRepo, cfg)
+	svc.SetVM2APIService(vm2api)
 	svc.SetDefaultSubscriptionGroupReader(groupRepo)
 	svc.SetProxyRepository(proxyRepo)
 	if err := svc.LoadForwardedClientIPSettings(context.Background()); err != nil {
@@ -922,6 +923,7 @@ func ProvideSharedPoolAutoTransferService(repo SharedPoolAutoTransferRepository,
 }
 
 var ProviderSet = wire.NewSet(
+	ProvideVM2APIService,
 	NewExclusiveHostingService,
 	ProvideExclusiveExpiryWorker,
 	NewSharedPoolService,

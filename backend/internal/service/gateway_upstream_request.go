@@ -19,6 +19,12 @@ import (
 )
 
 func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token, tokenType, modelID string, reqStream bool, mimicClaudeCode bool) (*http.Request, []byte, error) {
+	if err := guardLocalAccountExecution(ctx, account, s.accountRepo); err != nil {
+		return nil, nil, err
+	}
+	if account.IsVM2APIExecution() {
+		return nil, nil, ErrVM2APIDirectExecution
+	}
 	body = stripDeferredToolCacheControl(body)
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)

@@ -95,6 +95,13 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
 	}
 
+	if account.IsVM2APIExecution() {
+		return s.forwardVM2APIClaude(ctx, c, account, vm2apiClaudeForwardInput{
+			Body: anthropicBody, OriginalModel: originalModel, UpstreamModel: mappedModel,
+			Protocol: APIProtocolChatCompletions, ClientStream: clientStream, StartTime: startTime, Parsed: parsed,
+		})
+	}
+
 	// 6. Apply Claude Code mimicry for OAuth accounts.
 	// Chat Completions 协议进来的请求永远不是 Claude Code 客户端，所以对 OAuth 账号
 	// 必须完整执行 /v1/messages 主路径上的伪装链路（system 重写 + normalize + metadata 注入），

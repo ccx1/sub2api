@@ -28,6 +28,8 @@ type sharedImportSource struct {
 }
 
 type sharedImportDefaults struct {
+	ExecutionMode       *string                          `json:"execution_mode,omitempty"`
+	VM2APIConnectionID  *string                          `json:"vm2api_connection_id,omitempty"`
 	Name                string                           `json:"name"`
 	Platform            string                           `json:"platform"`
 	Type                string                           `json:"type"`

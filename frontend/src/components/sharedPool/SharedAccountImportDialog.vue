@@ -4,6 +4,7 @@
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ t('sharedPool.importHint') }}</p>
       <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-600 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-400">{{ t(exclusive ? 'sharedPool.exclusive.pendingHint' : 'sharedPool.importPolicy') }}</p>
       <fieldset :disabled="importing" class="min-w-0 space-y-5" @input="result = null">
+        <AccountExecutionSettings v-model="execution" allow-inherit shared :disabled="importing" />
         <div>
           <label class="input-label" for="shared-import-files">{{ t('admin.accounts.dataImportFile') }}</label>
           <div class="flex items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3 transition-colors"
@@ -37,7 +38,7 @@
           </div>
           <div>
             <label for="shared-import-proxy" class="input-label">{{ t('sharedPool.proxy') }}</label>
-            <input id="shared-import-proxy" v-model="defaults.proxy_url" type="password" autocomplete="new-password" class="input" :placeholder="t('sharedPool.proxyPlaceholder')" />
+            <input id="shared-import-proxy" v-model="defaults.proxy_url" type="password" autocomplete="new-password" class="input" :disabled="execution.mode === 'vm2api'" :placeholder="t('sharedPool.proxyPlaceholder')" />
             <p class="input-hint">{{ t('sharedPool.proxyHint', { rate: config.proxy_rate_bps / 100 }) }}</p>
           </div>
           <ExclusiveChoice v-if="config.exclusive_hosting_enabled" v-model="exclusive" />
@@ -51,13 +52,13 @@
             <div><label class="flex items-center gap-2 text-sm font-medium"><input v-model="defaults.protection_enabled" type="checkbox" class="h-4 w-4 rounded" />{{ t('sharedPool.protection') }}</label><p class="input-hint">{{ t('sharedPool.protectionHint') }}</p></div>
             <div class="flex items-start justify-between gap-4">
               <div><label for="shared-import-excel-bps" class="input-label">{{ t('sharedPool.excelBPS') }}</label><p class="input-hint">{{ t('sharedPool.excelBPSHint') }}</p></div>
-              <Toggle id="shared-import-excel-bps" v-model="defaults.excel_bps_enabled" :aria-label="t('sharedPool.excelBPS')" :disabled="importing" @update:model-value="result = null" />
+              <Toggle id="shared-import-excel-bps" v-model="defaults.excel_bps_enabled" :aria-label="t('sharedPool.excelBPS')" :disabled="importing || execution.mode === 'vm2api'" @update:model-value="result = null" />
             </div>
             <ExcelBPSOptionsFields v-if="defaults.excel_bps_enabled" v-model="excelBPSOptions" :disabled="importing" test-id-prefix="shared-import-excel-bps"
               class="rounded-lg border border-gray-200 p-3 dark:border-dark-600" @update:model-value="result = null" />
             <div class="flex items-start justify-between gap-4">
               <label for="shared-import-prism" class="input-label">{{ t('admin.accounts.openai.prismBrowser') }}</label>
-              <Toggle id="shared-import-prism" v-model="prismEnabled" :aria-label="t('admin.accounts.openai.prismBrowser')" :disabled="importing" @update:model-value="result = null" />
+              <Toggle id="shared-import-prism" v-model="prismEnabled" :aria-label="t('admin.accounts.openai.prismBrowser')" :disabled="importing || execution.mode === 'vm2api'" @update:model-value="result = null" />
             </div>
             <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="importing" test-id-prefix="shared-import-prism" @update:model-value="result = null" />
           </div>
@@ -81,6 +82,8 @@
 </template>
 
 <script setup lang="ts">
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import { applyExecutionSelection, executionSelectionError, type AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -102,6 +105,7 @@ import { useAppStore } from '@/stores/app'
 const props = defineProps<{ show: boolean; config: SharedConfig; initialDefaults?: SharedImportDefaults }>()
 const emit = defineEmits<{ close: []; imported: [] }>()
 const { t } = useI18n()
+const execution = ref<AccountExecutionSelection>({ mode: props.initialDefaults?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.initialDefaults?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
 const app = useAppStore()
 const editableDefaults = { ...props.initialDefaults }
 delete editableDefaults.codex_ticket_enabled
@@ -166,6 +170,8 @@ async function getSources(): Promise<SharedImportInput['sources']> {
 }
 async function submit() {
   if (importing.value) return
+  const executionError = executionSelectionError(execution.value)
+  if (executionError) { error.value = t(executionError); return }
   if (!exclusive.value && !canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
   const cooldownError = dailyCooldownValidationError(dailyCooldown.value)
   if (cooldownError) { error.value = t(cooldownError); result.value = null; return }
@@ -176,6 +182,7 @@ async function submit() {
     const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, ...(exclusive.value || defaults.exclusive !== undefined ? { exclusive: exclusive.value } : {}), enabled: !exclusive.value, dispatch_consent: !exclusive.value, ...cooldown, name: defaults.name?.trim(),
       prism_browser_enabled: prismEnabled.value, prism_browser_models: prismEnabled.value ? [...prismOptions.value.models] : [],
       ...(defaults.excel_bps_enabled ? { excel_bps_options: sharedExcelBPSOptions(excelBPSOptions.value) } : {}) } }
+    input.defaults = applyExecutionSelection(input.defaults, execution.value, true)
     const payload = JSON.stringify(input)
     // 网络失败重试沿用同一请求号；凭证只在弹窗内存中保留。
     if (payload !== lastPayload) {

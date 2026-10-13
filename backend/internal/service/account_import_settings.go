@@ -16,10 +16,12 @@ import (
 const SettingKeyAccountImportSettings = "account_import_settings"
 
 type AccountImportSettings struct {
-	Enabled            bool `json:"enabled"`
-	ProtectionEnabled  bool `json:"protection_enabled"`
-	CodexTicketEnabled bool `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled    bool `json:"excel_bps_enabled"`
+	Enabled            bool   `json:"enabled"`
+	ProtectionEnabled  bool   `json:"protection_enabled"`
+	CodexTicketEnabled bool   `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled    bool   `json:"excel_bps_enabled"`
+	ExecutionMode      string `json:"execution_mode"`
+	VM2APIConnectionID string `json:"vm2api_connection_id"`
 	// 旧配置缺少该字段时按“对所有模型启用、子选项关闭”读取，与原导入行为一致。
 	ExcelBPSOptions ExcelBPSOptions `json:"excel_bps_options"`
 	ProxyMode       string          `json:"proxy_mode"`
@@ -30,7 +32,8 @@ type AccountImportSettings struct {
 func DefaultAccountImportSettings() AccountImportSettings {
 	return AccountImportSettings{
 		ProtectionEnabled: true, CodexTicketEnabled: true,
-		ProxyMode: "preserve", Extra: map[string]any{},
+		ExecutionMode: AccountExecutionModeLocal,
+		ProxyMode:     "preserve", Extra: map[string]any{},
 	}
 }
 
@@ -106,6 +109,20 @@ var accountImportTicketProxyKeys = []string{
 var accountImportTicketCredentialKeys = []string{CodexTicketCredentialPolicyExtraKey}
 
 func normalizeAccountImportSettings(settings *AccountImportSettings) error {
+	mode, err := normalizeAccountExecutionMode(settings.ExecutionMode)
+	if err != nil {
+		return err
+	}
+	settings.ExecutionMode = mode
+	settings.VM2APIConnectionID = strings.TrimSpace(settings.VM2APIConnectionID)
+	if mode == AccountExecutionModeVM2API {
+		if settings.VM2APIConnectionID == "" {
+			return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 导入默认必须选择有效连接")
+		}
+		if settings.CodexTicketEnabled || settings.ExcelBPSEnabled || hasLocalExecutionStrategy(settings.Extra) {
+			return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 导入默认不能同时开启打票、借票、CPS、Excel / BPS 或 Prism")
+		}
+	}
 	settings.ProxyMode = strings.TrimSpace(settings.ProxyMode)
 	switch settings.ProxyMode {
 	case "preserve", "direct", "random":

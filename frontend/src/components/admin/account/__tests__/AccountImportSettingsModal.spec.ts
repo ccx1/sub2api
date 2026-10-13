@@ -4,6 +4,8 @@ import { defineComponent } from 'vue'
 import AccountImportSettingsModal from '../AccountImportSettingsModal.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import RandomProxySettings from '@/components/account/RandomProxySettings.vue'
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 import { defaultAccountImportSettings } from '@/api/admin/accountImportSettings'
 
 const { getSettings, saveSettings, getProxies, getGroups, listGroups, showSuccess } = vi.hoisted(() => ({
@@ -30,6 +32,15 @@ const enable = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('[data-te
 const submit = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('form').trigger('submit')
 
 describe('AccountImportSettingsModal', () => {
+  it('saves VM defaults with local strategy defaults disabled', async () => {
+    const wrapper = mountModal(); await flushPromises(); await enable(wrapper)
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await flushPromises(); await submit(wrapper); await flushPromises()
+    expect(saveSettings.mock.lastCall?.[0]).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', codex_ticket_enabled: false, excel_bps_enabled: false, protection_enabled: false, proxy_mode: 'preserve', proxy_id: null })
+    expect(saveSettings.mock.lastCall?.[0].extra).not.toHaveProperty('openai_cps_enabled')
+    expect(saveSettings.mock.lastCall?.[0].extra).not.toHaveProperty('codex_ticket_enabled')
+    wrapper.unmount()
+  })
   it('saves, restores and clears Prism defaults as one configuration family', async () => {
     const wrapper = mountModal()
     await flushPromises()
@@ -95,6 +106,7 @@ describe('AccountImportSettingsModal', () => {
     await flushPromises()
     expect(saveSettings).toHaveBeenCalledWith({
       enabled: true, protection_enabled: false, codex_ticket_enabled: false, excel_bps_enabled: true,
+      execution_mode: 'local', vm2api_connection_id: '',
       excel_bps_options: { models: null, auto_disable_on_403: false, cache_creation_as_input: false, ignore_images: false, ignore_encrypted_content: false, omit_unsupported_tools: false, auto_move_on_403: false, target_group_id: null }, proxy_mode: 'fixed', proxy_id: 7,
       extra: { proxy_region_mode: 'manual', proxy_region_country: 'JP', codex_ticket_proxy_mode: 'fixed', codex_ticket_proxy_id: 7, codex_ticket_proxy_strategy: 'affinity' }
     })

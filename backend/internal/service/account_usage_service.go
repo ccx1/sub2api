@@ -353,6 +353,11 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 	if account == nil {
 		return nil, fmt.Errorf("account is required")
 	}
+	if account.IsVM2APIExecution() {
+		info := &UsageInfo{Source: "vm2api", Error: "VM 托管账号不执行本地官方额度探测，请查看远端运行状态"}
+		s.addWindowStats(ctx, account, info)
+		return info, nil
+	}
 	accountID := account.ID
 
 	// Dedicated UI load-test accounts must remain fully interactive without ever

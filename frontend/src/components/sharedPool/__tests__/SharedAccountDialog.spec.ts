@@ -3,6 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import SharedAccountDialog from '../SharedAccountDialog.vue'
 import SharedCredentialsForm from '../SharedCredentialsForm.vue'
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { sharedConnections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM' }]) } }))
+import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
 import type { SharedAccount } from '@/api/sharedPool'
 
 const { create, update } = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }))
@@ -25,6 +28,17 @@ function render(editing = false, overrides: Partial<SharedAccount> = {}) {
 }
 
 describe('shared account creation and edit boundaries', () => {
+  it('creates an exclusive account with VM execution and clears local defaults', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true } })
+    await wrapper.get('#shared-name').setValue('VM account')
+    wrapper.getComponent(SharedCredentialsForm).vm.$emit('change', { access_token: 'fixture-token' })
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.get('[data-test="exclusive-choice"]').trigger('click')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ exclusive: true, execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false, excel_bps_enabled: false, prism_browser_enabled: false, proxy_url: '' }))
+    wrapper.unmount()
+  })
   beforeEach(() => { vi.clearAllMocks(); create.mockResolvedValue({}); update.mockResolvedValue({}) })
 
   it('keeps sharing as default and requires an explicit exclusive choice', async () => {
@@ -167,7 +181,8 @@ describe('shared account creation and edit boundaries', () => {
     await wrapper.get('#shared-proxy').setValue('http://fixture.example:8080')
     await wrapper.findAll('button').find(button => button.text() === 'sharedPool.importAccounts')!.trigger('click')
     expect(wrapper.emitted('import')?.[0]).toEqual([{ name: 'Imported account', platform: 'openai', type: 'oauth', concurrency: 3, proxy_url: 'http://fixture.example:8080', enabled: true, dispatch_consent: true, protection_enabled: true, excel_bps_enabled: false, prism_browser_enabled: false, prism_browser_models: [] }])
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="execution-mode"]').element).toBeDefined()
+    expect((wrapper.get('[data-testid="execution-mode"]').element as HTMLSelectElement).value).toBe('inherit')
   })
 
   it('blocks save while authorization is running and prevents duplicate saves', async () => {

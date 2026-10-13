@@ -7,6 +7,7 @@
     </div>
     <form v-else-if="loaded" id="account-import-settings-form" class="space-y-5" @submit.prevent="save">
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ t('admin.accountImportSettings.description') }}</p>
+      <VM2APIConnectionsPanel />
       <div class="flex items-center justify-between gap-4 rounded-lg border border-gray-200 p-3 dark:border-dark-700">
         <span id="account-import-settings-enabled" class="text-sm font-medium">{{ t('admin.accountImportSettings.enabled') }}</span>
         <Toggle v-model="form.enabled" :disabled="saving" aria-labelledby="account-import-settings-enabled" data-testid="import-settings-enabled" />
@@ -33,6 +34,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import AccountImportSettingsForm from './AccountImportSettingsForm.vue'
+import VM2APIConnectionsPanel from './VM2APIConnectionsPanel.vue'
 import { adminAPI } from '@/api/admin'
 import { defaultAccountImportSettings, getAccountImportSettings, saveAccountImportSettings } from '@/api/admin/accountImportSettings'
 import { useAppStore } from '@/stores/app'

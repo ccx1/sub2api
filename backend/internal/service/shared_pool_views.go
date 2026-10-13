@@ -65,6 +65,9 @@ func (s *SharedPoolService) accountViews(ctx context.Context, ownerID int64, rec
 		}
 		p, q := effectiveSharedRates(settings, overrides, r.OwnerUserID)
 		v := sharedAccountView(a, r, p, q, ownerID == 0)
+		if err := s.sharedVM2APIStatus(ctx, a, &v); err != nil {
+			return nil, err
+		}
 		if ExclusiveAccountSelected(a) {
 			reader, ok := s.accounts.(ExclusiveAccessRepository)
 			if !ok {
@@ -94,6 +97,9 @@ func sharedAccountView(a *Account, r SharedPoolAccountRecord, p, q int, admin bo
 		ProtectionEnabled: a.AntiDegradationEnabled(), DailyCooldown: sharedDailyCooldownView(a.Extra), GroupIDs: []int64{}, Groups: []SharedPoolGroupView{},
 		PlatformRateBPS: p, ProxyRateBPS: q, LastUsedAt: a.LastUsedAt, CreatedAt: a.CreatedAt}
 	v.DispatchConsent = SharedPoolDispatchConsented(a)
+	v.ExecutionMode = a.ExecutionMode()
+	v.VM2APIConnectionID = a.GetExtraString(VM2APIConnectionIDExtraKey)
+	v.VM2APIState, v.VM2APIVMID = a.GetExtraString("vm2api_state"), a.GetExtraString("vm2api_vm_id")
 	sharedPrismBrowserView(a, &v)
 	if excelBPSEligible(a.Platform, a.Type, a.Credentials) && !a.IsShadow() {
 		enabled := a.IsExcelBPSEnabled()

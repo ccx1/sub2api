@@ -4,6 +4,8 @@ import { nextTick } from 'vue'
 import BulkEditAccountModal from '../BulkEditAccountModal.vue'
 import ModelWhitelistSelector from '../ModelWhitelistSelector.vue'
 import CodexTicketProxySettings from '../CodexTicketProxySettings.vue'
+import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 import { adminAPI } from '@/api/admin'
 
 const { showError, showSuccess, translate, authIsSimpleMode } = vi.hoisted(() => ({
@@ -94,6 +96,17 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
 }
 
 describe('BulkEditAccountModal', () => {
+  it.each(['selected', 'filtered'])('applies VM policy independently for %s targets and clears local execution', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode, filters: { platform: 'openai' }, previewCount: 2 } })
+    await wrapper.get('[data-testid="bulk-execution-enabled"]').setValue(true)
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await nextTick()
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra: Record<string, unknown>; proxy_id: number }
+    expect(payload.extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, codex_ticket_enabled: false })
+    expect(payload.proxy_id).toBe(0)
+    wrapper.unmount()
+  })
   it.each(['selected', 'filtered'])('applies Prism only when participating to the complete %s target', async mode => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: {
       mode, selectedPrismEligible: true, filters: mode === 'filtered' ? { platform: 'openai' } : undefined, previewCount: 25

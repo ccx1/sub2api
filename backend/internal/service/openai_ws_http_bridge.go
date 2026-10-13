@@ -103,6 +103,9 @@ func (s *OpenAIGatewayService) openAIWSHTTPBridgeThresholdBytes() int64 {
 }
 
 func (s *OpenAIGatewayService) shouldBridgeOpenAIWSHTTP(account *Account, payloadBytes int, previousResponseID string) bool {
+	if account.IsVM2APIExecution() {
+		return true
+	}
 	if account != nil && account.Platform == PlatformGrok {
 		return true
 	}
@@ -117,6 +120,9 @@ func (s *OpenAIGatewayService) shouldBridgeOpenAIWSHTTP(account *Account, payloa
 }
 
 func (s *OpenAIGatewayService) shouldBridgeOpenAIWSPassthroughFirstMessage(account *Account, payload []byte) bool {
+	if account.IsVM2APIExecution() {
+		return true
+	}
 	if account != nil && account.Platform == PlatformGrok {
 		return true
 	}
@@ -424,7 +430,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if s == nil {
 		return nil, errors.New("service is nil")
 	}
-	if s.httpUpstream == nil {
+	if s.httpUpstream == nil && !account.IsVM2APIExecution() {
 		return nil, errors.New("openai http upstream is nil")
 	}
 	if account == nil {
@@ -438,6 +444,12 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
 	if err != nil {
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
+	}
+	if account.IsVM2APIExecution() {
+		body, err = inheritVM2APIWSSessionFields(c, body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	grokIntentSourceBody := append([]byte(nil), body...)
 	_, grokExplicitToolsField := openAIWSHTTPBridgeRawField(grokIntentSourceBody, "tools")
@@ -545,12 +557,16 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	rejectedFieldRetryState := newOpenAIResponsesRejectedFieldRetryState(body)
 	var resp *http.Response
 	for {
-		upstreamReq, buildErr := buildUpstreamRequest(body)
-		if buildErr != nil {
-			return nil, buildErr
+		var upstreamReq *http.Request
+		if !account.IsVM2APIExecution() {
+			var buildErr error
+			upstreamReq, buildErr = buildUpstreamRequest(body)
+			if buildErr != nil {
+				return nil, buildErr
+			}
 		}
 		latest, admissionErr := s.admitOpenAITurn(ctx, c, account, actualModel)
-		if admissionErr == nil {
+		if admissionErr == nil && !latest.IsVM2APIExecution() {
 			admissionErr = s.applyOpenAICodexTicket(ctx, latest, actualModel, upstreamReq.Header)
 		}
 		if admissionErr != nil {
@@ -567,7 +583,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			)
 			return nil, admissionErr
 		}
-		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		if account.IsVM2APIExecution() {
+			resp, err = s.forwardVM2APIWSHTTP(upstreamCtx, c, latest, body)
+		} else {
+			resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		}
 		if err != nil {
 			if upstreamCtx.Err() != nil {
 				return nil, context.Cause(upstreamCtx)
@@ -582,12 +602,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			}
 			return nil, fmt.Errorf("upstream http bridge request failed: %s", safeErr)
 		}
-		if resp.StatusCode < 400 {
+		if resp.StatusCode < 400 && (!account.IsVM2APIExecution() || resp.StatusCode < 300) {
 			break
 		}
 
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
+		if account.IsVM2APIExecution() && resp.StatusCode < 400 {
+			resp.StatusCode = http.StatusBadGateway
+		}
 		if account.IsGrok() {
 			s.rateLimitService.ObserveQualityUpstreamFailure(ctx, account, resp.StatusCode, respBody, nil)
 		}
@@ -649,6 +672,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 
 	responseID := ""
 	usage := OpenAIUsage{}
+	vmUsageObserved := false
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	reqStream := openAIWSPayloadBoolFromRaw(body, "stream", true)
@@ -684,6 +708,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		imageCount := imageCounter.Count()
 		result := &OpenAIForwardResult{
 			RequestID:                     responseID,
+			ResponseID:                    responseID,
+			UpstreamHeaders:               resp.Header,
 			Usage:                         usage,
 			Model:                         originalModel,
 			UpstreamModel:                 mappedModel,
@@ -700,7 +726,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			Duration:                      time.Since(turnStart),
 			FirstTokenMs:                  firstTokenMs,
 		}
-		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
+		replayInput := replayCollector.Items()
+		if account.IsVM2APIExecution() {
+			// VM HTTP 续轮需完整重放，包含前轮 assistant 输出。
+			replayInput = replayCollector.AllItems()
+			result.UpstreamEndpoint = openAIResponsesUpstreamEndpoint
+			result.UsageUnavailable = !vmUsageObserved
+			result.ClientDisconnect = clientDisconnected
+		}
+		if len(replayInput) > 0 {
 			result.wsReplayInput = replayInput
 			result.wsReplayInputExists = true
 		}
@@ -807,6 +841,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		}
 		if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
 			parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
+			if account.IsVM2APIExecution() && gjson.GetBytes(upstreamMessage, "response.usage").Exists() {
+				vmUsageObserved = true
+			}
 		}
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, upstreamMessage, http.StatusOK, &usage)

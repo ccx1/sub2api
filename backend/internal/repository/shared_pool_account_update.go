@@ -62,6 +62,16 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 	if err != nil {
 		return err
 	}
+	// 代理资料更新可能写入本地随机策略，执行方式最后合入以保留 VM 的 direct 内部传输。
+	if in.ExecutionExtra != nil {
+		raw, e := json.Marshal(in.ExecutionExtra)
+		if e != nil {
+			return e
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||$2::jsonb,updated_at=NOW() WHERE id=$1`, id, string(raw)); err != nil {
+			return err
+		}
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=jsonb_set(extra,'{anti_degrade,max_concurrency}',to_jsonb($2::integer),true)
 		WHERE id=$1 AND (extra->'anti_degradation'='true'::jsonb OR extra#>'{anti_degrade,enabled}'='true'::jsonb)
 		AND jsonb_typeof(extra->'anti_degrade')='object'`, id, in.Concurrency)
