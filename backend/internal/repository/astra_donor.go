@@ -8,7 +8,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const astraExclusiveDonorSQL = ` AND (NOT EXISTS(SELECT 1 FROM shared_pool_accounts exclusive_owner WHERE exclusive_owner.account_id=a.id AND exclusive_owner.exclusive_mode) OR EXISTS(
+const astraExclusiveDonorSQL = ` AND COALESCE(a.extra->>'execution_mode','local')<>'vm2api'
+ AND (NOT EXISTS(SELECT 1 FROM shared_pool_accounts exclusive_owner WHERE exclusive_owner.account_id=a.id AND exclusive_owner.exclusive_mode) OR EXISTS(
 	SELECT 1 FROM exclusive_account_grants e JOIN shared_pool_accounts s ON s.account_id=e.account_id
 	JOIN users u ON u.id=e.owner_user_id JOIN groups private ON private.id=e.group_id
 	JOIN quality_admission_candidates c ON c.account_id=e.account_id
@@ -34,7 +35,7 @@ func (r *accountRepository) ValidateAstraDonor(ctx context.Context, id int64) er
 
 func (r *accountRepository) AstraDonorIdentity(ctx context.Context, id int64) (string, error) {
 	account, err := r.GetByID(ctx, id)
-	if err != nil || account == nil || !account.IsOpenAIOAuthLike() || !account.IsActive() || account.IsShadow() ||
+	if err != nil || account == nil || account.IsVM2APIExecution() || !account.IsOpenAIOAuthLike() || !account.IsActive() || account.IsShadow() ||
 		account.ExpiresAt != nil && !time.Now().Before(*account.ExpiresAt) {
 		return "", service.ErrAstraDonorUnavailable
 	}

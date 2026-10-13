@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
@@ -41,7 +42,18 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 			return err
 		}
 		if state != nil && state.Active && !state.WithProxy && in.ProxyID == nil {
-			return exclusiveError("EXCLUSIVE_PROXY_NOT_PURCHASED", "独享权益不含平台代理，请保留自有代理")
+			vmExecution, err := sharedVM2APIUpdateExecution(ctx, tx, id, in.ExecutionExtra)
+			if err != nil {
+				return err
+			}
+			if !vmExecution {
+				return exclusiveError("EXCLUSIVE_PROXY_NOT_PURCHASED", "独享权益不含平台代理，请保留自有代理")
+			}
+			in.ExecutionExtra = maps.Clone(in.ExecutionExtra)
+			if in.ExecutionExtra == nil {
+				in.ExecutionExtra = map[string]any{}
+			}
+			in.ExecutionExtra[service.ProxyModeExtraKey] = "direct"
 		}
 	}
 	if in.Credentials != nil {

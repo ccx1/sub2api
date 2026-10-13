@@ -59,7 +59,7 @@ func exclusiveBusinessAdmission(ctx context.Context, account *Account, repo Acco
 		state.OwnerUserID != userID || group == nil || !group.IsActive() || state.GroupID != group.ID || !account.IsSchedulable() {
 		return true, "exclusive_unavailable"
 	}
-	if !state.WithProxy && (account.IsVM2APIExecution() || account.IsRandomProxy() || account.ProxyID == nil) {
+	if !ExclusiveSystemProxyAllowed(account, state) {
 		return true, "exclusive_proxy_required"
 	}
 	return false, ""

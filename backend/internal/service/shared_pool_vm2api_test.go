@@ -21,10 +21,10 @@ func TestVM2APISharedUpdateRejectsPrismWithoutExecutionModePatch(t *testing.T) {
 	require.Zero(t, r.updateCalls)
 }
 
-func TestVM2APIExclusiveRequiresPlatformProxyGrant(t *testing.T) {
+func TestVM2APIExclusiveIncludesPlatformProxyForEitherGrant(t *testing.T) {
 	id := int64(12)
 	a := &Account{ProxyID: &id, Extra: map[string]any{AccountExecutionModeExtraKey: "vm2api"}}
-	require.False(t, ExclusiveSystemProxyAllowed(a, &ExclusiveAccountState{WithProxy: false}))
+	require.True(t, ExclusiveSystemProxyAllowed(a, &ExclusiveAccountState{WithProxy: false}))
 	require.True(t, ExclusiveSystemProxyAllowed(a, &ExclusiveAccountState{WithProxy: true}))
 }
 

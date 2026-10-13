@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ExclusiveRedeemDialog from '../ExclusiveRedeemDialog.vue'
+import ExclusiveAccountStatus from '../ExclusiveAccountStatus.vue'
 import ExclusiveCodeAdjustDialog from '../ExclusiveCodeAdjustDialog.vue'
 import ExclusiveSettingsPanel from '../ExclusiveSettingsPanel.vue'
 import ExclusiveCodesPanel from '../ExclusiveCodesPanel.vue'
@@ -38,6 +39,25 @@ describe('exclusive owner and admin controls', () => {
     await wrapper.get('[data-test="exclusive-redeem"]').trigger('click'); await flushPromises()
     expect(mocks.redeem.mock.calls[0][2]).toBe(mocks.redeem.mock.calls[1][2])
     expect(wrapper.emitted('activated')).toEqual([['proxy warning']])
+  })
+  it.each(['vm2api', 'local'] as const)('resolves %s proxy entitlement in the redeem preview without changing the code', async (executionMode) => {
+    const wrapper = mount(ExclusiveRedeemDialog, { props: { account: { ...account, execution_mode: executionMode, has_custom_proxy: false } }, global })
+    await wrapper.get('[data-test="exclusive-code"]').setValue('fixture')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    const vm = executionMode === 'vm2api'
+    expect(wrapper.text()).toContain(vm ? 'sharedPool.exclusive.withProxy' : 'sharedPool.exclusive.withoutProxy')
+    expect(wrapper.text().includes('sharedPool.exclusive.proxyRequired')).toBe(!vm)
+    expect(wrapper.text().includes('sharedPool.exclusive.withoutProxy')).toBe(!vm)
+    expect(await mocks.preview.mock.results[0]?.value).toMatchObject({ with_proxy: false })
+    wrapper.unmount()
+  })
+  it.each(['vm2api', 'local'] as const)('resolves %s proxy entitlement in the exclusive account status', (executionMode) => {
+    const wrapper = mount(ExclusiveAccountStatus, { props: { account: { ...account, execution_mode: executionMode, has_custom_proxy: false, exclusive: { ...account.exclusive!, active: true } } }, global })
+    const vm = executionMode === 'vm2api'
+    expect(wrapper.text()).toContain(vm ? 'sharedPool.exclusive.withProxy' : 'sharedPool.exclusive.withoutProxy')
+    expect(wrapper.text().includes('sharedPool.exclusive.proxyRequired')).toBe(!vm)
+    expect(wrapper.text().includes('sharedPool.exclusive.withoutProxy')).toBe(!vm)
+    wrapper.unmount()
   })
   it('does not repeat successful delta adjustments when a batch partly fails', async () => {
     mocks.batch.mockResolvedValueOnce({ items: [{ id: 1 }, { id: 2, error: 'locked' }] }).mockResolvedValueOnce({ items: [{ id: 2 }] })

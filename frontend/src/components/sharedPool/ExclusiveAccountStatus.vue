@@ -5,8 +5,8 @@
     <p v-else-if="entitlementActive && account.exclusive.usable === false" class="text-amber-600">{{ t('sharedPool.exclusive.temporarilyUnavailable') }}</p>
     <p v-if="account.exclusive.expires_at">{{ t('sharedPool.exclusive.expiry') }}: {{ formatDateTime(account.exclusive.expires_at) }}</p>
     <p v-if="expiring" class="text-amber-600">{{ t('sharedPool.exclusive.expiring') }}</p>
-    <p>{{ t(account.exclusive.with_proxy ? 'sharedPool.exclusive.withProxy' : 'sharedPool.exclusive.withoutProxy') }}</p>
-    <p v-if="entitlementActive && !account.exclusive.with_proxy && !account.has_custom_proxy" class="text-amber-600">{{ t('sharedPool.exclusive.proxyRequired') }}</p>
+    <p>{{ t(withPlatformProxy ? 'sharedPool.exclusive.withProxy' : 'sharedPool.exclusive.withoutProxy') }}</p>
+    <p v-if="entitlementActive && !withPlatformProxy && !account.has_custom_proxy" class="text-amber-600">{{ t('sharedPool.exclusive.proxyRequired') }}</p>
     <p v-if="account.exclusive.identity_required" class="text-amber-600">{{ t('sharedPool.exclusive.identityRequired') }}</p>
     <p>{{ t('sharedPool.exclusive.quality') }}: {{ qualityLabel }}</p>
     <p>{{ t(account.exclusive.borrow_ready ? 'sharedPool.exclusive.borrowReady' : 'sharedPool.exclusive.borrowNotReady') }}</p>
@@ -23,6 +23,7 @@ import type { SharedAccount } from '@/api/sharedPool'
 import { exclusiveEntitlementActive } from './exclusiveState'
 const props = defineProps<{ account: SharedAccount; admin?: boolean }>()
 const { t, te } = useI18n()
+const withPlatformProxy = computed(() => props.account.execution_mode === 'vm2api' || props.account.exclusive?.with_proxy === true)
 const entitlementActive = computed(() => exclusiveEntitlementActive(props.account.exclusive))
 const expiring = computed(() => { const remaining = Date.parse(props.account.exclusive?.expires_at || '') - Date.now(); return entitlementActive.value && remaining > 0 && remaining <= 3 * 86400000 })
 const qualityLabel = computed(() => { const key = `sharedPool.exclusive.qualityStates.${props.account.exclusive?.quality_status || 'unknown'}`; return te(key) ? t(key) : props.account.exclusive?.quality_status })

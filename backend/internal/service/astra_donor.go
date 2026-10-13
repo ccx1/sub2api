@@ -18,6 +18,9 @@ var ErrAstraDonorUnavailable = errors.New("astra_source_exclusive_ineligible")
 
 // 借票只借路由信息；号主权益和优选资格必须同时有效，不等价于开放业务调度。
 func ValidateExclusiveAstraDonor(ctx context.Context, repo any, a *Account) error {
+	if a.IsVM2APIExecution() {
+		return ErrAstraDonorUnavailable
+	}
 	if a == nil {
 		return nil
 	}
@@ -42,7 +45,7 @@ func ValidateExclusiveAstraDonor(ctx context.Context, repo any, a *Account) erro
 
 func ExclusiveSystemProxyAllowed(a *Account, state *ExclusiveAccountState) bool {
 	if a != nil && a.IsVM2APIExecution() {
-		return state != nil && state.WithProxy
+		return state != nil
 	}
 	return a != nil && state != nil && (state.WithProxy || !a.IsRandomProxy() && a.ProxyID != nil && *a.ProxyID > 0)
 }

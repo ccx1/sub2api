@@ -163,8 +163,15 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	}
 	input := SharedPoolAccountUpdate{Name: strings.TrimSpace(in.Name), Concurrency: in.Concurrency,
 		ProxyChanged: in.ProxyURL != nil, DailyCooldown: dailyCooldown}
-	if a.IsVM2APIExecution() && in.ProxyURL != nil && strings.TrimSpace(*in.ProxyURL) != "" {
+	targetVM := a.IsVM2APIExecution()
+	if in.ExecutionMode != nil {
+		targetVM = *in.ExecutionMode == AccountExecutionModeVM2API
+	}
+	if targetVM && in.ProxyURL != nil && strings.TrimSpace(*in.ProxyURL) != "" {
 		return nil, infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "VM 出口由托管连接配置")
+	}
+	if targetVM && input.ProxyChanged {
+		input.ExecutionExtra = map[string]any{ProxyModeExtraKey: "direct"}
 	}
 	if in.ExecutionMode != nil || in.VM2APIConnectionID != nil {
 		next := *a

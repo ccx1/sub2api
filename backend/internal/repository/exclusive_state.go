@@ -23,7 +23,9 @@ func readExclusiveAccountState(ctx context.Context, exec sqlExecutor, id int64) 
  COALESCE(g.upstream_identity,''),COALESCE(qr.config->>'generation','0')::bigint,
  q.admitted_at,COALESCE(q.membership->>'continuous_checking','false')::boolean,
  EXISTS(SELECT 1 FROM account_groups ag JOIN groups pg ON pg.id=ag.group_id WHERE ag.account_id=a.id AND ag.group_id=g.group_id AND pg.exclusive_owner_user_id=s.owner_user_id AND pg.deleted_at IS NULL AND pg.status='active'),COALESCE(g.finalized_at IS NULL AND g.owner_user_id=s.owner_user_id,FALSE),a.platform,a.credentials,COALESCE(s.upstream_identity_source,''),
- COALESCE(g.with_proxy,FALSE) OR (COALESCE(a.extra->>'proxy_mode','')<>'random' AND EXISTS(SELECT 1 FROM shared_pool_proxies sp WHERE sp.proxy_id=a.proxy_id AND sp.owner_user_id=s.owner_user_id)),a.type
+ COALESCE(a.extra->>'execution_mode','local')='vm2api' OR COALESCE(g.with_proxy,FALSE)
+ OR (COALESCE(a.extra->>'proxy_mode','')<>'random' AND EXISTS(SELECT 1 FROM shared_pool_proxies sp WHERE sp.proxy_id=a.proxy_id AND sp.owner_user_id=s.owner_user_id)),a.type,
+ COALESCE(a.extra->>'execution_mode','local')='vm2api'
  FROM accounts a JOIN shared_pool_accounts s ON s.account_id=a.id JOIN users u ON u.id=s.owner_user_id
  LEFT JOIN exclusive_account_grants g ON g.account_id=a.id LEFT JOIN exclusive_grant_events e ON e.id=g.event_id
  LEFT JOIN quality_admission_candidates q ON q.account_id=a.id LEFT JOIN quality_admission_rules qr ON qr.id=q.rule_id AND qr.deleted_at IS NULL AND qr.config->'enabled'='true'::jsonb
@@ -43,10 +45,10 @@ func readExclusiveAccountState(ctx context.Context, exec sqlExecutor, id int64) 
 	var grantIdentity string
 	var ruleGeneration int64
 	var admittedAt *time.Time
-	var continuous, privateMember, unfinished bool
+	var continuous, privateMember, unfinished, vmExecution bool
 	var platform, identitySource, kind string
 	var credentials []byte
-	err = rows.Scan(&s.AccountID, &s.OwnerUserID, &s.OwnerActive, &s.Selected, &s.AdminDisabled, &s.Deleted, &s.GroupID, &s.EventID, &s.Version, &s.UpstreamIdentity, &s.ExpiresAt, &s.RevokedAt, &s.RevokeReason, &s.WithProxy, &s.QualityStatus, &s.QualityRuleID, &s.QualityGeneration, &s.QualityGroupID, &qualified, &s.QualityGroupMember, &grantIdentity, &ruleGeneration, &admittedAt, &continuous, &privateMember, &unfinished, &platform, &credentials, &identitySource, &s.ProxyAllowed, &kind)
+	err = rows.Scan(&s.AccountID, &s.OwnerUserID, &s.OwnerActive, &s.Selected, &s.AdminDisabled, &s.Deleted, &s.GroupID, &s.EventID, &s.Version, &s.UpstreamIdentity, &s.ExpiresAt, &s.RevokedAt, &s.RevokeReason, &s.WithProxy, &s.QualityStatus, &s.QualityRuleID, &s.QualityGeneration, &s.QualityGroupID, &qualified, &s.QualityGroupMember, &grantIdentity, &ruleGeneration, &admittedAt, &continuous, &privateMember, &unfinished, &platform, &credentials, &identitySource, &s.ProxyAllowed, &kind, &vmExecution)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +67,7 @@ func readExclusiveAccountState(ctx context.Context, exec sqlExecutor, id int64) 
 	s.IdentitySource = identitySource
 	s.QualityAdmittedAt = admittedAt
 	s.QualityQualified = qualified != nil && s.QualityGeneration > 0 && s.QualityGeneration == ruleGeneration && (s.QualityStatus == "admitted" || s.QualityStatus == "checking" && continuous && admittedAt != nil || s.QualityStatus == "standby")
-	s.BorrowReady = s.Usable && s.QualityQualified && s.QualityGroupMember && (s.QualityStatus == "admitted" || s.QualityStatus == "checking")
+	s.BorrowReady = !vmExecution && s.Usable && s.QualityQualified && s.QualityGroupMember && (s.QualityStatus == "admitted" || s.QualityStatus == "checking")
 	return s, rows.Err()
 }
 func (r *exclusiveHostingRepository) SetMode(ctx context.Context, userID, id int64, enabled bool) error {

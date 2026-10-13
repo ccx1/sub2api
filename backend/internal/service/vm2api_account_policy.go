@@ -53,9 +53,6 @@ func validateVM2APIExecutionChange(ctx context.Context, runtime *VM2APIService, 
 		current.GetExtraString(VM2APIConnectionIDExtraKey) != next.GetExtraString(VM2APIConnectionIDExtraKey) && !vm2apiSecretCredentials(next) {
 		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "更换 VM 连接必须重新授权，现有 VM 凭证不能迁移")
 	}
-	if next.IsVM2APIExecution() && ExclusiveAccountActive(next) && next.Extra[ExclusiveWithProxyKey] != true {
-		return infraerrors.BadRequest("VM2API_EXCLUSIVE_PROXY_UNSUPPORTED", "VM 托管尚不支持自有代理独享")
-	}
 	if current == nil || !current.IsVM2APIExecution() || next.IsVM2APIExecution() {
 		return nil
 	}
