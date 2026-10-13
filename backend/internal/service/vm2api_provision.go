@@ -85,7 +85,11 @@ func (s *VM2APIService) provision(ctx context.Context, w *VM2APIWork, a *Account
 	vm, err := client.vm(ctx, w.Binding.VMID)
 	if vm2apiHasStatus(err, http.StatusNotFound) {
 		err = s.mutate(ctx, w, func() error {
-			return client.call(ctx, http.MethodPost, "/vms/create", map[string]any{"id": w.Binding.VMID, "name": "Sub2API " + w.Binding.VMID, "platform": a.Platform, "runtime_type": c.RuntimeType, "proxy_id": c.ProxyID, "start": false}, nil)
+			return client.call(ctx, http.MethodPost, "/vms/create", map[string]any{
+				"id": w.Binding.VMID, "name": "Sub2API " + w.Binding.VMID, "platform": a.Platform,
+				"runtime_type": c.RuntimeType, "proxy_id": c.ProxyID, "auto_allocate_proxy": true,
+				"timezone": "America/New_York", "start": false,
+			}, nil)
 		})
 		if err != nil && !vm2apiHasStatus(err, http.StatusConflict) {
 			return err
@@ -118,6 +122,9 @@ func (s *VM2APIService) provision(ctx context.Context, w *VM2APIWork, a *Account
 		if vm.VM.OwnerUserID != c.TenantUserID {
 			return errors.New("VM 技术租户隔离验证失败")
 		}
+	}
+	if err = s.ensureVMProxy(ctx, w, client); err != nil {
+		return err
 	}
 	if w.Binding.CredentialDigest != w.Binding.ImportedDigest {
 		plain, e := s.encryptor.Decrypt(w.Binding.HandoffCiphertext)

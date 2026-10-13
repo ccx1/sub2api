@@ -6,7 +6,7 @@
 
 1. 配置持久化 `TOTP_ENCRYPTION_KEY`，保留原密钥，避免重启后无法解密管理 Key 和 VM Key。
 2. 在 vm2api 1.3.152 新建已启用的普通技术用户，记录用户 ID。托管连接使用管理员管理 Key，将 VM 和单 VM 推理 Key 归属该技术用户。
-3. 在后台账号导入默认设置中配置 VM 连接：地址、管理 Key、技术用户 ID、运行类型和远端代理 ID。测试连接后启用。
+3. 在后台账号导入默认设置中配置 VM 连接：地址、管理 Key、技术用户 ID和运行类型。远端代理 ID留空时自动从 vm2api 管理员代理池分配；填写时优先绑定指定代理。测试连接后启用。
 4. 在创建、导入、编辑或批量编辑时为需要的账号选择 VM 托管和对应连接。共享池、独享使用相同账号策略。
 
 连接管理 Key、VM Key 和临时 OAuth 交接数据加密存储，不通过账号列表、连接列表或绑定状态 API 回传。后台显示安全的状态和错误信息。源码迁移 `278_vm2api_hosting.sql` 随正常升级执行；本文及本次代码验证没有连接业务数据库或执行线上迁移。
@@ -14,6 +14,8 @@
 ## 请求与计费
 
 同步任务为每个账号创建一个 VM，先隔离属主，再导入 OAuth，创建 `category=oauth`、对应平台、仅含该 VM 的专属 Key。远端运行和 Key scope 验证成功后清除本地 OAuth Token，保留身份与套餐信息。
+
+新建 VM 使用 `auto_allocate_proxy=true` 和美国东部时区 `America/New_York`。时区在 vm2api 中固定，不被代理的地理时区自动覆盖；已有 VM 的代理和时区保持原设置。凭证导入前必须确认出口可用，满池/空池时保留原 VM 和本地授权等待重试，补充代理后继续同步。
 
 Sub2API 继续负责用户鉴权、分组、安全策略、原账号计费和收益归属。Claude 请求发送到 VM `/v1/messages`，Codex 请求发送到 VM `/v1/responses`；Chat / Messages / Responses 的转换和客户端 WebSocket 的 HTTP 桥接在 Sub2API 执行。VM 内部传输不使用本地账号代理、TLS 指纹、打票、借票、CPS、BPS、Prism 或本地 OAuth 刷新。
 

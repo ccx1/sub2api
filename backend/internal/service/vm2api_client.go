@@ -107,6 +107,8 @@ type vm2apiVM struct {
 	OwnerUserID          string `json:"owner_user_id"`
 	HasToken             bool   `json:"has_token"`
 	Schedulable          bool   `json:"schedulable"`
+	ProxyConfigured      bool   `json:"proxy_configured"`
+	CanImportCredential  bool   `json:"can_import_credential"`
 	Kernel               string `json:"kernel"`
 	Active               bool   `json:"active"`
 }

@@ -84,17 +84,21 @@ func (r *vm2apiMemoryRepo) FinishWork(context.Context, VM2APILease, time.Duratio
 func (r *vm2apiMemoryRepo) ReconcileAccount(context.Context, int64) error { return nil }
 
 type vm2apiTestRemote struct {
-	vm                                                 *vm2apiVM
-	key                                                *vm2apiKey
-	plainKey                                           string
-	created, imported, started, stopped, deleted       int
-	requests                                           []string
-	beforeStart                                        func()
-	loseKeyReply                                       bool
-	failKeyDisable                                     bool
-	kernelUp, kernelNeverReady, kernelStaysUpAfterStop bool
-	invalidHalt, deleteActiveConflict                  bool
-	patchIgnoresStatus, deleteKeyIgnored               bool
+	createRequest                                                   map[string]any
+	proxyID, timezone                                               string
+	allocated                                                       int
+	poolEmpty, deferAllocation, allocationMissing, proxyUnavailable bool
+	vm                                                              *vm2apiVM
+	key                                                             *vm2apiKey
+	plainKey                                                        string
+	created, imported, started, stopped, deleted                    int
+	requests                                                        []string
+	beforeStart                                                     func()
+	loseKeyReply                                                    bool
+	failKeyDisable                                                  bool
+	kernelUp, kernelNeverReady, kernelStaysUpAfterStop              bool
+	invalidHalt, deleteActiveConflict                               bool
+	patchIgnoresStatus, deleteKeyIgnored                            bool
 }
 
 func (r *vm2apiTestRemote) serve(t *testing.T, w http.ResponseWriter, req *http.Request) {
@@ -120,10 +124,35 @@ func (r *vm2apiTestRemote) serve(t *testing.T, w http.ResponseWriter, req *http.
 	case path == "/users":
 		out["data"] = map[string]any{"items": []map[string]any{{"id": "tenant", "role": "user", "enabled": true}}}
 	case path == "/vms/create":
+		r.createRequest = body
+		r.timezone, _ = body["timezone"].(string)
+		if explicit, _ := body["proxy_id"].(string); explicit != "" && !r.poolEmpty && !r.deferAllocation {
+			r.proxyID = explicit
+		} else if body["auto_allocate_proxy"] == true && !r.poolEmpty && !r.deferAllocation {
+			r.proxyID = "px-auto"
+		}
 		r.created++
 		r.vm = &vm2apiVM{ID: body["id"].(string), Platform: body["platform"].(string), Status: "stopped", Kernel: "ubuntu-24.04"}
 		require.Equal(t, false, body["start"])
 		out["data"] = map[string]any{"vm": r.vmJSON(false)}
+	case path == "/vms/slot/allocate-proxy":
+		r.allocated++
+		if r.poolEmpty {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if !r.allocationMissing {
+			r.proxyID = "px-recovered"
+		}
+		out["data"] = map[string]any{"proxy": map[string]any{"id": r.proxyID}}
+	case path == "/proxies/px-configured/bind":
+		require.Equal(t, "slot", body["vm_id"])
+		if r.poolEmpty {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.proxyID = "px-configured"
+		out["data"] = map[string]any{"proxy": map[string]any{"id": r.proxyID}}
 	case path == "/vms/slot" && req.Method == http.MethodGet:
 		if r.vm == nil {
 			w.WriteHeader(404)
@@ -210,6 +239,8 @@ func (r *vm2apiTestRemote) serve(t *testing.T, w http.ResponseWriter, req *http.
 
 func (r *vm2apiTestRemote) vmJSON(raw bool) map[string]any {
 	out := map[string]any{"id": r.vm.ID, "platform": r.vm.Platform, "status": r.vm.Status, "kernel": r.vm.Kernel, "has_token": r.vm.HasToken, "schedulable": r.vm.Schedulable, "active": r.vm.Active}
+	out["proxy_id"], out["timezone"] = r.proxyID, r.timezone
+	out["proxy_configured"], out["can_import_credential"] = r.proxyID != "", r.proxyID != "" && !r.proxyUnavailable
 	if raw {
 		out["owner_user_id"] = r.vm.OwnerUserID
 	}
