@@ -37,6 +37,16 @@ describe('Astra gateway configuration', () => {
     w.unmount()
   })
 
+  it('allows target ticket probes to keep their own route Cookie', async () => {
+    const w = render(); await flushPromises()
+    const toggle = w.get('[data-testid="replace-ticket-cookie-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ cookie_pool: expect.objectContaining({ replace_ticket_cookie: false }) }))
+    w.unmount()
+  })
+
   it('requires selected groups and persists each scheduling mode', async () => {
     mocks.get.mockResolvedValue({ ...value(), account_scheduling: true })
     const w = render(); await flushPromises()

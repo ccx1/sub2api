@@ -16,6 +16,12 @@ func antiDegradeEligibilityIssue(a *Account, mode AntiDegradeMode) string {
 	if a.IsShadow() {
 		return "影子账号仅支持通用并发保护，请在母账号配置身份策略"
 	}
+	if p.RequiresCPS && !a.IsOpenAICPSModeEnabled() {
+		return "CPS TLS 兼容策略仅支持已开启 CPS 的常规 OpenAI OAuth / Setup Token 账号"
+	}
+	if p.RequiresCPS && !openAICPSAccountEligible(a) {
+		return "CPS TLS 兼容策略不支持影子、PAT 和 Agent Identity 账号"
+	}
 	if p.RequiresOpenAI && !isOpenAIOAuthLike(a) {
 		return "该策略仅支持 OpenAI OAuth / Setup Token 账号"
 	}
@@ -30,7 +36,7 @@ func antiDegradeEligibilityIssue(a *Account, mode AntiDegradeMode) string {
 func RegisteredProtectionModes() []string {
 	var modes []string
 	for _, p := range ListAntiDegradeStrategyProfiles() {
-		if p.ApplySupported {
+		if p.ApplySupported && !p.Overlay {
 			modes = append(modes, string(p.ID))
 		}
 	}
@@ -38,6 +44,9 @@ func RegisteredProtectionModes() []string {
 }
 
 func validateRegisteredProtection(a *Account) error {
+	if err := ValidateOpenAICPSTLSStrategy(a); err != nil {
+		return err
+	}
 	if !antiDegradeEnabled(a) {
 		return nil
 	}

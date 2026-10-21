@@ -77,6 +77,72 @@ func TestOpenAIGatewayServiceRecordUsage_SkipsUnavailableUpstreamUsage(t *testin
 	require.EqualError(t, err, "upstream usage unavailable; token usage was not recorded and request was not billed")
 }
 
+func TestOpenAIGatewayServiceRecordUsage_CPSUnavailableUsagePersistsZeroCostLog(t *testing.T) {
+	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+	userRepo := &openAIRecordUsageUserRepoStub{}
+	subRepo := &openAIRecordUsageSubRepoStub{}
+	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
+
+	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{
+			RequestID:        "cps_unavailable_usage",
+			Model:            "gpt-5.1",
+			UsageUnavailable: true,
+			Duration:         time.Second,
+		},
+		APIKey: &APIKey{
+			ID:      100,
+			User:    &User{ID: 200},
+			GroupID: i64p(1),
+			Group:   &Group{ID: 1, RateMultiplier: 1},
+		},
+		User:    &User{ID: 200},
+		Account: cpsWSAccount(),
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 1, usageRepo.calls)
+	require.NotNil(t, usageRepo.lastLog)
+	require.Equal(t, 0, usageRepo.lastLog.InputTokens)
+	require.Equal(t, 0, usageRepo.lastLog.OutputTokens)
+	require.Zero(t, usageRepo.lastLog.TotalCost)
+	require.Zero(t, usageRepo.lastLog.ActualCost)
+	require.Equal(t, 0, userRepo.deductCalls)
+	require.Equal(t, 0, subRepo.incrementCalls)
+}
+
+func TestOpenAIGatewayServiceRecordUsage_CPSOutputOnlyUsageIsBilled(t *testing.T) {
+	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+	userRepo := &openAIRecordUsageUserRepoStub{}
+	subRepo := &openAIRecordUsageSubRepoStub{}
+	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
+
+	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{
+			RequestID: "cps_output_only_usage",
+			Model:     "gpt-5.1",
+			Usage:     OpenAIUsage{OutputTokens: 120},
+			Duration:  time.Second,
+		},
+		APIKey: &APIKey{
+			ID:      101,
+			User:    &User{ID: 201},
+			GroupID: i64p(1),
+			Group:   &Group{ID: 1, RateMultiplier: 1},
+		},
+		User:    &User{ID: 201},
+		Account: cpsWSAccount(),
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 1, usageRepo.calls)
+	require.NotNil(t, usageRepo.lastLog)
+	require.Equal(t, 120, usageRepo.lastLog.OutputTokens)
+	require.Greater(t, usageRepo.lastLog.TotalCost, 0.0)
+	require.Greater(t, usageRepo.lastLog.ActualCost, 0.0)
+	require.Equal(t, 1, userRepo.deductCalls)
+}
+
 func TestRecordCyberPolicyUsageLog_BillsRealUpstreamTokens(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}

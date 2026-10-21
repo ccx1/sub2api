@@ -33,6 +33,8 @@
 4. 增加管理员身份缺失筛选；独享发码/设置拒绝托管入口不支持的平台。
 5. 补齐存量身份回填 CLI，默认只读；重复、未知或手动登记的身份不被自动覆盖，应用前锁内复核，发生唯一冲突逐项跳过，其他错误回滚事务。
 6. 管理员可区分身份自动识别、管理员设置与缺失；兼容旧响应缺少来源字段。补齐质检 `conflict` 的中英文展示，身份原文/hash 不随状态响应公开。
+7. 修复复核发现的跨层问题：用户独享码预览不再返回管理员备注；普通共享账号也返回身份状态并可补录；独享账号相同分组保存不再重建质检关系；私有组页面可调整已有图片、批量图片和 Live 开关；批量任务保留 Key 额度快照、提交并发槽和历史权益回收语义。
+8. 独立的跨任务 Key 金额预留尚未接入：当前保留提交时 `quota_enabled`/窗口快照、Key 并发槽和结算幂等，但额度预留表及取消/失败/完成的预留释放仍需后续账务契约实现。
 
 ## 实际验证
 
@@ -72,6 +74,7 @@ go run ./cmd/exclusive-identity-backfill -apply
 - `pnpm --dir frontend typecheck`：退出 0。
 - `pnpm --dir frontend build`：退出 0；包括 i18n 完整性 3 项检查和生产 Vite 构建，输出到 `backend/internal/web/dist`。Browserslist、动态导入与 chunk 大小提示不影响成功结果。
 - 后端统一定向回归：`go test -tags 'unit,sharedpoolintegration' -p 1 ./internal/service ./internal/repository ./internal/handler ./internal/handler/admin ./internal/server/middleware ./internal/server/routes ./cmd/server -run 'Test(BatchImage|Exclusive|Shared|ImportData|AccountImport|AdminCreateAccountImport|QualityAdmission|AccountAdmission|Astra|APIKey.*Group|AdminService_DeleteGroup|Redeem.*Batch|.*Live|Provide)'` 退出 0；service 10.119s、repository 152.206s、handler 4.202s、admin 5.464s、middleware 5.678s、routes 5.255s、cmd/server 4.951s。
+- 本轮修复后的定向回归：后端 `service/repository/handler` 的 BatchImage/Exclusive/SharedPool/QualityAdmission 相关测试退出 0；前端 SharedPool/Exclusive/身份状态测试 20 项通过，`vue-tsc --noEmit` 退出 0。
 - Linux embed 编译：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -p 1 -tags embed ./...` 退出 0；构建日志为 `backend/.codex-run/exclusive-final-linux-embed.log`。未生成正式发布二进制。
 - 全量 `pnpm --dir frontend test:run` 共 460 个测试文件、4374 项测试，其中 457 个测试文件/4368 项通过，6 项失败均位于既有账户/订阅/平台类型变更的旧测试（`settings.authSourceDefaults`、`codexTicketSelections`、`AccountsView.lite`），与本次独享/共享池文件无关；本次受影响测试集全部通过。
 - 使用本任务启动的 `vite preview --host 127.0.0.1 --port 45173 --strictPort` 提供构建产物。`/home`、`/login`、`/register`、`/shared-pool`、`/admin/shared-pool` 均返回 HTTP 200，含 `id="app"` 与模块入口，入口 JS/CSS 返回 200 且非空。记录为 `backend/.codex-run/exclusive-frontend-http-smoke.json`。
@@ -86,4 +89,4 @@ go run ./cmd/exclusive-identity-backfill -apply
 
 ## 待最终统一记录
 
-批量图片独享链路已完成提交快照、Key 窗口快照、代理传输、撤销/到期旧任务回收保护，并通过后端定向回归；Linux amd64 embed 编译也已通过。当前记录不代表正式出包或线上验收。
+批量图片独享链路已完成提交快照、Key 额度启用快照、提交并发槽、代理传输、撤销/到期旧任务回收保护，并通过后端定向回归。独立的异步金额预留仍需接入现有账务预留契约后才能宣称完全覆盖跨任务限额；当前记录不代表正式出包或线上验收。

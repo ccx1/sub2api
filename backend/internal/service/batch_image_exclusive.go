@@ -113,12 +113,6 @@ func batchImagePrepareOutbound(ctx context.Context, job *BatchImageJob, account 
 		job.ExclusiveIdentity == "" || state.UpstreamIdentity != job.ExclusiveIdentity {
 		return ctx, nil, ErrBatchImageExclusiveAuthorization
 	}
-	// A reactivation may keep the upstream identity while changing the proxy
-	// entitlement. Never let an old asynchronous task borrow the new grant's
-	// proxy permission; cleanup is allowed only when this snapshot still agrees.
-	if state.WithProxy != job.ExclusiveWithProxy {
-		return ctx, nil, ErrBatchImageExclusiveAuthorization
-	}
 	if resolver, ok := source.(*BatchImageAccountRepositoryResolver); ok {
 		source = resolver.Repo
 	}

@@ -48,6 +48,9 @@ func (t *regionalUpstreamTransport) RoundTrip(req *http.Request) (*http.Response
 		return nil, err
 	}
 	proxy, region := t.service.upstreamRoutes.MatchForAccount(req.URL, t.accountID)
+	// The route matcher has now fixed the actual proxy/region egress. CPS Cookie
+	// state is applied only here, after routing and before TLS/client RoundTrip.
+	cpsLease := service.ApplyOpenAICPSCookieFromContext(req, proxy)
 	var entry *upstreamClientEntry
 	var err error
 	if t.fingerprint != nil && req.URL.Scheme == "https" {
@@ -56,6 +59,9 @@ func (t *regionalUpstreamTransport) RoundTrip(req *http.Request) (*http.Response
 		entry, err = t.service.acquireClientWithProfile(proxy, t.accountID, t.concurrency, t.profile)
 	}
 	if err != nil {
+		if cpsLease != nil {
+			cpsLease.ReleaseOpenAICPSCookie()
+		}
 		return nil, upstreamroute.TransportError(err)
 	}
 	finished := func() {
@@ -75,12 +81,18 @@ func (t *regionalUpstreamTransport) RoundTrip(req *http.Request) (*http.Response
 			zap.Int64("response_header_ms", time.Since(start).Milliseconds()))
 	}
 	if err != nil {
+		if cpsLease != nil {
+			cpsLease.ReleaseOpenAICPSCookie()
+		}
 		t.service.recordOpenAIHTTP2Failure(t.profile, entry.protocolMode, entry.proxyKey, err)
 		finished()
 		if region != "" {
 			return nil, upstreamroute.TransportError(err)
 		}
 		return nil, err
+	}
+	if cpsLease != nil {
+		service.CompleteOpenAICPSCookieResponse(req.Context(), cpsLease, resp)
 	}
 	t.service.recordOpenAIHTTP2Success(t.profile, entry.protocolMode, entry.proxyKey)
 	resp.Body = wrapTrackedBody(resp.Body, finished)

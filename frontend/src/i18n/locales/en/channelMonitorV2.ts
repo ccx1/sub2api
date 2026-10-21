@@ -97,6 +97,11 @@ export default {
       refreshHint: 'Affects matrix time granularity and refresh cadence',
       refreshAria: 'Aggregation interval',
       platformsTitle: 'Platforms and models',
+      addPlatform: 'Add platform',
+      choosePlatform: 'Choose a platform (disabled initially)',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
+      removePlatform: 'Remove',
       platformsHint:
         'Leave empty = show all real model names; when filled, only listed models get their own rows and the rest roll into “Other”',
       modelsPlaceholder: 'Empty = all real models; or list popular models (rest → Other)',

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func TestExcelBPSErrorDoesNotAppendFallback(t *testing.T) {
 			upstream := &excelBPSErrorUpstream{status: tt.status, body: tt.body}
 			cfg := &config.Config{}
 			account := &service.Account{ID: 300, Status: service.StatusActive, Schedulable: true, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
-				Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"},
+				Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account", "client_id": openai.ExcelClientID},
 				Extra:       map[string]any{"openai_excel_bps": true, "openai_passthrough": true}}
 			repo := excelBPSErrorAccountRepo{account: account}
 			gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, upstream, nil, nil, nil, nil, nil, nil, nil, nil)

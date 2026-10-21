@@ -42,6 +42,7 @@
       </div>
 
       <!-- Grok: mode first, then optional model / mode params -->
+      <AccountTestEvidence v-for="(evidence, index) in upstreamEvidence" :key="index" :evidence="evidence" />
       <div v-if="isGrokAccount" class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.grok.testMode') }}
@@ -368,6 +369,8 @@
 import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import AccountTestEvidence from '@/components/account/AccountTestEvidence.vue'
+import type { AccountTestUpstreamEvidence } from '@/types/accountTestEvidence'
 import Select from '@/components/common/Select.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import { Icon } from '@/components/icons'
@@ -405,6 +408,7 @@ const emit = defineEmits<{
 const terminalRef = ref<HTMLElement | null>(null)
 const status = ref<'idle' | 'connecting' | 'success' | 'error'>('idle')
 const outputLines = ref<OutputLine[]>([])
+const upstreamEvidence = ref<AccountTestUpstreamEvidence[]>([])
 const streamingContent = ref('')
 const errorMessage = ref('')
 const availableModels = ref<ClaudeModel[]>([])
@@ -446,7 +450,7 @@ const supportsGeminiImageTest = computed(() => {
   const modelID = selectedModelId.value.toLowerCase()
   if (!modelID.startsWith('gemini-') || !modelID.includes('-image')) return false
 
-  return props.account?.platform === 'gemini' || (props.account?.platform === 'antigravity' && props.account?.type === 'apikey')
+  return props.account?.platform === 'gemini' || props.account?.platform === 'antigravity'
 })
 
 const supportsOpenAIImageTest = computed(() => {
@@ -783,6 +787,7 @@ const loadAvailableModels = async () => {
 const resetState = () => {
   status.value = 'idle'
   outputLines.value = []
+  upstreamEvidence.value = []
   streamingContent.value = ''
   errorMessage.value = ''
   generatedImages.value = []
@@ -869,7 +874,7 @@ const startTest = async () => {
     }
 
     if (props.apiScope === 'shared-pool') {
-      await testSharedAccount(props.account.id, handleEvent, controller.signal, requestBody)
+      await testSharedAccount(props.account.id, event => { if (!controller.signal.aborted) handleEvent(event) }, controller.signal, requestBody)
       return
     }
 
@@ -902,6 +907,7 @@ const startTest = async () => {
 
     while (true) {
       const { done, value } = await reader.read()
+      if (controller.signal.aborted) return
       if (done) break
 
       buffer += decoder.decode(value, { stream: true })
@@ -923,6 +929,7 @@ const startTest = async () => {
       }
     }
   } catch (error: unknown) {
+    if (controller !== abortController) return
     if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
       status.value = 'idle'
       return
@@ -946,8 +953,18 @@ const handleEvent = (event: {
   audio_url?: string
   video_url?: string
   mime_type?: string
+  upstream_status?: number
+  upstream_model?: string
+  request_id?: string
+  upstream_error_code?: string
 }) => {
   switch (event.type) {
+    case 'upstream_response':
+      if (Number.isInteger(event.upstream_status) && event.upstream_status! >= 100 && event.upstream_status! <= 599) {
+        const safe = (value?: string) => value && /^[A-Za-z0-9_.:/-]{1,160}$/.test(value) ? value : undefined
+        upstreamEvidence.value = [...upstreamEvidence.value.slice(-19), { status: event.upstream_status!, model: safe(event.upstream_model), requestId: safe(event.request_id), errorCode: safe(event.upstream_error_code) }]
+      }
+      break
     case 'test_start':
       addLine(t('admin.accounts.connectedToApi'), 'text-green-400')
       if (event.model) {

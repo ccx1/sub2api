@@ -72,7 +72,7 @@ const applying = ref(false)
 const errorMessage = ref('')
 let selectionVersion = 0
 let queuedRouteInspection = false
-const applicableStrategies = computed(() => props.strategies.filter(strategy => strategy.apply_supported))
+const applicableStrategies = computed(() => props.strategies.filter(strategy => strategy.apply_supported || strategy.overlay))
 const selectedStrategy = computed(() => applicableStrategies.value.find(strategy => strategy.id === selectedMode.value))
 const currentStrategyName = computed(() => preview.value?.enabled
   ? strategyName(preview.value.active_mode) : t('accountProtection.protectionDisabled'))

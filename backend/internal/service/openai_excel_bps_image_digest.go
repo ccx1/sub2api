@@ -37,7 +37,7 @@ func (s *OpenAIGatewayService) rollExcelBPSImages(ctx context.Context, c *gin.Co
 }
 
 func (s *OpenAIGatewayService) describeExcelBPSImages(ctx context.Context, account *Account, request []byte, scope string, settings ExcelBPSImageRelaySettings, usage *OpenAIUsage) (string, error) {
-	token, _, err := s.GetAccessToken(ctx, account)
+	token, err := s.getExcelBPSAccessToken(ctx, account)
 	if err != nil {
 		return "", err
 	}
@@ -98,7 +98,7 @@ func (s *OpenAIGatewayService) describeExcelBPSImages(ctx context.Context, accou
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-		s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw)
+		s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw, token)
 		if resp.StatusCode == http.StatusForbidden && gjson.GetBytes(raw, "error.code").String() != "basispoints_model_access_changed" {
 			s.moveExcelBPSOn403(ctx, account)
 			s.disableExcelBPSOn403(ctx, account)

@@ -20,6 +20,7 @@ const routerResolve = vi.hoisted(() => vi.fn(() => ({ href: '/payment/stripe?moc
 const createOrder = vi.hoisted(() => vi.fn())
 const refreshUser = vi.hoisted(() => vi.fn())
 const fetchActiveSubscriptions = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const activeSubscriptionsState = vi.hoisted(() => ({ value: [] as Array<Record<string, unknown>> }))
 const showError = vi.hoisted(() => vi.fn())
 const showInfo = vi.hoisted(() => vi.fn())
 const showWarning = vi.hoisted(() => vi.fn())
@@ -73,7 +74,7 @@ vi.mock('@/stores/payment', () => ({
 
 vi.mock('@/stores/subscriptions', () => ({
   useSubscriptionStore: () => ({
-    activeSubscriptions: [],
+    activeSubscriptions: activeSubscriptionsState.value,
     fetchActiveSubscriptions,
   }),
 }))
@@ -219,7 +220,10 @@ function oauthOrderFixture() {
   }
 }
 
-async function mountSubscriptionConfirm(options: Parameters<typeof checkoutInfoWithPlansFixture>[0] = {}) {
+async function mountSubscriptionConfirm(
+  options: Parameters<typeof checkoutInfoWithPlansFixture>[0] = {},
+  subscriptions: Array<Record<string, unknown>> = [],
+) {
   vi.useRealTimers()
   routeState.path = '/purchase'
   routeState.query = {
@@ -232,6 +236,7 @@ async function mountSubscriptionConfirm(options: Parameters<typeof checkoutInfoW
   createOrder.mockReset()
   refreshUser.mockReset()
   fetchActiveSubscriptions.mockReset().mockResolvedValue(undefined)
+  activeSubscriptionsState.value = subscriptions
   showError.mockReset()
   showInfo.mockReset()
   showWarning.mockReset()
@@ -266,6 +271,7 @@ async function mountSubscriptionPlanList(planCount: number) {
   createOrder.mockReset()
   refreshUser.mockReset()
   fetchActiveSubscriptions.mockReset().mockResolvedValue(undefined)
+  activeSubscriptionsState.value = []
   showError.mockReset()
   showInfo.mockReset()
   showWarning.mockReset()
@@ -371,6 +377,56 @@ describe('PaymentView subscription plan grid', () => {
       'sm:grid-cols-2',
       'lg:grid-cols-3',
     ]))
+  })
+})
+
+describe('PaymentView subscription renewal mode', () => {
+  function activeSubscription() {
+    return {
+      id: 11,
+      user_id: 1,
+      group_id: 3,
+      starts_at: '2026-09-01T00:00:00Z',
+      expires_at: '2026-10-01T00:00:00Z',
+      status: 'active',
+      daily_usage_usd: 5,
+      weekly_usage_usd: 10,
+      monthly_usage_usd: 20,
+    }
+  }
+
+  async function submitSubscription(wrapper: Awaited<ReturnType<typeof mountSubscriptionConfirm>>) {
+    const submit = wrapper.findAll('button').find(button => button.text().includes('payment.createOrder'))
+    expect(submit).toBeDefined()
+    await submit!.trigger('click')
+    await flushPromises()
+  }
+
+  it('defaults active subscription renewal to extend without losing the current term', async () => {
+    const wrapper = await mountSubscriptionConfirm({}, [activeSubscription()])
+    createOrder.mockResolvedValue({})
+
+    const selector = wrapper.get('[data-test="renewal-mode-selector"]')
+    expect(selector.findAll('[role="radio"]')[1].attributes('aria-checked')).toBe('true')
+
+    await submitSubscription(wrapper)
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ renewal_mode: 'extend' }))
+  })
+
+  it('restarts the current term only after an explicit selection', async () => {
+    const wrapper = await mountSubscriptionConfirm({}, [activeSubscription()])
+    createOrder.mockResolvedValue({})
+
+    const radios = wrapper.get('[data-test="renewal-mode-selector"]').findAll('[role="radio"]')
+    await radios[0].trigger('click')
+    await submitSubscription(wrapper)
+
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ renewal_mode: 'restart' }))
+  })
+
+  it('does not show renewal choices for a first subscription purchase', async () => {
+    const wrapper = await mountSubscriptionConfirm()
+    expect(wrapper.find('[data-test="renewal-mode-selector"]').exists()).toBe(false)
   })
 })
 

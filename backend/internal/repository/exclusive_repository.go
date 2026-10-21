@@ -121,6 +121,8 @@ func (r *exclusiveHostingRepository) PreviewCode(ctx context.Context, userID int
 	if v.BoundUserID != nil && *v.BoundUserID != userID {
 		return nil, exclusiveError("EXCLUSIVE_CODE_BOUND", "兑换码已绑定其他用户")
 	}
+	// 普通用户只需要规格和剩余次数；管理员备注属于后台信息。
+	v.Notes = ""
 	return v, nil
 }
 func (r *exclusiveHostingRepository) ListCodes(ctx context.Context, in service.ExclusiveCodeFilter) (*service.ExclusiveCodePage, error) {

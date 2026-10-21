@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +17,10 @@ type VM2APIService struct {
 	encryptor              SecretEncryptor
 	encryptionConfigured   bool
 	mu                     sync.Mutex
+	featureMu              sync.RWMutex
+	managementGate         vm2apiRequestGate
+	managementCache        vm2apiManagementCache
+	connectionGateKeys     sync.Map // 连接 ID → 管理限流键，后台同步据此跳过冷却中的连接
 	cancel                 context.CancelFunc
 	done                   chan struct{}
 	resolveAccountOverride func(context.Context, *Account) (*VM2APIResolvedAccount, error)
@@ -108,11 +112,12 @@ func (s *VM2APIService) TestConnection(ctx context.Context, id string) error {
 	if c == nil {
 		return errors.New("vm2api 连接不存在")
 	}
-	client, err := newVM2APIClient(c, s.encryptor)
+	client, err := s.interactiveManagementClient(c)
 	if err != nil {
 		return err
 	}
-	return client.validateTenant(ctx, c.TenantUserID)
+	// 测试连接总是实时确认，并刷新后台同步使用的租户校验缓存。
+	return client.ensureTenant(ctx, c.TenantUserID, true)
 }
 
 func (s *VM2APIService) ListAccountBindings(ctx context.Context) ([]VM2APIAccountBinding, error) {
@@ -123,6 +128,13 @@ func (s *VM2APIService) ReconcileAccount(ctx context.Context, id int64) error {
 }
 
 func (s *VM2APIService) ResolveAccount(ctx context.Context, a *Account) (*VM2APIResolvedAccount, error) {
+	if s.resolveAccountOverride != nil && s.repo == nil {
+		return s.resolveAccountOverride(ctx, a)
+	}
+	enabled, err := s.FeatureEnabled(ctx)
+	if err != nil || !enabled {
+		return nil, ErrVM2APINotReady
+	}
 	if s.resolveAccountOverride != nil {
 		return s.resolveAccountOverride(ctx, a)
 	}
@@ -186,39 +198,16 @@ func (s *VM2APIService) Stop() {
 	s.mu.Unlock()
 }
 
+// 单个同步任务的预算要容得下“导入凭据 + 启动 VM”两次长调用（KVM 冷启动、首次拉镜像），
+// 租约再留出余量：任务还在跑时租约过期，别的实例会接手并发起第二次导入。
+const (
+	vm2apiJobTimeout = 15 * time.Minute
+	vm2apiWorkLease  = 20 * time.Minute
+)
+
 func (s *VM2APIService) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	worker := uuid.NewString()
-	tick := time.NewTicker(3 * time.Second)
-	defer tick.Stop()
-	for {
-		if err := s.repo.DiscoverAccounts(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("VM 托管任务发现失败")
-		}
-		for i := 0; i < 20 && ctx.Err() == nil; i++ {
-			work, err := s.repo.ClaimWork(ctx, worker, 2*time.Minute)
-			if err != nil || work == nil {
-				break
-			}
-			job, cancel := context.WithTimeout(ctx, 90*time.Second)
-			err = s.processWork(job, work)
-			cancel()
-			delay := 30 * time.Second
-			msg := ""
-			if err != nil {
-				msg = err.Error()
-				delay = time.Duration(min(work.Binding.Attempts+1, 20)) * 15 * time.Second
-			}
-			if err := s.repo.FinishWork(ctx, work.Lease, delay, msg); err != nil && ctx.Err() == nil {
-				slog.Warn("VM 托管任务结果保存失败")
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+	s.workerPool().run(ctx)
 }
 
 func (s *VM2APIService) current(ctx context.Context, w *VM2APIWork) (*VM2APIAccountState, error) {
@@ -237,7 +226,7 @@ func (s *VM2APIService) current(ctx context.Context, w *VM2APIWork) (*VM2APIAcco
 	if err != nil {
 		return nil, err
 	}
-	desired := VM2APIEffectiveDesiredState(state, connection)
+	desired := s.effectiveDesiredState(ctx, state, connection)
 	if state != nil && state.Account != nil && state.Account.GetExtraString("vm2api_connection_id") != w.Binding.ConnectionID {
 		desired = "deleted"
 	}
@@ -262,7 +251,7 @@ func (s *VM2APIService) processWork(ctx context.Context, w *VM2APIWork) error {
 	if c == nil {
 		return errors.New("vm2api 连接不存在")
 	}
-	client, err := newVM2APIClient(c, s.encryptor)
+	client, err := s.managementClient(c)
 	if err != nil {
 		return err
 	}
@@ -272,9 +261,14 @@ func (s *VM2APIService) processWork(ctx context.Context, w *VM2APIWork) error {
 	if !c.Enabled {
 		return errors.New("vm2api 连接已停用")
 	}
-	if err = client.validateTenant(ctx, c.TenantUserID); err != nil {
+	w.ReadinessLost = !vm2apiCanInspectReady(w.Binding, state.Account)
+	if err = client.ensureTenant(ctx, c.TenantUserID, false); err != nil {
 		return err
 	}
+	if vm2apiCanInspectReady(w.Binding, state.Account) {
+		return s.inspectReady(ctx, w, state.Account, c, client)
+	}
+	w.ReadinessLost = true
 	if err = s.prepareHandoff(ctx, w, state.Account); err != nil {
 		return err
 	}
@@ -283,4 +277,12 @@ func (s *VM2APIService) processWork(ctx context.Context, w *VM2APIWork) error {
 
 func vm2apiExport(a *Account) ([]byte, error) {
 	return json.Marshal(map[string]any{"name": a.Name, "platform": a.Platform, "type": a.Type, "credentials": a.Credentials})
+}
+
+// vm2apiJitter 给下次同步时间加最多 1/8 的随机延后，避免同一批账号总在同一时刻集中调用管理接口。
+func vm2apiJitter(delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return delay
+	}
+	return delay + rand.N(delay/8+1)
 }

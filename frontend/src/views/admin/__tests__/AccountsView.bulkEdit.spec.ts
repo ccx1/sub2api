@@ -301,7 +301,7 @@ describe('admin AccountsView bulk edit scope', () => {
     expect(getById).toHaveBeenCalledWith(1)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toEqual({
       mode: 'selected', accountIds: [1, 2], selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'],
-      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedPrismEligible: false
+      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false
     })
     wrapper.unmount()
   })

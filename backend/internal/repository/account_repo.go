@@ -2066,6 +2066,16 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 	if err != nil {
 		return err
 	}
+	// 独享账号的质检关系包含创建时间、优先级和模型限制指纹。
+	// 管理员保存账号资料时前端会回传原分组集合；集合未变化时直接保留
+	// 原绑定，避免无意义的删除重建把已入选账号标记为人工冲突。
+	if account, e := txClient.Account.Query().Where(dbaccount.IDEQ(accountID)).Only(ctx); e == nil &&
+		service.ExclusiveAccountSelected(&service.Account{Extra: account.Extra}) && sameGroupIDSet(existingGroupIDs, groupIDs) {
+		if tx != nil {
+			return tx.Commit()
+		}
+		return nil
+	}
 
 	// 绑定关系是整体删除重建的；仍保留的分组要沿用原有的模型限制，否则每次改分组都会把它清掉。
 	existingAllowedModels, err := loadAccountGroupAllowedModels(ctx, txClient, accountID)
@@ -2899,6 +2909,7 @@ func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedu
 }
 
 func (r *accountRepository) AutoPauseExpiredAccounts(ctx context.Context, now time.Time) (int64, error) {
+	// VM 启停由托管 worker 按有效期动态判断；不覆盖人工调度开关，续期后才能恢复。
 	rows, err := r.sql.QueryContext(ctx, `
 		UPDATE accounts
 		SET schedulable = FALSE,
@@ -2908,6 +2919,7 @@ func (r *accountRepository) AutoPauseExpiredAccounts(ctx context.Context, now ti
 			AND auto_pause_on_expired = TRUE
 			AND expires_at IS NOT NULL
 			AND expires_at <= $1
+			AND COALESCE(LOWER(BTRIM(extra->>'execution_mode')), 'local') <> 'vm2api'
 		RETURNING id
 	`, now)
 	if err != nil {

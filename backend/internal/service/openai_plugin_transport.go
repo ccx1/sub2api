@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 )
@@ -20,26 +21,35 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	if request != nil {
 		request = request.WithContext(WithRegionalEgressBypassForAccount(request.Context(), account))
 	}
-	ctx, release, err := s.beginCodexTicketBusinessHold(request.Context(), account)
-	if err != nil {
-		return nil, err
+	ctx := request.Context()
+	release := func() {}
+	if !openAICPSBypassed(ctx) || account.IsOpenAICPSCodexTicketEnabled() {
+		var err error
+		ctx, release, err = s.beginCodexTicketBusinessHold(ctx, account)
+		if err != nil {
+			return nil, err
+		}
 	}
 	request = request.WithContext(ctx)
 	defer func() { attachCodexTicketBusinessHold(response, err, release) }()
-	if err := s.applyOpenAIRequestTimezone(request, account); err != nil {
-		return nil, err
+	if !openAICPSBypassed(request.Context()) {
+		if err := s.applyOpenAIRequestTimezone(request, account); err != nil {
+			return nil, err
+		}
 	}
 	scope := codexRequestStrategyConnectionScope(request.Context())
 	if scope == "" {
 		scope = CodexRequestStrategyScopeDedicated
 	}
-	if policy, enabled := s.codexRequestStrategyPolicyForScope(request.Context(), scope); enabled {
+	if policy, enabled := s.codexRequestStrategyPolicyForScope(request.Context(), scope); enabled && !openAICPSBypassed(request.Context()) {
 		if err := ApplyCodexRequestHeaderPolicy(request.Header, policy, account); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.validateOpenAICodexTicketSend(request, account); err != nil {
-		return nil, err
+	if !openAICPSBypassed(request.Context()) || account.IsOpenAICPSCodexTicketEnabled() {
+		if err := s.validateOpenAICodexTicketSend(request, account); err != nil {
+			return nil, err
+		}
 	}
 	pluginHandled := false
 	request = request.WithContext(context.WithValue(request.Context(), openAIPluginHandledKey{}, &pluginHandled))
@@ -103,6 +113,9 @@ func (s *OpenAIGatewayService) applyOpenAIRequestTimezone(request *http.Request,
 		return nil
 	}
 	target := s.settingService.GetOpenAIRequestTimezone(request.Context())
+	if target == "" && s.settingService.IsOpenAIRequestTimezoneEnabled(request.Context()) {
+		target = account.OpenAIRequestTimezone()
+	}
 	policy, policyEnabled := s.codexRequestStrategyPolicyForScope(request.Context(), codexRequestStrategyConnectionScope(request.Context()))
 	if !account.UsesOpenAICodexProtocol() {
 		policyEnabled = false
@@ -149,6 +162,20 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 	account *Account,
 	useTLSFallback bool,
 ) (response *http.Response, err error) {
+	if account.IsOpenAICPSModeEnabled() && openAICPSBypassed(request.Context()) {
+		if s.openaiGatewayService == nil {
+			return nil, errors.New("CPS gateway service is unavailable")
+		}
+		return s.openaiGatewayService.sendOpenAICPS(request, account)
+	}
+	request, release, managed, err := s.prepareOpenAIAccountTestTicket(request, account)
+	if err != nil {
+		return nil, err
+	}
+	if managed {
+		defer func() { attachCodexTicketBusinessHold(response, err, release) }()
+		defer func() { s.openaiGatewayService.observeOpenAICodexTicketResponse(request, response) }()
+	}
 	request = withAccountRegionalEgress(request, account)
 	profile, err := resolveMode1TLSProfile(account)
 	if err != nil {
@@ -159,7 +186,8 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 			err = &randomProxyReportedTransportError{err}
 		}
 	}()
-	if s.pluginManager != nil && !IsNativeQualityProbe(request.Context()) {
+	bound := managed && s.openaiGatewayService.codexTicketRequestBound(request, account)
+	if s.pluginManager != nil && !IsNativeQualityProbe(request.Context()) && !bound {
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		if handled {
 			return response, err

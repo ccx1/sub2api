@@ -49,6 +49,12 @@ func (s *OpenAIGatewayService) resolveSelectedOpenAIProxy(ctx context.Context, a
 }
 
 func (s *OpenAIGatewayService) astraSchedulingUsesBorrowedProxy(ctx context.Context, account *Account, request astraSchedulingProxyRequest) bool {
+	if openAICPSUsesRawResponses(ctx, account) {
+		request.allowed = true
+	}
+	if !openAICPSAllowsRequestTickets(account) {
+		return false
+	}
 	if !request.allowed || request.model == "" || s == nil || s.cfg == nil || account == nil || !account.IsRandomProxy() || !account.IsOpenAIOAuthLike() || account.ParentAccountID != nil || account.Status != StatusActive {
 		return false
 	}
@@ -58,7 +64,11 @@ func (s *OpenAIGatewayService) astraSchedulingUsesBorrowedProxy(ctx context.Cont
 	if account.IsOpenAIPassthroughEnabled() || account.IsOpenAIAgentIdentity() || account.IsOpenAIPersonalAccessToken() || accountHasPrismBrowser(account) || account.IsExcelBPSEnabledForModel(request.model) {
 		return false
 	}
-	if resolveOpenAIAccountUpstreamModelForRequest(account, request.model, false) != "gpt-6-astra" {
+	model := request.model
+	if !account.IsOpenAICPSModeEnabled() {
+		model = resolveOpenAIAccountUpstreamModelForRequest(account, model, false)
+	}
+	if model != "gpt-6-astra" {
 		return false
 	}
 	settings := s.cfg.AstraRouting(ctx)

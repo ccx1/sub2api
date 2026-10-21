@@ -1,10 +1,16 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
 const { connections, sharedConnections } = vi.hoisted(() => ({ connections: vi.fn(), sharedConnections: vi.fn() }))
+const { getFeatureSettings } = vi.hoisted(() => ({ getFeatureSettings: vi.fn() }))
 vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections, sharedConnections } }))
+vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: getFeatureSettings }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 describe('execution selector', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getFeatureSettings.mockResolvedValue({ enabled: true })
+  })
   it('emits a complete selection and loads only enabled admin connections', async () => {
     connections.mockResolvedValue([{ id: 'conn', name: 'Docker', enabled: true }, { id: 'disabled', name: 'Disabled', enabled: false }])
     const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'inherit', connectionId: '' }, allowInherit: true } })
@@ -23,5 +29,36 @@ describe('execution selector', () => {
     expect(sharedConnections).toHaveBeenCalled()
     expect(wrapper.get('[role="alert"]').text()).toContain('Directory unavailable')
     expect(wrapper.get('[data-testid="execution-connection"]').text()).toContain('old')
+    expect(getFeatureSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('preserves the configured connection while VM is disabled and reloads after enabling', async () => {
+    getFeatureSettings.mockResolvedValue({ enabled: false })
+    connections.mockResolvedValue([{ id: 'conn', name: 'Docker', enabled: true }])
+    const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'vm2api', connectionId: 'conn' } } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="execution-connection"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('vm2api.featureDisabled')
+    expect((wrapper.get('[data-testid="execution-connection"]').element as HTMLSelectElement).value).toBe('conn')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    getFeatureSettings.mockResolvedValue({ enabled: true })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="execution-connection"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('Docker')
+    wrapper.unmount()
+  })
+  it('does not keep selectable stale connections after a failed refresh', async () => {
+    connections.mockResolvedValue([{ id: 'conn', name: 'Docker', enabled: true }])
+    const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'vm2api', connectionId: '' } } })
+    await flushPromises()
+    await wrapper.setProps({ modelValue: { mode: 'local', connectionId: '' } })
+    getFeatureSettings.mockRejectedValue(new Error('Settings unavailable'))
+    await wrapper.setProps({ modelValue: { mode: 'vm2api', connectionId: '' } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Settings unavailable')
+    expect(wrapper.get('[data-testid="execution-connection"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('Docker')
+    wrapper.unmount()
   })
 })

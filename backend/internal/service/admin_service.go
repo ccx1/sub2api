@@ -447,6 +447,9 @@ type CreateAccountInput struct {
 	// SkipMixedChannelCheck skips the mixed channel risk check when binding groups.
 	// This should only be set when the caller has explicitly confirmed the risk.
 	SkipMixedChannelCheck bool
+	// VM2APIIgnoreLocalProxy 供批量导入类入口使用：账号最终交给 VM 托管时，丢弃导入数据里附带的本地代理
+	// （固定代理、随机代理池、代理地区），而不是让这一条导入失败——VM 的出口由 vm2api 连接分配。
+	VM2APIIgnoreLocalProxy bool
 }
 
 // ShadowOptions is the input for CreateShadow.
@@ -728,6 +731,7 @@ var ErrRPMStatusUnavailable = infraerrors.New(http.StatusNotImplemented, "RPM_ST
 
 // adminServiceImpl implements AdminService
 type adminServiceImpl struct {
+	excelGrant           *OpenAIExcelOAuthService
 	cfg                  *config.Config
 	userRepo             UserRepository
 	groupRepo            GroupRepository
@@ -798,7 +802,7 @@ func NewAdminService(
 	compositeResolver *CompositeRouteResolver,
 	channelCacheInvalidator ChannelCacheInvalidator,
 ) AdminService {
-	return &adminServiceImpl{
+	svc := &adminServiceImpl{
 		cfg:                  cfg,
 		userRepo:             userRepo,
 		groupRepo:            groupRepo,
@@ -828,4 +832,8 @@ func NewAdminService(
 
 		channelCacheInvalidator: channelCacheInvalidator,
 	}
+	if gateway, ok := runtimeBlocker.(*OpenAIGatewayService); ok {
+		svc.excelGrant = gateway.excelGrant
+	}
+	return svc
 }

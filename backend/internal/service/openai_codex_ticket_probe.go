@@ -35,8 +35,9 @@ type openAICodexTicketProbeInput struct {
 	CookieCandidate *openAICodexTicketCookieCandidate
 	// ResponseID receives the completed response.id for optional request
 	// strategies that validate an HTTP continuation before opening WS.
-	ResponseID           *string
-	BusinessVerification bool
+	ResponseID              *string
+	ResponseFailureAccepted *bool
+	BusinessVerification    bool
 	// BusinessCredentialSnapshot freezes the credentials for a multi-round
 	// quality probe. It is never persisted and is replaced only between probe
 	// attempts, so a response cannot silently rotate the cookie used by later
@@ -65,6 +66,7 @@ func (s *OpenAIGatewayService) probeOpenAICodexTicket(ctx context.Context, in op
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, in.Timeout)
 	defer cancel()
+	attemptCtx = WithCodexTicketProbeRequest(attemptCtx)
 	// B2：让 builder 回填本次是否使用了 origin，用于把可达性结果记入熔断器。
 	originUsed := false
 	if in.OriginUsed == nil {
@@ -138,6 +140,15 @@ func (s *OpenAIGatewayService) probeOpenAICodexTicket(ctx context.Context, in op
 		return "", resp.StatusCode, &codexTicketProbeResponseError{reason: "response_incomplete"}
 	}
 	if err := readOpenAICodexTicketProbeResponseWithDiagnostic(resp.Body, in.Model, diagnostic); err != nil {
+		var protocolErr *codexTicketProbeResponseError
+		if in.Config != nil && errors.As(err, &protocolErr) && config.CodexTicketAcceptHeaderOnResponseFailure(*in.Config) {
+			if state := extractOpenAICodexTurnState(originalHeaders); state != "" {
+				if in.ResponseFailureAccepted != nil {
+					*in.ResponseFailureAccepted = true
+				}
+				return state, resp.StatusCode, nil
+			}
+		}
 		return "", resp.StatusCode, err
 	}
 	// 模型名匹配通过后，再按配置的严格度否决带 Safety Buffering 标记的链路：

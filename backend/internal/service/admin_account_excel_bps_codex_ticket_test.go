@@ -26,7 +26,8 @@ func TestExcelBPSAllModelsDisablesCodexTicketAndAllowsManualReenable(t *testing.
 			current, err := repo.GetByID(ctx, account.ID)
 			require.NoError(t, err)
 			require.Equal(t, false, current.Extra[OpenAICodexTicketEnabledExtraKey])
-			require.True(t, ExcelBPSBlocksCodexTicket(current))
+			require.False(t, ExcelBPSBlocksCodexTicket(current), "待独立授权时原生路由保持可用")
+			require.Equal(t, true, current.Extra[ExcelBPSAuthorizationPendingKey])
 
 			// 关闭 BPS 不自动恢复打票。
 			if operation == "update" {

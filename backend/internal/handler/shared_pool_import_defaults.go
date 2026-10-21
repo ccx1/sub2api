@@ -13,14 +13,15 @@ type sharedAccountImportSettings interface {
 
 // 只公开共享池允许继承的配置，代理和分组仍由共享池自己的规则决定。
 type sharedAccountImportDefaults struct {
-	ExecutionMode       string                  `json:"execution_mode"`
-	VM2APIConnectionID  string                  `json:"vm2api_connection_id,omitempty"`
-	ProtectionEnabled   bool                    `json:"protection_enabled"`
-	CodexTicketEnabled  bool                    `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled     bool                    `json:"excel_bps_enabled"`
-	ExcelBPSOptions     service.ExcelBPSOptions `json:"excel_bps_options"`
-	PrismBrowserEnabled bool                    `json:"prism_browser_enabled"`
-	PrismBrowserModels  []string                `json:"prism_browser_models"`
+	ExecutionMode         string                  `json:"execution_mode"`
+	VM2APIConnectionID    string                  `json:"vm2api_connection_id,omitempty"`
+	OpenAIRequestTimezone string                  `json:"openai_request_timezone,omitempty"`
+	ProtectionEnabled     bool                    `json:"protection_enabled"`
+	CodexTicketEnabled    bool                    `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled       bool                    `json:"excel_bps_enabled"`
+	ExcelBPSOptions       service.ExcelBPSOptions `json:"excel_bps_options"`
+	PrismBrowserEnabled   bool                    `json:"prism_browser_enabled"`
+	PrismBrowserModels    []string                `json:"prism_browser_models"`
 }
 
 type sharedAccountCreateRequest struct {
@@ -43,8 +44,9 @@ func (h *SharedPoolHandler) accountImportDefaults(ctx context.Context) (*sharedA
 		ExecutionMode: settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID,
 		ProtectionEnabled: settings.ProtectionEnabled, CodexTicketEnabled: settings.CodexTicketEnabled,
 		ExcelBPSEnabled: settings.ExcelBPSEnabled, ExcelBPSOptions: sharedImportExcelBPSOptions(settings.ExcelBPSOptions),
-		PrismBrowserEnabled: settings.Extra["openai_prism_browser"] == true,
-		PrismBrowserModels:  sharedImportPrismModels(settings.Extra),
+		PrismBrowserEnabled:   settings.Extra["openai_prism_browser"] == true,
+		PrismBrowserModels:    sharedImportPrismModels(settings.Extra),
+		OpenAIRequestTimezone: sharedImportTimezone(settings.Extra),
 	}, nil
 }
 
@@ -62,7 +64,7 @@ func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, def
 		input.VM2APIConnectionID = choices.VM2APIConnectionID
 	}
 	localExplicit := (input.ExcelBPSEnabled != nil && *input.ExcelBPSEnabled) || (input.PrismBrowserEnabled != nil && *input.PrismBrowserEnabled)
-	eligible := service.VM2APIAccountEligible(&service.Account{Platform: input.Platform, Type: input.Type})
+	eligible := service.VM2APIAccountEligible(&service.Account{Platform: input.Platform, Type: input.Type, Credentials: input.Credentials})
 	if input.ExecutionMode == nil && defaults != nil && !localExplicit && eligible {
 		input.ExecutionMode = new(defaults.ExecutionMode)
 	}
@@ -78,6 +80,9 @@ func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, def
 	}
 	if input.ExecutionMode != nil && *input.ExecutionMode == service.AccountExecutionModeLocal {
 		input.VM2APIConnectionID = nil
+	}
+	if input.Platform == service.PlatformOpenAI && input.OpenAIRequestTimezone == nil && defaults != nil && defaults.OpenAIRequestTimezone != "" {
+		input.OpenAIRequestTimezone = new(defaults.OpenAIRequestTimezone)
 	}
 	if choices.ProtectionEnabled != nil {
 		input.ProtectionEnabled = *choices.ProtectionEnabled

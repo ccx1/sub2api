@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
 	"strings"
 	"time"
 
@@ -77,15 +76,13 @@ func (s *QualityJudgeService) Judge(ctx context.Context, testedAccount int64, cf
 		result.Reason = "judge_accounts_unavailable"
 		return result
 	}
-	sort.SliceStable(accounts, func(i, j int) bool { return accounts[i].Priority < accounts[j].Priority })
+	accounts = qualityJudgeCandidates(accounts, testedAccount, judge)
 	prompt := qualityJudgePrompt(cfg, answer)
 	result.Reason = "judge_no_available_account"
-	attempts := 0
 	for i := range accounts {
 		account := &accounts[i]
-		// The tested account must not grade its own response, even in the same group.
-		if account.ID == testedAccount || !account.IsSchedulable() || !account.IsModelSupportedInGroup(&judge.GroupID, judge.ModelID) {
-			continue
+		if ctx.Err() != nil {
+			break
 		}
 		slot, err := s.slots.AcquireAccountSlot(ctx, account.ID, account.Concurrency)
 		if err != nil {
@@ -95,12 +92,14 @@ func (s *QualityJudgeService) Judge(ctx context.Context, testedAccount int64, cf
 		if slot == nil || !slot.Acquired {
 			continue
 		}
-		attempts++
 		output, requestErr := func() (string, error) {
 			if slot.ReleaseFunc != nil {
 				defer slot.ReleaseFunc()
 			}
-			return s.request(ctx, account.ID, judge.ModelID, prompt)
+			// 为其它线路保留重试时间，总时限仍由外层控制。
+			attemptCtx, cancelAttempt := context.WithTimeout(ctx, 30*time.Second)
+			defer cancelAttempt()
+			return s.request(attemptCtx, account.ID, judge.ModelID, prompt)
 		}()
 		result.AccountID = account.ID
 		if requestErr != nil {
@@ -115,7 +114,7 @@ func (s *QualityJudgeService) Judge(ctx context.Context, testedAccount int64, cf
 			}
 			result.Reason = "judge_invalid_response"
 		}
-		if attempts >= 3 || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			break
 		}
 	}

@@ -55,12 +55,12 @@ func (r *BatchImageModelPricingResolver) BatchImageUnitPrice(ctx context.Context
 }
 
 type BatchImageSettlementService struct {
-	Repo            BatchImageRepository
-	BillingRepo     UsageBillingRepository
-	UsageLogRepo    UsageLogRepository
-	Pricing         BatchImagePricingResolver
-	AuthCache       APIKeyAuthCacheInvalidator
-	Config          *config.Config
+	Repo         BatchImageRepository
+	BillingRepo  UsageBillingRepository
+	UsageLogRepo UsageLogRepository
+	Pricing      BatchImagePricingResolver
+	AuthCache    APIKeyAuthCacheInvalidator
+	Config       *config.Config
 }
 
 type BatchImageSettlementResult struct {
@@ -207,8 +207,11 @@ func (s *BatchImageSettlementService) applyExclusiveBilling(ctx context.Context,
 		Model:              job.Model,
 		BillingType:        BillingTypeBalance,
 		ImageCount:         job.SuccessCount,
-		APIKeyQuotaCost:    actualCost,
+		APIKeyQuotaCost:    0,
 		RequestPayloadHash: manifestHash,
+	}
+	if job.APIKeyQuotaEnabled {
+		cmd.APIKeyQuotaCost = actualCost
 	}
 	if job.APIKeyRateLimitEnabled {
 		cmd.APIKeyRateLimitCost = actualCost

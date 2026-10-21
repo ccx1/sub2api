@@ -71,12 +71,13 @@ type claudeResetTokens interface {
 }
 
 type ClaudeResetCreditService struct {
-	accounts claudeResetAccounts
-	tokens   claudeResetTokens
-	proxies  ProxyRepository
-	settings *SettingService
-	do       func(*http.Request, string) (*http.Response, error)
-	now      func() time.Time
+	accounts      claudeResetAccounts
+	tokens        claudeResetTokens
+	proxies       ProxyRepository
+	settings      *SettingService
+	vm2apiService *VM2APIService
+	do            func(*http.Request, string) (*http.Response, error)
+	now           func() time.Time
 
 	// Redemption only; both are mandatory and never fail open.
 	idempotency *IdempotencyCoordinator
@@ -165,6 +166,13 @@ func (s *ClaudeResetCreditService) headers(ctx context.Context, req *http.Reques
 }
 
 func (s *ClaudeResetCreditService) query(ctx context.Context, id int64) (*ClaudeResetCredits, error) {
+	account, err := s.accounts.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if account != nil && account.IsVM2APIExecution() {
+		return s.vm2apiService.QueryClaudeResetCredits(ctx, account)
+	}
 	_, token, proxy, err := s.account(ctx, id)
 	if err != nil {
 		return nil, err

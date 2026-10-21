@@ -3,10 +3,12 @@ package service
 import "context"
 
 type VM2APIAccountStatus struct {
-	VMID string `json:"vm_id"`
-	DesiredState string `json:"desired_state"`
-	ObservedState string `json:"observed_state"`
-	LastError string `json:"last_error"`
+	VMID          string           `json:"vm_id"`
+	DesiredState  string           `json:"desired_state"`
+	ObservedState string           `json:"observed_state"`
+	LastError     string           `json:"last_error"`
+	SyncStatus    string           `json:"sync_status,omitempty"`
+	SyncError     *VM2APISyncError `json:"sync_error,omitempty"`
 }
 
 func (s *SharedPoolService) sharedVM2APIStatus(ctx context.Context, a *Account, view *SharedPoolAccountView) error {
@@ -21,8 +23,9 @@ func (s *SharedPoolService) sharedVM2APIStatus(ctx context.Context, a *Account, 
 			return err
 		}
 		if binding != nil {
+			syncStatus, diagnostic, message := binding.syncStatus()
 			view.VM2API = &VM2APIAccountStatus{VMID: binding.VMID, DesiredState: binding.DesiredState,
-				ObservedState: binding.ObservedState, LastError: binding.LastError}
+				ObservedState: binding.ObservedState, LastError: message, SyncStatus: syncStatus, SyncError: diagnostic}
 		}
 	}
 	view.VM2APIState, view.VM2APIVMID = view.VM2API.ObservedState, view.VM2API.VMID
@@ -48,6 +51,10 @@ func (s *SharedPoolService) VM2APIConnections(ctx context.Context) ([]VM2APIConn
 	runtime := s.vm2apiRuntime()
 	if runtime == nil {
 		return out, nil
+	}
+	enabled, err := runtime.FeatureEnabled(ctx)
+	if err != nil || !enabled {
+		return out, err
 	}
 	connections, err := runtime.ListConnections(ctx)
 	if err != nil {

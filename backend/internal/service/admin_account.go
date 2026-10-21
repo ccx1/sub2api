@@ -101,9 +101,10 @@ var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	// A retry identity belongs to the operation that created one copy, not to later copies.
 	duplicateAccountOperationIDExtraKey: {},
 	// External sync identity belongs to one local account only.
-	"crs_account_id": {},
-	"crs_kind":       {},
-	"crs_synced_at":  {},
+	OpenAICPSCookieStateExtraKey: {},
+	"crs_account_id":             {},
+	"crs_kind":                   {},
+	"crs_synced_at":              {},
 	// Local quota usage and derived window timestamps must start fresh.
 	"quota_used":            {},
 	"quota_daily_used":      {},
@@ -337,7 +338,7 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
-	if err := NormalizeOpenCodeGoProtocolRulesCredentials(input.Credentials); err != nil {
+	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
 	duplicate, err := buildAccountForCreate(input, accountExtra)
@@ -396,6 +397,9 @@ func normalizeOpenAILongContextBillingExtra(platform string, extra map[string]an
 	if err := ValidateOpenAILongContextBillingExtra(platform, extra); err != nil {
 		return nil, err
 	}
+	if err := ValidateOpenAIRequestTimezoneExtra(platform, extra); err != nil {
+		return nil, err
+	}
 
 	normalized := maps.Clone(extra)
 	if normalized == nil {
@@ -428,8 +432,15 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, input *Updat
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
 	accountExtra = preserveVM2APIManagedExtra(accountExtra, nil)
+	if err := ValidateOpenAIRequestTimezoneExtra(input.Platform, accountExtra); err != nil {
+		return nil, err
+	}
+	DropOpenAICPSCookieExtra(accountExtra)
 	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
+	}
+	if err := NormalizeOpenAICPSExtra(accountExtra); err != nil {
+		return nil, err
 	}
 	if err := ValidateProxyRegionExtra(accountExtra); err != nil {
 		return nil, err
@@ -473,6 +484,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Schedulable: true,
 	}
 	if err := ValidateAccountExecutionPolicy(account); err != nil {
+		return nil, err
+	}
+	if err := ValidateOpenAICPSAccount(account); err != nil {
 		return nil, err
 	}
 	if input.ProbeEnabled != nil && *input.ProbeEnabled {
@@ -530,6 +544,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err != nil {
 		return nil, err
 	}
+	dropVM2APILocalProxy(input)
 	if err := ValidateObserverGroupBindings(ctx, input.GroupIDs); err != nil {
 		return nil, err
 	}
@@ -576,7 +591,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
-	if err := NormalizeOpenCodeGoProtocolRulesCredentials(input.Credentials); err != nil {
+	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
 	// Never persist ephemeral SSO/password secrets after OAuth conversion.
@@ -596,6 +611,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		return nil, err
 	}
 	if err := s.validateExcelBPS403GroupSettings(ctx, account); err != nil {
+		return nil, err
+	}
+	if err := s.prepareExcelGrantActivation(ctx, account); err != nil {
 		return nil, err
 	}
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
@@ -659,6 +677,7 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	DropOpenAICPSCookieExtra(input.Extra)
 	ctx = WithAccountProxyRegionWrite(ctx, input.Extra)
 	if err := ValidateGroupAllowedModels(input.GroupAllowedModels); err != nil {
 		return nil, err
@@ -780,7 +799,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err := NormalizeHeaderOverrideCredentials(account.Credentials); err != nil {
 			return nil, err
 		}
-		if err := NormalizeOpenCodeGoProtocolRulesCredentials(account.Credentials); err != nil {
+		if err := NormalizeProtocolRulesCredentials(account.Credentials); err != nil {
 			return nil, err
 		}
 		// Strip SSO/password residue that must never sit next to OAuth tokens.
@@ -1011,7 +1030,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err := validateVM2APIExecutionChange(ctx, s.settingService.VM2APIService(), &previousExecution, account); err != nil {
 		return nil, err
 	}
+	if err := ValidateOpenAICPSAccount(account); err != nil {
+		return nil, err
+	}
 	writeCtx := WithCodexTicketProxyWrite(ctx, input.Extra)
+	if err := s.prepareExcelGrantActivation(ctx, account); err != nil {
+		return nil, err
+	}
 	if err := s.validateExcelBPS403GroupSettings(ctx, account); err != nil {
 		return nil, err
 	}
@@ -1081,13 +1106,54 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	if updated != nil && updated.IsVM2APIExecution() && vm2apiAccountExpiryChanged(&previousExecution, updated) {
+		// 有效期更新已经提交成功；这里仅把 VM 绑定的下一次检查提前，
+		// 远端停止/恢复仍由 worker 按 generation 和租约执行。
+		if runtime := s.settingService.VM2APIService(); runtime != nil {
+			if err := runtime.ReconcileAccount(ctx, updated.ID); err != nil {
+				slog.Warn("vm2api_account_expiry_reconcile_failed", "account_id", updated.ID, "error", err)
+			}
+		}
+	}
 	return updated, nil
+}
+
+func vm2apiAccountExpiryChanged(previous, current *Account) bool {
+	if previous == nil || current == nil {
+		return false
+	}
+	if previous.AutoPauseOnExpired != current.AutoPauseOnExpired {
+		return true
+	}
+	if previous.ExpiresAt == nil || current.ExpiresAt == nil {
+		return previous.ExpiresAt != nil || current.ExpiresAt != nil
+	}
+	return !previous.ExpiresAt.Equal(*current.ExpiresAt)
 }
 
 // UpdateAccountExtra 仅对 Extra JSONB 做 key 级合并，避免覆盖其它运行态键
 // （如 model_rate_limits / passive_usage_* 等）。
 func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
+	if _, requested := updates[openAIRequestTimezoneExtraKey]; requested {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := ValidateOpenAIRequestTimezoneExtra(account.Platform, updates); err != nil {
+			return err
+		}
+	}
+	DropOpenAICPSCookieExtra(updates)
 	ctx = WithAccountProxyRegionWrite(ctx, updates)
+	if hasAccountImportExtra(updates, []string{OpenAICPSEnabledExtraKey, OpenAICPSTicketEnabledExtraKey, OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey, excelBPSExtraKey, PrismBrowserEnabledKey}) {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := validateOpenAICPSAccountPatch(account, updates, nil); err != nil {
+			return err
+		}
+	}
 	if hasAccountImportExtra(updates, PrismBrowserExtraKeys()) {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
@@ -1195,6 +1261,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if len(updates) == 0 {
 		return nil
 	}
+	if err := s.prepareExcelGrantExtraPatch(ctx, id, updates); err != nil {
+		return err
+	}
 	return s.accountRepo.UpdateExtra(ctx, id, updates)
 }
 
@@ -1202,7 +1271,11 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
 	input.Extra = preserveVM2APIManagedExtra(input.Extra, nil)
+	DropOpenAICPSCookieExtra(input.Extra)
 	ctx = WithAccountProxyRegionWrite(ctx, input.Extra)
+	if err := NormalizeOpenAICPSExtra(input.Extra); err != nil {
+		return nil, err
+	}
 	routingUpdates := maps.Clone(input.Extra)
 	if err := ValidateRandomProxyPoolExtra(input.Extra); err != nil {
 		return nil, err
@@ -1277,6 +1350,18 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 	openAISettings, err := normalizeBulkOpenAISettings(input)
+	if _, requested := input.Extra[openAIRequestTimezoneExtraKey]; requested {
+		// 筛选目标已展开，校验完整集合而非第一页。
+		for _, target := range input.AccountIDs {
+			account, loadErr := s.accountRepo.GetByID(ctx, target)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			if err := ValidateOpenAIRequestTimezoneExtra(account.Platform, input.Extra); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1285,7 +1370,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) {
+	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) || hasAccountImportExtra(input.Extra, accountImportCPSKeys) || hasAccountImportExtra(input.Extra, accountImportCPSProfileKeys) {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1296,6 +1381,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	for _, account := range cachedTargets {
 		if account != nil {
 			targetsByID[account.ID] = account
+			if err := validateOpenAICPSAccountPatch(account, input.Extra, input.Credentials); err != nil {
+				return nil, err
+			}
 			if hasRandomProxyGroupUpdates(routingUpdates) {
 				if err := s.validateRandomProxyGroupUpdate(ctx, account, routingUpdates); err != nil {
 					return nil, err
@@ -1424,7 +1512,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
-	if err := NormalizeOpenCodeGoProtocolRulesCredentials(input.Credentials); err != nil {
+	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
 	// Bulk may mix platforms; always drop ephemeral SSO/password keys (cookie
@@ -1499,8 +1587,18 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	// Run bulk update for column/jsonb fields first.
-	if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
+	grantPending, err := s.prepareExcelGrantBulk(ctx, input.AccountIDs, repoUpdates, targetsByID)
+	if err != nil {
 		return nil, err
+	}
+	if grantPending == nil {
+		if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.applyExcelGrantBulk(ctx, input.AccountIDs, repoUpdates, grantPending); err != nil {
+			return nil, err
+		}
 	}
 
 	// 将 proxy 变更传播到每个目标账号的 spark 影子账号

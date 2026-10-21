@@ -597,6 +597,9 @@ func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlockedContext(ctx c
 	if s == nil {
 		return false
 	}
+	if s.isExcelBPSModelCoolingDown(account, requestedModel) {
+		return true
+	}
 	if s.isExcelBPSCoolingDownContext(ctx, account, requestedModel) {
 		return true
 	}

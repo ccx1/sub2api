@@ -44,6 +44,7 @@ func (s *GatewayService) forwardVM2APIClaude(ctx context.Context, c *gin.Context
 	defer release()
 	resp, err := s.vm2api.forwardInference(upstreamCtx, account, "/v1/messages", input.Body, headers)
 	if err != nil {
+		s.coolDownVM2APIUnreachable(ctx, account, err)
 		return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{})
 	}
 	defer resp.Body.Close()

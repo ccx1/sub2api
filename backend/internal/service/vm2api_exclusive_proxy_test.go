@@ -30,10 +30,13 @@ func TestVM2APIExclusiveBusinessAndQualityIncludePlatformProxy(t *testing.T) {
 	require.True(t, qualityAdmissionExclusiveLatest(ctx, r, base.account))
 	require.ErrorIs(t, ValidateExclusiveAstraDonor(ctx, r, base.account), ErrAstraDonorUnavailable)
 	base.account.Extra[AccountExecutionModeExtraKey] = "local"
+	// 切回本地时调度镜像由触发器降级；这里模拟残留 VM 已确认停止，只验证本地代理权益要求。
+	base.account.Extra[VM2APIStateExtraKey] = "stopped"
 	denied, reason = exclusiveBusinessAdmission(ctx, base.account, r)
 	require.True(t, denied)
 	require.Equal(t, "exclusive_proxy_required", reason)
 	base.account.Extra[AccountExecutionModeExtraKey] = "vm2api"
+	base.account.Extra[VM2APIStateExtraKey] = "ready"
 	state.Active = false
 	denied, _ = exclusiveBusinessAdmission(ctx, base.account, r)
 	require.True(t, denied, "VM 不能绕过撤销或到期权益")

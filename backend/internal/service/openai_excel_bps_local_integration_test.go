@@ -27,6 +27,9 @@ func TestExcelBPSAdminProbeRespectsModelSelection(t *testing.T) {
 				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"probe\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
 			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(wire))}}
 			account := excelAccount()
+			if tc.host == "chatgpt.com" {
+				delete(account.Credentials, "client_id")
+			}
 			account.Extra["openai_excel_bps_models"] = []string{tc.selected}
 			account.Credentials["model_mapping"] = map[string]any{"alias": "gpt-6-astra"}
 			gateway := openAIClientToolsTestService(upstream)

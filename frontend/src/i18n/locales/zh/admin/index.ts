@@ -1,4 +1,5 @@
 import requestCapture from './requestCapture'
+import groupCacheTest from './groupCacheTest'
 import overview from './overview'
 import channels from './channels'
 import accounts from './accounts'
@@ -12,6 +13,7 @@ import astraGateway from './astraGateway'
 
 export default {
   ...requestCapture,
+  ...groupCacheTest,
   ...overview,
   ...channels,
   ...accounts,

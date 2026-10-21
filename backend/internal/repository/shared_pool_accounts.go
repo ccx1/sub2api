@@ -21,10 +21,10 @@ func NewSharedPoolRepository(client *dbent.Client, db *sql.DB, cache service.Sch
 
 func (r *sharedPoolRepository) GetSharedAccount(ctx context.Context, ownerID, id int64) (*service.SharedPoolAccountRecord, error) {
 	var item service.SharedPoolAccountRecord
-	err := r.db.QueryRowContext(ctx, `SELECT s.account_id,s.owner_user_id,u.email,s.enabled,s.admin_disabled,s.assigned
+	err := r.db.QueryRowContext(ctx, `SELECT s.account_id,s.owner_user_id,u.email,s.enabled,s.admin_disabled,s.assigned,COALESCE(s.upstream_identity,'')='',COALESCE(s.upstream_identity_source,'')
         FROM shared_pool_accounts s JOIN accounts a ON a.id=s.account_id JOIN users u ON u.id=s.owner_user_id
         WHERE s.account_id=$1 AND ($2=0 OR s.owner_user_id=$2) AND a.deleted_at IS NULL`, id, ownerID).
-		Scan(&item.AccountID, &item.OwnerUserID, &item.OwnerEmail, &item.Enabled, &item.AdminDisabled, &item.Assigned)
+		Scan(&item.AccountID, &item.OwnerUserID, &item.OwnerEmail, &item.Enabled, &item.AdminDisabled, &item.Assigned, &item.IdentityRequired, &item.IdentitySource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrSharedPoolAccountNotFound
 	}
@@ -43,7 +43,7 @@ func (r *sharedPoolRepository) ListSharedAccounts(ctx context.Context, ownerID i
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT s.account_id,s.owner_user_id,u.email,s.enabled,s.admin_disabled
+	rows, err := r.db.QueryContext(ctx, `SELECT s.account_id,s.owner_user_id,u.email,s.enabled,s.admin_disabled,COALESCE(s.upstream_identity,'')='',COALESCE(s.upstream_identity_source,'')
         FROM shared_pool_accounts s JOIN accounts a ON a.id=s.account_id JOIN users u ON u.id=s.owner_user_id
         WHERE ($1=0 OR s.owner_user_id=$1) AND a.deleted_at IS NULL AND ($4='' OR a.name ILIKE '%'||$4||'%' OR u.email ILIKE '%'||$4||'%')`+identityFilter+`
         ORDER BY s.account_id DESC LIMIT $2 OFFSET $3`, ownerID, size, (int64(page)-1)*int64(size), search)
@@ -54,7 +54,7 @@ func (r *sharedPoolRepository) ListSharedAccounts(ctx context.Context, ownerID i
 	items := make([]service.SharedPoolAccountRecord, 0)
 	for rows.Next() {
 		var item service.SharedPoolAccountRecord
-		if err = rows.Scan(&item.AccountID, &item.OwnerUserID, &item.OwnerEmail, &item.Enabled, &item.AdminDisabled); err != nil {
+		if err = rows.Scan(&item.AccountID, &item.OwnerUserID, &item.OwnerEmail, &item.Enabled, &item.AdminDisabled, &item.IdentityRequired, &item.IdentitySource); err != nil {
 			return nil, 0, err
 		}
 		items = append(items, item)

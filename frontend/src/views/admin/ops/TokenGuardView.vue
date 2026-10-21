@@ -103,7 +103,7 @@
                 </div>
               </div>
 
-              <div class="settings-actions"><span>{{ dirty ? t('tokenGuard.unsaved') : t('tokenGuard.saved') }}</span><button class="btn btn-primary" :disabled="saving || !dirty">{{ t(saving ? 'qualityOps.saving' : 'tokenGuard.save') }}</button></div>
+              <div class="settings-actions"><span>{{ dirty ? t('tokenGuard.unsaved') : t('tokenGuard.saved') }}</span><button class="btn btn-primary" :disabled="saving || credentialLoginBusy || !dirty">{{ t(saving ? 'qualityOps.saving' : 'tokenGuard.save') }}</button></div>
             </fieldset>
           </form>
         </section>
@@ -162,8 +162,27 @@
           </header>
 
           <div class="creds-modal-body">
+            <p class="field-hint">{{ t('tokenGuard.loginHint') }}</p>
+            <p v-if="dirty" class="field-hint" data-testid="credential-login-save-hint">{{ t('tokenGuard.loginSaveFirst') }}</p>
+            <p v-if="credNotice" role="status" class="success-banner">{{ credNotice }}</p>
+            <section v-if="credentialLoginBusy || loginResults.length || loginError" class="creds-login-status" aria-live="polite">
+              <div class="creds-login-heading">
+                <p data-testid="credential-login-progress">{{ t('tokenGuard.loginProgress', { ...loginProgress }) }}</p>
+                <button v-if="credentialLoginBusy" type="button" class="link-btn" data-testid="cancel-credential-login" :disabled="loginCanceling || loginStopRequested" @click="cancelCredentialLogin">
+                  {{ t(loginCanceling || loginStopRequested ? 'tokenGuard.runCanceling' : 'common.cancel') }}
+                </button>
+              </div>
+              <p v-if="loginEmail" class="field-hint">{{ t('tokenGuard.loginWorking', { email: loginEmail }) }}</p>
+              <p v-if="loginError" role="alert" class="creds-inline-error">{{ loginError }}</p>
+              <p v-if="loginNotice" role="status" class="field-hint">{{ loginNotice }}</p>
+              <ul class="creds-login-results">
+                <li v-for="result in loginResults" :key="result.email" :class="{ 'creds-inline-error': result.status === 'failed' }">
+                  <strong>{{ result.email }}</strong><span>{{ result.message }}</span>
+                </li>
+              </ul>
+            </section>
             <!-- 新增单条 -->
-            <div class="creds-add">
+            <fieldset class="creds-add" :disabled="saving || credentialLoginBusy">
               <div class="creds-add-grid">
                 <input v-model.trim="newCred.email" class="input" :placeholder="t('tokenGuard.email')" @keyup.enter="addCredential" />
                 <input v-model.trim="newCred.password" class="input" :placeholder="t('tokenGuard.password')" @keyup.enter="addCredential" />
@@ -173,11 +192,12 @@
               </div>
               <p v-if="credError" class="creds-inline-error">{{ credError }}</p>
               <p class="field-hint">{{ t('tokenGuard.addFormatHint') }}</p>
-            </div>
+            </fieldset>
 
             <!-- 批量导入 -->
             <details class="creds-import">
               <summary><Icon name="upload" size="sm" />{{ t('tokenGuard.bulkImport') }}</summary>
+              <fieldset :disabled="saving || credentialLoginBusy">
               <textarea v-model="importText" rows="5" class="input w-full font-mono text-xs" :placeholder="t('tokenGuard.importPlaceholder')"></textarea>
               <div class="creds-import-actions">
                 <label class="file-btn">
@@ -187,6 +207,7 @@
                 <button type="button" class="btn btn-secondary" @click="applyImport">{{ t('tokenGuard.importApply') }}</button>
               </div>
               <p class="field-hint">{{ t('tokenGuard.importHint') }}</p>
+              </fieldset>
             </details>
 
             <!-- 列表 -->
@@ -198,22 +219,23 @@
                   <th>{{ t('tokenGuard.mfaSecret') }}</th>
                   <th>{{ t('tokenGuard.expiresAt') }}</th>
                   <th>{{ t('tokenGuard.credStatus') }}</th>
-                  <th></th>
+                  <th>{{ t('tokenGuard.actions') }}</th>
                 </tr></thead>
                 <tbody>
                   <tr v-for="(cred, index) in credentials" :key="index" :class="{ 'row-inactive': !isCredActive(cred) }">
                     <td><strong :title="cred.email">{{ cred.email }}</strong></td>
                     <td class="mono">{{ cred.mfa_secret ? '••••' + cred.mfa_secret.slice(-4) : '-' }}</td>
                     <td>
-                      <input :value="toDatetimeLocal(cred.expires_at)" type="datetime-local" class="input input-sm" @input="setExpiry(index, ($event.target as HTMLInputElement).value)" />
-                      <button v-if="cred.expires_at" type="button" class="link-btn ml-1" @click="setExpiry(index, '')">{{ t('tokenGuard.clearExpiry') }}</button>
+                      <input :value="toDatetimeLocal(cred.expires_at)" type="datetime-local" class="input input-sm" :disabled="saving || credentialLoginBusy" @input="setExpiry(index, ($event.target as HTMLInputElement).value)" />
+                      <button v-if="cred.expires_at" type="button" class="link-btn ml-1" :disabled="saving || credentialLoginBusy" @click="setExpiry(index, '')">{{ t('tokenGuard.clearExpiry') }}</button>
                     </td>
                     <td>
                       <span class="failure-badge" :class="credBadgeClass(cred)">{{ credStatusLabel(cred) }}</span>
                     </td>
                     <td class="creds-row-actions">
-                      <button type="button" class="link-btn" @click="toggleCredential(index)">{{ t(cred.disabled ? 'tokenGuard.enable' : 'tokenGuard.disable') }}</button>
-                      <button type="button" class="link-btn danger" @click="removeCredential(index)"><Icon name="trash" size="sm" /></button>
+                      <button type="button" class="link-btn" data-testid="credential-login" :disabled="dirty || saving || credentialLoginBusy || !isCredActive(cred)" :title="dirty ? t('tokenGuard.loginSaveFirst') : !isCredActive(cred) ? credStatusLabel(cred) : t('tokenGuard.loginHint')" @click="loginCredential(cred)">{{ t(credentialLoginBusy && loginEmail === cred.email ? 'tokenGuard.loginBusy' : 'tokenGuard.login') }}</button>
+                      <button type="button" class="link-btn" :disabled="saving || credentialLoginBusy" @click="toggleCredential(index)">{{ t(cred.disabled ? 'tokenGuard.enable' : 'tokenGuard.disable') }}</button>
+                      <button type="button" class="link-btn danger" :disabled="saving || credentialLoginBusy" :aria-label="t('common.delete')" @click="removeCredential(index)"><Icon name="trash" size="sm" /></button>
                     </td>
                   </tr>
                 </tbody>
@@ -223,7 +245,9 @@
 
           <footer class="creds-modal-foot">
             <span class="creds-foot-note">{{ t('tokenGuard.credentialsCount', { total: credentials.length, active: activeCredentialCount }) }}</span>
-            <div class="flex gap-2">
+            <div class="creds-foot-actions">
+              <button v-if="dirty" type="button" class="btn btn-primary" data-testid="save-credential-config" :disabled="saving || credentialLoginBusy" @click="save">{{ t(saving ? 'qualityOps.saving' : 'tokenGuard.save') }}</button>
+              <button type="button" class="btn btn-primary" data-testid="credential-login-all" :disabled="dirty || saving || credentialLoginBusy || !activeCredentialCount" :title="dirty ? t('tokenGuard.loginSaveFirst') : t('tokenGuard.loginHint')" @click="loginAllCredentials">{{ t('tokenGuard.loginAll') }}</button>
               <button class="btn btn-secondary" @click="closeCredsModal">{{ t('tokenGuard.close') }}</button>
             </div>
           </footer>
@@ -240,6 +264,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import SmartOpsNav from '@/components/admin/operations/SmartOpsNav.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
+import { useTokenGuardLogin } from '@/composables/useTokenGuardLogin'
 import { groupsAPI } from '@/api/admin/groups'
 import type { AdminGroup, SelectOption } from '@/types'
 import {
@@ -264,6 +289,7 @@ const probeHeadersText = ref('')
 const credsModalOpen = ref(false)
 const importText = ref('')
 const credError = ref('')
+const credNotice = ref('')
 const newCred = ref({ email: '', password: '', mfa_secret: '', expires: '' })
 const reloginHeadersText = ref('')
 const loading = ref(false), saving = ref(false), running = ref(false), reloginBusy = ref(0)
@@ -309,6 +335,23 @@ const dirty = computed(() => {
   if (!draft.value || !remote.value) return false
   return JSON.stringify(collect()) !== JSON.stringify(normalize(remote.value.config))
 })
+const {
+  busy: credentialLoginBusy, canceling: loginCanceling, stopRequested: loginStopRequested,
+  currentEmail: loginEmail, error: loginError, notice: loginNotice, results: loginResults,
+  progress: loginProgress, login: startCredentialLogin, cancel: cancelCredentialLogin
+} = useTokenGuardLogin(t, () => { void load(true) })
+
+async function loginCredential(cred: TokenGuardReloginAccount) {
+  if (dirty.value || saving.value || !isCredActive(cred)) return
+  credNotice.value = ''
+  await startCredentialLogin([cred.email])
+}
+
+async function loginAllCredentials() {
+  if (dirty.value || saving.value) return
+  credNotice.value = ''
+  await startCredentialLogin(credentials.value.filter(isCredActive).map(cred => cred.email))
+}
 
 const pad = (value: number) => String(value).padStart(2, '0')
 const date = (value: string) => {
@@ -412,8 +455,9 @@ async function loadGroups() {
 }
 
 async function save() {
-  if (!draft.value || saving.value) return
+  if (!draft.value || saving.value || credentialLoginBusy.value) return
   saving.value = true; error.value = ''; notice.value = ''
+  if (credsModalOpen.value) { credError.value = ''; credNotice.value = '' }
   try {
     const saved = await saveTokenGuardConfig(collect())
     if (!alive) return
@@ -423,8 +467,10 @@ async function save() {
     reloginHeadersText.value = headersTextOf(saved.relogin_headers)
     if (remote.value) remote.value = { ...remote.value, config: saved }
     notice.value = t('tokenGuard.saved')
+    if (credsModalOpen.value) credNotice.value = notice.value
   } catch (e) {
     error.value = message(e)
+    if (credsModalOpen.value) credError.value = error.value
   } finally {
     saving.value = false
   }
@@ -530,7 +576,7 @@ async function relogin(item: { account_id: number }) {
 }
 
 // ------- 凭证列表弹窗逻辑 -------
-function openCredsModal() { credError.value = ''; credsModalOpen.value = true }
+function openCredsModal() { credError.value = ''; credNotice.value = ''; credsModalOpen.value = true }
 function closeCredsModal() { credsModalOpen.value = false; credError.value = '' }
 
 // datetime-local <-> UNIX 秒 互转（按本地时区）
@@ -592,6 +638,7 @@ function applyImport() {
   credentials.value = [...map.values()].sort((a, b) => a.email.localeCompare(b.email))
   importText.value = ''
   notice.value = t('tokenGuard.importDone', { count: parsed.length, added })
+  credNotice.value = notice.value
 }
 
 function onImportFile(event: Event) {
@@ -703,14 +750,20 @@ textarea.input { @apply font-mono text-[11px] leading-5; }
 
 /* 弹窗 */
 .creds-overlay { position:fixed; inset:0; z-index:50; @apply flex items-center justify-center bg-black/50 p-4; backdrop-filter:blur(2px); }
-.creds-modal { @apply flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-dark-700 dark:bg-dark-900; }
+.creds-modal { @apply flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-dark-700 dark:bg-dark-900; }
 .creds-modal-head { @apply flex items-start justify-between gap-4 border-b border-gray-100 p-5 dark:border-dark-700; }
 .creds-modal-head h3 { @apply text-base font-semibold; }
 .creds-modal-head p { @apply mt-1 text-xs text-gray-400; }
 .icon-btn { @apply rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-800; }
 .creds-modal-body { @apply min-h-0 flex-1 space-y-4 overflow-auto p-5; }
-.creds-modal-foot { @apply flex items-center justify-between gap-3 border-t border-gray-100 p-4 dark:border-dark-700; }
+.creds-modal-foot { @apply flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 p-4 dark:border-dark-700; }
 .creds-foot-note { @apply text-xs text-gray-400; }
+.creds-foot-actions { @apply flex flex-wrap gap-2; }
+.creds-login-status { @apply rounded-xl border border-gray-200 p-3 dark:border-dark-700; }
+.creds-login-heading { @apply flex items-center justify-between gap-3 text-sm; }
+.creds-login-results { @apply mt-2 max-h-32 space-y-2 overflow-auto text-xs; }
+.creds-login-results li { @apply flex flex-wrap gap-x-2 gap-y-1 break-all; }
+.creds-login-results strong { @apply font-medium; }
 
 .creds-add { @apply rounded-xl border border-gray-100 bg-gray-50/50 p-3 dark:border-dark-700 dark:bg-dark-800/40; }
 .creds-add-grid { display:grid; grid-template-columns:1.4fr 1.2fr 1fr 1fr auto; gap:8px; align-items:center; }
@@ -723,9 +776,9 @@ textarea.input { @apply font-mono text-[11px] leading-5; }
 .file-btn { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-gray-50 dark:border-dark-600 dark:hover:bg-dark-800; }
 .hidden { display:none; }
 
-.creds-list { @apply rounded-xl border border-gray-100 dark:border-dark-700; }
+.creds-list { @apply overflow-x-auto rounded-xl border border-gray-100 dark:border-dark-700; }
 .creds-empty { @apply flex flex-col items-center justify-center gap-2 p-8 text-center text-gray-400; }
-.creds-table { @apply w-full text-left text-xs; min-width:0; }
+.creds-table { @apply w-full text-left text-xs; min-width:760px; }
 .creds-table th { @apply whitespace-nowrap px-3 py-2.5 font-medium text-gray-400; }
 .creds-table td { @apply border-t border-gray-100 px-3 py-2.5 align-middle dark:border-dark-800; }
 .creds-table td.mono, .creds-table .mono { font-family:ui-monospace,monospace; }

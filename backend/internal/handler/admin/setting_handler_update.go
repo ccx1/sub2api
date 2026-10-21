@@ -23,9 +23,12 @@ import (
 
 // UpdateSettingsRequest 更新设置请求
 type UpdateSettingsRequest struct {
-	PrismBrowserEnabled bool   `json:"prism_browser_enabled"`
-	PrismBrowserBaseURL string `json:"prism_browser_base_url"`
-	PrismBrowserAPIKey  string `json:"prism_browser_api_key"`
+	ExcelBPSEnabled              *bool  `json:"excel_bps_enabled"`
+	GrokVideoSourceURLEnabled    *bool  `json:"grok_video_source_url_enabled"`
+	OpenAIRequestTimezoneEnabled *bool  `json:"openai_request_timezone_enabled"`
+	PrismBrowserEnabled          bool   `json:"prism_browser_enabled"`
+	PrismBrowserBaseURL          string `json:"prism_browser_base_url"`
+	PrismBrowserAPIKey           string `json:"prism_browser_api_key"`
 	// 注册设置
 	RegistrationEnabled                 bool                         `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                         `json:"email_verify_enabled"`
@@ -411,6 +414,8 @@ type UpdateSettingsRequest struct {
 
 	AllowUserViewErrorRequests  *bool   `json:"allow_user_view_error_requests"`
 	UsageShowLongContextBadge   *bool   `json:"usage_show_long_context_badge"`
+	UsageShowCacheRate          *bool   `json:"usage_show_cache_rate"`
+	UsageShowCacheRateToUsers   *bool   `json:"usage_show_cache_rate_to_users"`
 	RequestCaptureEnabled       *bool   `json:"request_capture_enabled"`
 	RequestCaptureQuotaMiB      *int64  `json:"request_capture_quota_mib"`
 	RequestCaptureRetentionDays *int    `json:"request_capture_retention_days"`
@@ -1643,6 +1648,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 
 		RegistrationEnabled:                 req.RegistrationEnabled,
 		PrismBrowserEnabled:                 req.PrismBrowserEnabled,
+		ExcelBPSEnabled:                     keepOptionalFeature(req.ExcelBPSEnabled, previousSettings.ExcelBPSEnabled),
+		GrokVideoSourceURLEnabled:           keepOptionalFeature(req.GrokVideoSourceURLEnabled, previousSettings.GrokVideoSourceURLEnabled),
+		OpenAIRequestTimezoneEnabled:        keepOptionalFeature(req.OpenAIRequestTimezoneEnabled, previousSettings.OpenAIRequestTimezoneEnabled),
 		PrismBrowserBaseURL:                 req.PrismBrowserBaseURL,
 		PrismBrowserAPIKey:                  req.PrismBrowserAPIKey,
 		EmailVerifyEnabled:                  req.EmailVerifyEnabled,
@@ -1894,6 +1902,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.UsageShowLongContextBadge
 			}
 			return previousSettings.UsageShowLongContextBadge
+		}(),
+		UsageShowCacheRate: func() bool {
+			if req.UsageShowCacheRate != nil {
+				return *req.UsageShowCacheRate
+			}
+			return previousSettings.UsageShowCacheRate
+		}(),
+		UsageShowCacheRateToUsers: func() bool {
+			if req.UsageShowCacheRateToUsers != nil {
+				return *req.UsageShowCacheRateToUsers
+			}
+			return previousSettings.UsageShowCacheRateToUsers
 		}(),
 		OpsMonitoringEnabled: func() bool {
 			if req.OpsMonitoringEnabled != nil {
@@ -2474,6 +2494,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 
 	payload := dto.SystemSettings{
 		PrismBrowserEnabled:                                    updatedSettings.PrismBrowserEnabled,
+		ExcelBPSEnabled:                                        updatedSettings.ExcelBPSEnabled,
+		GrokVideoSourceURLEnabled:                              updatedSettings.GrokVideoSourceURLEnabled,
+		OpenAIRequestTimezoneEnabled:                           updatedSettings.OpenAIRequestTimezoneEnabled,
 		PrismBrowserBaseURL:                                    updatedSettings.PrismBrowserBaseURL,
 		PrismBrowserAPIKeyConfigured:                           updatedSettings.PrismBrowserAPIKeyConfigured,
 		RegistrationEnabled:                                    updatedSettings.RegistrationEnabled,
@@ -2754,6 +2777,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		AccountSchedulingThresholds:       updatedSettings.AccountSchedulingThresholds,
 		AllowUserViewErrorRequests:        updatedSettings.AllowUserViewErrorRequests,
 		UsageShowLongContextBadge:         updatedSettings.UsageShowLongContextBadge,
+		UsageShowCacheRate:                updatedSettings.UsageShowCacheRate,
+		UsageShowCacheRateToUsers:         updatedSettings.UsageShowCacheRateToUsers,
 		RequestCaptureEnabled:             updatedSettings.RequestCaptureEnabled,
 		RequestCaptureQuotaMiB:            updatedSettings.RequestCaptureQuotaMiB,
 		RequestCaptureRetentionDays:       updatedSettings.RequestCaptureRetentionDays,

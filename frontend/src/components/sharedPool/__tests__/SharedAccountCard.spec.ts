@@ -23,11 +23,11 @@ function render(busy = false) {
 }
 
 describe('shared account card controls', () => {
-  it('shows VM state and removes local probe, protection and ticket controls', async () => {
+  it('shows VM state and retains owner usage while removing local protection and ticket controls', async () => {
     const wrapper = render()
     await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api', vm2api_connection_id: 'conn', vm2api_vm_id: 'slot', vm2api_state: 'ready' } })
     expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('ready')
-    expect(wrapper.findComponent(SharedAccountUsage).exists()).toBe(false)
+    expect(wrapper.getComponent(SharedAccountUsage).props('account')).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
     expect(wrapper.findComponent(Toggle).exists()).toBe(false)
     expect(wrapper.find('[data-test="ticket-state"]').exists()).toBe(false)
     wrapper.unmount()

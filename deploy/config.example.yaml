@@ -217,6 +217,10 @@ security:
 # 网关配置
 # =============================================================================
 gateway:
+  # BPS 多实例工具/目录状态；关闭时沿用进程内状态。
+  excel_bps_state_redis_enabled: false
+  # 上游连续无有效数据的超时秒数，0 关闭；SSE 注释心跳不续期。
+  excel_bps_stream_data_interval_timeout: 120
   # Route upstream hosts through operator-managed regional HTTP(S)/SOCKS5 exits.
   # Disabled by default; reload requires a process restart. Explicit account
   # proxies, Codex harvest proxies and BPS keep their existing exit policy.
@@ -234,6 +238,9 @@ gateway:
     #     region: us
     # Inject SUB2API_EGRESS_US_PROXY_URL via Secret/EnvironmentFile, for example
     # socks5h://127.0.0.1:11080 (SSH SOCKS tunnel terminating on a US host).
+  # Minimum max_output_tokens when converting Chat Completions or Anthropic requests to Responses (minimum 16, default 128)
+  # Chat Completions 或 Anthropic 请求转换为 Responses 时的最小 max_output_tokens（最小 16，默认 128）
+  min_output_tokens: 128
   # Timeout for waiting upstream response headers (seconds)
   # 等待上游响应头超时时间（秒）
   response_header_timeout: 600
@@ -335,6 +342,8 @@ gateway:
   # OpenAI /responses/compact 上游模型（默认 gpt-5.5）。
   # Use this to avoid compact failures when newer models are not yet supported by the compact endpoint.
   # 当 compact 端点暂未支持更新模型时，可通过这里降级规避失败。
+  # GPT-5.5 is API-only after its ChatGPT Codex retirement; subscription
+  # requests skip this retired fallback and keep their selected model.
   openai_compact_model: "gpt-5.5"
   # ChatGPT OAuth x-codex-turn-state ticket: harvest a 292-length header via a
   # dedicated HTTP(S)/SOCKS proxy, store it for ttl_seconds (default 3600), then inject
@@ -427,6 +436,8 @@ gateway:
     event_flush_interval_ms: 10
     # 预热触发冷却（毫秒）
     prewarm_cooldown_ms: 300
+    # HTTP 流式 WS 加速发送前的编码请求大小上限，超过后保留 HTTP/SSE。
+    sse_acceleration_max_payload_bytes: 15728640
     # WS 回退到 HTTP 后的冷却时间（秒），用于避免 WS/HTTP 来回抖动；0 表示关闭冷却
     fallback_cooldown_seconds: 30
     # WS 重试退避参数（毫秒）

@@ -1,5 +1,14 @@
 export default {
     settings: {
+      gatewayFeatures: {
+        title: '通道与请求选项',
+        excelBps: '启用 BPS 通道',
+        excelBpsHint: '关闭后禁止 BPS 转发；账号原生通道继续遵循原有配置。',
+        timezone: '启用账号请求时区',
+        timezoneHint: '默认关闭。账号时区仅改写已有时区字段；Codex 请求策略和全局时区优先，未指定时使用 Asia/Singapore。',
+        grokSourceUrl: '返回 Grok 视频原始链接',
+        grokSourceUrlHint: '默认关闭。开启后额外返回经过验证的签名直链，持有该链接的人可直接访问；原鉴权链接保留。',
+      },
       prismBrowser: {
         title: 'Prism 浏览器桥',
         enabled: '启用',
@@ -1411,6 +1420,14 @@ export default {
       long_context_badge: {
         label: '展示长上下文计费标识',
         description: '开启后，使用详情中触发长上下文阶梯计费的记录会在费用旁显示 x2 标识；默认开启。',
+      },
+      cache_rate: {
+        label: '显示使用记录缓存率',
+        description: '开启后，使用记录的状态列显示单条请求的缓存率。关闭后管理端和用户端都不显示。默认开启。',
+      },
+      cache_rate_to_users: {
+        label: '向用户展示缓存率',
+        description: '开启后，用户在自己的用量页也能看到单条请求的缓存率。默认关闭，仅管理端可见。',
       },
       saveSettings: '保存设置',
       saving: '保存中...',

@@ -195,9 +195,11 @@ func ProvideOpenAIQuotaService(
 	privacyClientFactory PrivacyClientFactory,
 	referralClient OpenAIReferralClient,
 	openAIGatewayService *OpenAIGatewayService,
+	vm2apiService *VM2APIService,
 ) *OpenAIQuotaService {
 	service := NewOpenAIQuotaService(accountRepo, proxyRepo, tokenProvider, privacyClientFactory, referralClient)
 	service.agentIdentityWS = openAIGatewayService
+	service.vm2apiService = vm2apiService
 	return service
 }
 
@@ -254,6 +256,7 @@ func ProvideAccountUsageService(
 	identityCache IdentityCache,
 	tlsFPProfileService *TLSFingerprintProfileService,
 	openAIGatewayService *OpenAIGatewayService,
+	vm2apiService *VM2APIService,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -269,6 +272,7 @@ func ProvideAccountUsageService(
 		tlsFPProfileService,
 	)
 	service.agentIdentityWS = openAIGatewayService
+	service.vm2apiService = vm2apiService
 	return service
 }
 
@@ -963,6 +967,9 @@ var ProviderSet = wire.NewSet(
 	NewOAuthService,
 	ProvideClaudeResetCreditService,
 	ProvideOpenAIOAuthService,
+	NewOpenAIExcelOAuthService,
+	NewChannelMonitorV3ProbeRunner,
+	ProvideChannelMonitorV3Prober,
 	ProvideGrokOAuthService,
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
 	NewGeminiOAuthService,
@@ -1083,7 +1090,17 @@ func ProvideAntiDegradeService(admin AdminService, cfg *config.Config, plugins *
 	return svc
 }
 
-func ProvideOpenAIGatewayOptions() []OpenAIGatewayOption { return nil }
+func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService) []OpenAIGatewayOption {
+	return []OpenAIGatewayOption{func(s *OpenAIGatewayService) { s.excelGrant = excel }}
+}
+
+func ProvideChannelMonitorV3Prober(repo ChannelMonitorV3Repository, runner *ChannelMonitorV3ProbeRunner, settings *SettingService, cfg *config.Config) *ChannelMonitorV3Prober {
+	p := NewChannelMonitorV3Prober(repo, runner, settings)
+	if cfg.RunsBackgroundJobs() {
+		p.Start()
+	}
+	return p
+}
 
 func ProvideChannelMonitorV3Service(repo ChannelMonitorV3Repository, groups GroupRepository) *ChannelMonitorV3Service {
 	return NewChannelMonitorV3Service(repo, groups)
@@ -1180,9 +1197,13 @@ func ProvideChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.
 	return aggregator
 }
 
-func ProvideAccountOpsService(settings SettingRepository, repo AccountOpsRepository, email *EmailService) *AccountOpsService {
+func ProvideAccountOpsService(settings SettingRepository, repo AccountOpsRepository, email *EmailService, accounts AccountRepository, groups GroupRepository, cfg *config.Config, encryptor SecretEncryptor, usageCache *UsageCache, usageLogs UsageLogRepository, geminiQuota *GeminiQuotaService, newAPI NewAPIAuthorizationRepository) *AccountOpsService {
 	svc := NewAccountOpsService(settings, repo, email)
-	svc.Start()
+	svc.SetNotificationDependencies(accounts, encryptor, cfg.Totp.EncryptionKeyConfigured, cfg.Timezone)
+	svc.SetNotificationUsageCache(usageCache)
+	svc.SetNotificationQuotaReaders(usageLogs, geminiQuota)
+	svc.SetNewAPIGroupReader(newAPI)
+	svc.start(cfg.RunsBackgroundJobs())
 	return svc
 }
 
@@ -1196,8 +1217,9 @@ func ProvideAccountTokenGuardService(settings SettingRepository, repo AccountTok
 
 // ProvideClaudeResetCreditService wires the Claude reset query and, with the
 // idempotency store and Redis leases, manual redemption.
-func ProvideClaudeResetCreditService(accounts AccountRepository, tokens *ClaudeTokenProvider, proxies ProxyRepository, settings *SettingService, idem *IdempotencyCoordinator, locks LeaderLockCache) *ClaudeResetCreditService {
+func ProvideClaudeResetCreditService(accounts AccountRepository, tokens *ClaudeTokenProvider, proxies ProxyRepository, settings *SettingService, idem *IdempotencyCoordinator, locks LeaderLockCache, vm2apiService *VM2APIService) *ClaudeResetCreditService {
 	s := NewClaudeResetCreditService(accounts, tokens, proxies, settings)
 	s.ConfigureRedemption(idem, locks)
+	s.vm2apiService = vm2apiService
 	return s
 }

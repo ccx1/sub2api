@@ -187,6 +187,8 @@ func startPassthroughLifecycleServerWithHooks(
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
+		// 与真实 ingress 同一读取上限，允许测试发送合法的大新链。
+		conn.SetReadLimit(ResolveOpenAIWSClientReadLimitBytes(svc.cfg))
 
 		msgType, firstMessage, err := ReadOpenAIWSClientMessage(
 			controlCtx,

@@ -137,6 +137,7 @@ type OpenAIQuotaService struct {
 	tokenProvider        *OpenAITokenProvider
 	privacyClientFactory PrivacyClientFactory
 	referralClient       OpenAIReferralClient
+	vm2apiService        *VM2APIService
 	agentIdentityTaskMu  sync.Mutex
 	agentIdentityWS      agentIdentityWSConnectionInvalidator
 }
@@ -164,6 +165,13 @@ func NewOpenAIQuotaService(
 // OAuth account. Returns infraerrors so the handler layer can map them to
 // stable error codes / HTTP statuses.
 func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*OpenAIQuotaUsage, error) {
+	account, err := s.vm2apiQuotaAccount(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if account != nil {
+		return s.vm2apiService.QueryOpenAIQuota(ctx, account)
+	}
 	accessToken, chatGPTAccountID, proxyURL, fedRAMP, err := s.prepareUpstreamCall(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -384,6 +392,12 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		if acc.IsShadow() {
 			return nil, ErrSparkShadowResetNotSupported
 		}
+		if acc.IsVM2APIExecution() {
+			if targeted {
+				return nil, infraerrors.BadRequest("VM2API_TARGETED_RESET_UNSUPPORTED", "VM 托管暂不支持指定额度卡自动重置")
+			}
+			return s.vm2apiService.ResetOpenAIQuota(ctx, acc)
+		}
 	}
 
 	accessToken, chatGPTAccountID, proxyURL, fedRAMP, err := s.prepareUpstreamCall(ctx, accountID)
@@ -479,6 +493,9 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 			return "", "", "", false, infraerrors.Newf(http.StatusBadGateway, "OPENAI_QUOTA_SHADOW_RESOLVE_FAILED", "failed to resolve shadow account: %v", rerr)
 		}
 		account = resolved
+	}
+	if account.IsVM2APIExecution() {
+		return "", "", "", false, ErrVM2APIDirectExecution
 	}
 	// 随机代理只绑定到本次请求，先解析以免令牌刷新绕过空池策略。
 	requestAccount := *account

@@ -12,6 +12,9 @@ func firstNonEmpty(values ...string) string {
 }
 
 type SystemSettings struct {
+	ExcelBPSEnabled                     bool
+	GrokVideoSourceURLEnabled           bool
+	OpenAIRequestTimezoneEnabled        bool
 	PrismBrowserEnabled                 bool
 	PrismBrowserBaseURL                 string
 	PrismBrowserAPIKey                  string `json:"-"`
@@ -344,6 +347,8 @@ type SystemSettings struct {
 	// 使用详情中长上下文计费 x2 徽标的展示开关（默认开启）
 	ExcelBPSImageMode           string
 	UsageShowLongContextBadge   bool
+	UsageShowCacheRate          bool
+	UsageShowCacheRateToUsers   bool
 	ExcelBPSImageRelayEnabled   bool
 	ExcelBPSImageBaseURL        string
 	ExcelBPSImageBodyLimitMiB   int
@@ -363,6 +368,8 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
+	ExcelBPSEnabled                     bool `json:"excel_bps_enabled"`
+	PrismBrowserEnabled                 bool `json:"prism_browser_enabled"`
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
 	ForceEmailOnThirdPartySignup        bool
@@ -465,6 +472,8 @@ type PublicSettings struct {
 
 	// 使用详情中长上下文计费 x2 徽标的展示开关（默认开启）
 	UsageShowLongContextBadge bool `json:"usage_show_long_context_badge"`
+	UsageShowCacheRate        bool `json:"usage_show_cache_rate"`
+	UsageShowCacheRateToUsers bool `json:"usage_show_cache_rate_to_users"`
 }
 
 type LoginAgreementDocument struct {

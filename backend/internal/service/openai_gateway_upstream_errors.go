@@ -508,6 +508,23 @@ func (s *OpenAIGatewayService) readUpstreamErrorBody(resp *http.Response) []byte
 	return body
 }
 
+// 运维错误详情沿用既有启用开关和长度限制，脱敏后再截断。
+func (s *OpenAIGatewayService) opsUpstreamErrorDetail(body []byte) string {
+	if s == nil || s.cfg == nil || !s.cfg.Gateway.LogUpstreamErrorBody {
+		return ""
+	}
+	maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = 2048
+	}
+	detail, _ := sanitizeErrorBodyForStorage(sanitizeUpstreamErrorMessage(string(body)), len(body)*6+2048)
+	detail = redactOpsDetailStrings(detail)
+	if len(detail) > maxBytes {
+		detail = truncateString(detail, maxBytes)
+	}
+	return detail
+}
+
 func (s *OpenAIGatewayService) handleFailoverSideEffects(ctx context.Context, resp *http.Response, account *Account, responseBody []byte, canonicalModel ...string) bool {
 	s.rateLimitService.ObserveQualityUpstreamFailure(ctx, account, resp.StatusCode, responseBody, nil)
 	if len(canonicalModel) > 0 {

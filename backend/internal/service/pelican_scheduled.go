@@ -216,6 +216,9 @@ func intelligenceTestPrompt(cfg *PelicanTestConfig) string {
 		return cfg.Prompt + "\n\n只输出最终答案，不要解释。"
 	}
 	contract := PelicanDeliveryContract
+	if cfg.QuestionKind == ChannelMonitorV3ProbeQuestionKind {
+		return cfg.Prompt
+	}
 	if cfg.QuestionKind == "candy" || isBuiltinCandyPlan(cfg) {
 		contract = "只输出最终整数，不要解释。"
 	}
@@ -231,6 +234,9 @@ func intelligenceTestOutputError(cfg *PelicanTestConfig, output string) string {
 	}
 	if strings.TrimSpace(output) == "" {
 		return "Model returned empty output"
+	}
+	if cfg.QuestionKind == ChannelMonitorV3ProbeQuestionKind {
+		return ""
 	}
 	if isBuiltinCandyPlan(cfg) && !CandyAnswerCorrect(output) {
 		return "answer_mismatch: expected 21"

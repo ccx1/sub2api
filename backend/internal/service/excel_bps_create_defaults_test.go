@@ -23,10 +23,12 @@ func TestAccountImportDefaultsExcelBPSOnlyForEligibleOAuthAndSkipsTicketDefaults
 	input.Type = AccountTypeOAuth
 	account, err := svc.CreateAccount(context.Background(), input)
 	require.NoError(t, err)
-	require.True(t, account.IsExcelBPSEnabled())
+	require.Equal(t, true, account.Extra[excelBPSExtraKey], "导入默认 BPS 配置应保存")
+	require.Equal(t, true, account.Extra[ExcelBPSAuthorizationPendingKey])
+	require.False(t, account.IsExcelBPSEnabled(), "Codex 主授权等待独立 Excel 授权")
 	require.NotContains(t, account.Extra, OpenAICodexTicketEnabledExtraKey)
 	require.NotContains(t, account.Extra, CodexTicketProxyModeExtraKey)
-	require.False(t, isOpenAICodexTicketAccount(account))
+	require.True(t, isOpenAICodexTicketAccount(account), "待授权时保留原生票据路由")
 	require.Nil(t, input.Extra, "默认值不能写回调用方输入")
 
 	for name, mutate := range map[string]func(*CreateAccountInput){
@@ -129,14 +131,15 @@ func TestSharedPoolCreateExcelBPSSetsFlagAndRejectsIneligible(t *testing.T) {
 		s := &SharedPoolService{repo: &sharedTicketCreateRepo{accounts: accounts}, accounts: accounts, earnings: sharedPoolTotalsStub{}}
 		view, err := s.Create(context.Background(), 7, in)
 		require.NoError(t, err)
-		require.True(t, accounts.account.IsExcelBPSEnabled())
+		require.False(t, accounts.account.IsExcelBPSEnabled(), "缺独立授权时不能将 Codex 主凭据发给 Excel")
+		require.Equal(t, true, accounts.account.Extra[ExcelBPSAuthorizationPendingKey])
 		if ticket == nil {
 			require.NotContains(t, accounts.account.Extra, OpenAICodexTicketEnabledExtraKey)
 		} else {
 			require.Equal(t, *ticket, accounts.account.Extra[OpenAICodexTicketEnabledExtraKey])
 		}
-		require.False(t, OpenAICodexTicketAccountEnabled(accounts.account), "全模型 BPS 只暂停票据运行，不删除配置")
-		require.Nil(t, view.CodexTicketEnabled)
+		require.NotNil(t, view.ExcelBPSEnabled)
+		require.True(t, *view.ExcelBPSEnabled, "保留用户请求的开关，实际路由等待授权")
 	}
 
 	in := SharedPoolAccountInput{Name: "mine", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 3,
@@ -181,7 +184,7 @@ func TestSharedPoolBPSChangesPreserveStoredTicketChoice(t *testing.T) {
 			_, err := svc.Create(context.Background(), 7, input)
 			require.NoError(t, err)
 			require.Equal(t, ticketEnabled, accounts.account.Extra[OpenAICodexTicketEnabledExtraKey])
-			require.False(t, OpenAICodexTicketAccountEnabled(accounts.account))
+			require.Equal(t, ticketEnabled, OpenAICodexTicketAccountEnabled(accounts.account), "待独立授权不阻断原生票据策略")
 			input.Credentials, input.CodexTicketEnabled = nil, nil
 			input.ExcelBPSEnabled = new(scoped)
 			if scoped {
@@ -212,14 +215,14 @@ func TestSharedPoolUpdateExcelBPSReplacesOptionFamily(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, repo.lastUpdate.ExcelBPSChanged)
 	require.Equal(t, map[string]any{excelBPSExtraKey: true, excelBPSModelsExtraKey: []string{"gpt-6-astra"},
-		excelBPSCacheCreationAsInputExtraKey: true}, repo.lastUpdate.ExcelBPSExtra)
+		excelBPSCacheCreationAsInputExtraKey: true, ExcelBPSAuthorizationPendingKey: true}, repo.lastUpdate.ExcelBPSExtra)
 	require.Equal(t, "me", account.Extra["keep"], "更新计算不能改写读取到的账号")
 
 	in.ExcelBPSEnabled, in.ExcelBPSOptions = &disabled, nil
 	_, err = s.Update(context.Background(), 7, 1, in)
 	require.NoError(t, err)
 	require.True(t, repo.lastUpdate.ExcelBPSChanged)
-	require.Empty(t, repo.lastUpdate.ExcelBPSExtra)
+	require.Equal(t, map[string]any{ExcelBPSAuthorizationPendingKey: false}, repo.lastUpdate.ExcelBPSExtra)
 
 	in.ExcelBPSEnabled = nil
 	_, err = s.Update(context.Background(), 7, 1, in)
@@ -245,8 +248,9 @@ func TestSharedPoolCreateExcelBPSOptionsKeepTicketForScopedModels(t *testing.T) 
 	require.Equal(t, true, extra[excelBPSExtraKey])
 	require.Equal(t, []string{"gpt-6-astra"}, extra[excelBPSModelsExtraKey])
 	require.Equal(t, true, extra[excelBPSAutoDisableOn403ExtraKey])
-	require.True(t, accounts.account.IsExcelBPSIgnoreEncryptedContentEnabled())
-	require.True(t, accounts.account.IsExcelBPSOmitUnsupportedToolsEnabled())
+	require.False(t, accounts.account.IsExcelBPSEnabled())
+	require.Equal(t, true, extra[ExcelBPSIgnoreEncryptedContentKey])
+	require.Equal(t, true, extra[ExcelBPSOmitUnsupportedToolsKey])
 	require.NotContains(t, extra, excelBPSCacheCreationAsInputExtraKey)
 	require.True(t, isOpenAICodexTicketAccount(accounts.account), "仅部分模型走 BPS 时其他模型仍可打票")
 	require.NotNil(t, view.ExcelBPSOptions)
@@ -297,12 +301,15 @@ func TestAccountImportDefaultsExcelBPSOptions(t *testing.T) {
 	input.Type = AccountTypeOAuth
 	account, err := svc.CreateAccount(context.Background(), input)
 	require.NoError(t, err)
-	require.True(t, account.IsExcelBPSEnabled())
+	require.Equal(t, true, account.Extra[excelBPSExtraKey])
+	require.Equal(t, true, account.Extra[ExcelBPSAuthorizationPendingKey])
+	require.False(t, account.IsExcelBPSEnabled())
 	require.Equal(t, []string{"gpt-6-astra"}, account.Extra[excelBPSModelsExtraKey])
-	require.True(t, account.IsExcelBPSAutoDisableOn403Enabled())
-	require.True(t, account.IsExcelBPSCacheCreationAsInputEnabled())
-	require.True(t, account.IsExcelBPSIgnoreEncryptedContentEnabled())
-	require.True(t, account.IsExcelBPSOmitUnsupportedToolsEnabled())
+	require.Equal(t, &settings.ExcelBPSOptions, ExcelBPSOptionsFromAccount(account), "保存全部子选项供授权完成后使用")
+	require.False(t, account.IsExcelBPSAutoDisableOn403Enabled())
+	require.False(t, account.IsExcelBPSCacheCreationAsInputEnabled())
+	require.False(t, account.IsExcelBPSIgnoreEncryptedContentEnabled())
+	require.False(t, account.IsExcelBPSOmitUnsupportedToolsEnabled())
 	require.True(t, isOpenAICodexTicketAccount(account), "限定模型时其他模型保留打票")
 
 	// 导入文件显式写了任何 BPS 字段时，整组以文件为准。

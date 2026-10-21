@@ -169,8 +169,8 @@ func expectSharedImportSettings(mock sqlmock.Sqlmock, rules string) {
 
 func expectSharedImportView(mock sqlmock.Sqlmock, rules string) {
 	mock.ExpectQuery("SELECT s.account_id,s.owner_user_id").WithArgs(int64(41), int64(7)).
-		WillReturnRows(sqlmock.NewRows([]string{"account_id", "owner_user_id", "email", "enabled", "admin_disabled", "assigned"}).
-			AddRow(41, 7, "owner@example.test", true, false, true))
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "owner_user_id", "email", "enabled", "admin_disabled", "assigned", "identity_required", "identity_source"}).
+			AddRow(41, 7, "owner@example.test", true, false, true, true, ""))
 	expectSharedImportSettings(mock, rules)
 	mock.ExpectQuery("SELECT r.user_id,u.email,r.platform_rate_bps").WillReturnRows(sqlmock.NewRows([]string{"user_id", "email", "platform_rate_bps", "proxy_rate_bps", "settlement_multiplier"}))
 }

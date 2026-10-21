@@ -303,6 +303,12 @@ func batchImageOwnerFromContext(c *gin.Context) (service.BatchImageOwner, bool) 
 		UserID:   apiKey.UserID,
 		APIKeyID: apiKey.ID,
 		GroupID:  apiKey.GroupID,
+		UserConcurrency: func() int {
+			if apiKey.User != nil {
+				return apiKey.User.Concurrency
+			}
+			return 0
+		}(),
 	}, true
 }
 

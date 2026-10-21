@@ -32,6 +32,8 @@ type LoginInput struct {
 	Password    string
 	TOTPSecret  string
 	WorkspaceID string // 目标空间；为空时从 ExistingCreds 推断
+	// AllowNewWorkspace 仅供首次登录显式启用；重登仍必须绑定原空间。
+	AllowNewWorkspace bool
 	// ExistingCreds 是账号当前凭据（用于推断 workspace）。
 	ExistingCreds map[string]string
 	// ProxyURL 为该账号分配的 IP 池代理（1 账号 1 IP）；为空则直连。
@@ -52,7 +54,7 @@ func LoginContext(ctx context.Context, in LoginInput) (*Credentials, error) {
 	if workspaceID == "" {
 		var err error
 		workspaceID, err = workspaceFromCredentials(in.ExistingCreds)
-		if err != nil {
+		if err != nil && !in.AllowNewWorkspace {
 			return nil, err
 		}
 	}

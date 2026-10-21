@@ -49,9 +49,12 @@ func TestUpdateAccountExcelBPSCacheCreationAsInput(t *testing.T) {
 		}
 		updated, err := svc.UpdateAccount(context.Background(), account.ID, &UpdateAccountInput{Extra: extra})
 		require.NoError(t, err)
-		require.Equal(t, enabled, updated.IsExcelBPSCacheCreationAsInputEnabled())
-		require.Equal(t, enabled, repo.accounts[account.ID].IsExcelBPSCacheCreationAsInputEnabled())
-		require.True(t, updated.IsExcelBPSEnabled())
+		require.Equal(t, enabled, ExcelBPSOptionsFromAccount(updated).CacheCreationAsInput)
+		require.Equal(t, enabled, ExcelBPSOptionsFromAccount(repo.accounts[account.ID]).CacheCreationAsInput)
+		require.Equal(t, true, updated.Extra[ExcelBPSAuthorizationPendingKey])
+		require.False(t, updated.IsExcelBPSEnabled())
+		require.False(t, updated.IsExcelBPSCacheCreationAsInputEnabled(), "未授权不得启用运行时计费选项")
+		require.False(t, repo.accounts[account.ID].IsExcelBPSCacheCreationAsInputEnabled())
 		require.Equal(t, "keep", updated.Extra["unrelated"])
 		require.Equal(t, credentials, updated.Credentials)
 	}

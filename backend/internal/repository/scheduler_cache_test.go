@@ -8,6 +8,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSchedulerMetadataAccountKeepsGeminiUpstreamClassification(t *testing.T) {
+	tests := []struct {
+		name       string
+		baseURL    string
+		thirdParty bool
+	}{
+		{"default_official", "", false},
+		{"explicit_official", "https://generativelanguage.googleapis.com/", false},
+		{"third_party", "https://relay.example.com", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			account := service.Account{
+				ID: 25, Platform: service.PlatformGemini, Type: service.AccountTypeAPIKey,
+				Credentials: map[string]any{
+					"base_url": tt.baseURL, "tier_id": service.GeminiTierAIStudioFree,
+					"access_token": "secret-access-token", "refresh_token": "secret-refresh-token",
+					"explicit_cache_upstream": true, "explicit_cache_upstream_max_ttl_seconds": 1800,
+				},
+			}
+			metadata := buildSchedulerMetadataAccount(account)
+			require.Equal(t, tt.baseURL, metadata.GetCredential("base_url"))
+			require.Equal(t, tt.thirdParty, metadata.IsGeminiThirdPartyAPIKey())
+			require.Equal(t, account.IsGeminiThirdPartyAPIKey(), metadata.IsGeminiThirdPartyAPIKey())
+			require.NotContains(t, metadata.Credentials, "access_token")
+			require.NotContains(t, metadata.Credentials, "refresh_token")
+			require.NotContains(t, metadata.Credentials, "explicit_cache_upstream")
+			require.NotContains(t, metadata.Credentials, "explicit_cache_upstream_max_ttl_seconds")
+		})
+	}
+}
+
 func TestFilterSchedulerCredentialsKeepsSubscriptionPlanType(t *testing.T) {
 	filtered := filterSchedulerCredentials(map[string]any{
 		"plan_type":     "plus",

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ExclusiveRedeemDialog from '../ExclusiveRedeemDialog.vue'
 import ExclusiveAccountStatus from '../ExclusiveAccountStatus.vue'
+import ExclusiveCodeForm from '../ExclusiveCodeForm.vue'
 import ExclusiveCodeAdjustDialog from '../ExclusiveCodeAdjustDialog.vue'
 import ExclusiveSettingsPanel from '../ExclusiveSettingsPanel.vue'
 import ExclusiveCodesPanel from '../ExclusiveCodesPanel.vue'
@@ -9,8 +10,9 @@ import ExclusiveGroupsPanel from '../ExclusiveGroupsPanel.vue'
 import ExclusiveIdentityDialog from '../ExclusiveIdentityDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import type { SharedAccount } from '@/api/sharedPool'
+import type { ExclusiveCode } from '@/api/admin/exclusive'
 
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), redeem: vi.fn(), batch: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), codes: vi.fn(), privateGroups: vi.fn(), identity: vi.fn() }))
+const mocks = vi.hoisted(() => ({ preview: vi.fn(), redeem: vi.fn(), generate: vi.fn(), adjust: vi.fn(), batch: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), codes: vi.fn(), privateGroups: vi.fn(), identity: vi.fn() }))
 vi.mock('@/api/sharedPool', () => ({ sharedPoolAPI: { exclusivePreview: mocks.preview, exclusiveRedeem: mocks.redeem } }))
 vi.mock('@/api/admin/exclusive', () => ({ exclusiveAdminAPI: mocks }))
 vi.mock('vue-i18n', async (importOriginal) => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key, te: () => true }) }))
@@ -24,6 +26,33 @@ describe('exclusive owner and admin controls', () => {
     mocks.codes.mockResolvedValue({ items: [], total: 25 })
     mocks.privateGroups.mockResolvedValue({ items: [], total: 25 })
     mocks.saveSettings.mockResolvedValue({}); mocks.identity.mockResolvedValue({})
+    mocks.generate.mockResolvedValue([]); mocks.adjust.mockResolvedValue({})
+  })
+  it.each(['openai', 'anthropic', 'gemini', 'antigravity'])('generates %s codes for every tier without a tier selector', async (platform) => {
+    const wrapper = mount(ExclusiveCodeForm, { global })
+    await wrapper.get('select').setValue(platform)
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.tiers')
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({ platform, tiers: [], with_proxy: true }))
+    expect(wrapper.emitted('saved')).toEqual([[[]]])
+    wrapper.unmount()
+  })
+  it('clears a legacy tier restriction only when editing unused code specifications', async () => {
+    const code = { id: 3, platform: 'openai', tiers: ['pro'], max_activations: 2, validity_days: 30, with_proxy: true, status: 'unused' } as ExclusiveCode
+    const wrapper = mount(ExclusiveCodeAdjustDialog, { props: { ids: [code.id], code }, global })
+    await wrapper.get('textarea').setValue('update specification')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.adjust).toHaveBeenLastCalledWith(code.id, { reason: 'update specification', max_activations: 2 })
+    await wrapper.get('select').setValue('editSpecs')
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.tiers')
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
+    await wrapper.get('input[type="number"]').setValue(60)
+    await wrapper.get('input[type="checkbox"]').setValue(false)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.adjust).toHaveBeenLastCalledWith(code.id, { reason: 'update specification', tiers: [], validity_days: 60, with_proxy: false })
+    expect(code.tiers).toEqual(['pro'])
+    wrapper.unmount()
   })
   it('requires preview acceptance and reuses the operation key after a failed activation', async () => {
     mocks.redeem.mockRejectedValueOnce(new Error('network unavailable')).mockResolvedValueOnce({ warning: 'proxy warning' })

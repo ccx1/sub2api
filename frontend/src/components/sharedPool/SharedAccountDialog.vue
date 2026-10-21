@@ -64,6 +64,7 @@
           </label>
         </div>
         <div v-if="supportsExcelBPS && execution.mode !== 'vm2api'" class="space-y-3">
+          <p class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
           <div class="flex items-start justify-between gap-4">
             <div><label for="shared-excel-bps" class="input-label">{{ t('sharedPool.excelBPS') }}</label><p class="input-hint">{{ t('sharedPool.excelBPSHint') }}</p></div>
             <Toggle id="shared-excel-bps" v-model="excelBPSEnabled" :aria-label="t('sharedPool.excelBPS')" :disabled="saving || (freePlan && !excelBPSEnabled)" />
@@ -79,6 +80,7 @@
           </div>
           <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="saving" test-id-prefix="shared-prism" />
         </div>
+        <label v-if="form.platform === 'openai'" class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="shared-request-timezone" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
         <SharedCredentialsForm v-if="!account" :platform="form.platform" :type="form.type" :proxy-url="form.proxy_url" :editing="false" :disabled="saving" @change="credentials = $event" @valid="credentialsValid = $event" @busy="authorizing = $event" />
         <p v-if="error" role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       </fieldset>
@@ -120,6 +122,12 @@ const props = defineProps<{ show: boolean; account?: SharedAccount | null; confi
 const emit = defineEmits<{ close: []; saved: []; import: [defaults: SharedImportDefaults] }>()
 const { t } = useI18n()
 const execution = ref<AccountExecutionSelection>({ mode: props.account?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.account?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
+const initialRequestTimezone = props.account?.openai_request_timezone || ''
+const openaiRequestTimezone = ref(initialRequestTimezone)
+function timezoneInput() {
+  const timezone = openaiRequestTimezone.value.trim()
+  return form.platform === 'openai' && timezone !== initialRequestTimezone ? { openai_request_timezone: timezone } : {}
+}
 const platforms = computed(() => Array.from(new Set([...props.config.platforms, ...(props.account ? [props.account.platform] : [])])))
 const platformNames: Record<SharedPlatform, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', antigravity: 'Antigravity' }
 const platformColors: Record<SharedPlatform, string> = {
@@ -181,6 +189,10 @@ const saving = ref(false)
 const error = ref('')
 function close() { if (!saving.value) emit('close') }
 function validateCooldown() {
+  if (form.platform === 'openai' && openaiRequestTimezone.value.trim()) {
+    try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value.trim() }).format() }
+    catch { error.value = t('admin.accounts.requestTimezoneInvalid'); return false }
+  }
   const validationError = dailyCooldownValidationError(dailyCooldown.value)
   if (validationError) error.value = t(validationError)
   return !validationError
@@ -188,7 +200,7 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', applyExecutionSelection({ ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput() }, execution.value, true))
+  if (validateCooldown()) emit('import', applyExecutionSelection({ ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput() }, execution.value, true))
 }
 function submit() {
   if (saving.value || authorizing.value) return
@@ -213,12 +225,12 @@ async function save() {
         enabled: props.account.enabled, protection_enabled: props.account.protection_enabled,
         concurrency: form.concurrency, ...(changeProxy.value ? { proxy_url: form.proxy_url } : {}), ...cooldownInput(),
         ...(supportsExcelBPS.value && excelBPSChanged.value ? excelBPSInput() : {}),
-        ...(supportsPrism.value && prismChanged.value ? prismInput() : {})
+        ...(supportsPrism.value && prismChanged.value ? prismInput() : {}), ...timezoneInput()
       }
       await sharedPoolAPI.update(props.account.id, applyExecutionSelection(input, execution.value, true))
     } else {
       await sharedPoolAPI.create(applyExecutionSelection({ ...form, ...sharingInput(), ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
-        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}) }, execution.value, true))
+        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...timezoneInput() }, execution.value, true))
     }
     emit('saved')
   } catch (e: unknown) { error.value = (e as Error).message || t('sharedPool.actionFailed') }

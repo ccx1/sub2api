@@ -60,8 +60,8 @@ type DataProxy struct {
 // 影子的独立调度配置(priority/并发/分组/status 管理员可单独调)亦不在本备份范围,属已知局限
 // (外审第6轮裁决:保持排除 + 前端警告,而非升级格式做完整往返)。
 type DataAccount struct {
-	ExecutionMode       *string        `json:"execution_mode,omitempty"`
-	VM2APIConnectionID  *string        `json:"vm2api_connection_id,omitempty"`
+	ExecutionMode *string `json:"execution_mode,omitempty"`
+	VM2APIConnectionID *string `json:"vm2api_connection_id,omitempty"`
 	ProtectionEnabled   *bool          `json:"protection_enabled,omitempty"`
 	CodexTicketEnabled  *bool          `json:"codex_ticket_enabled,omitempty"`
 	UseImportDefaults   *bool          `json:"use_import_defaults,omitempty"`
@@ -81,8 +81,8 @@ type DataAccount struct {
 }
 
 type DataImportRequest struct {
-	ExecutionMode        *string     `json:"execution_mode,omitempty"`
-	VM2APIConnectionID   *string     `json:"vm2api_connection_id,omitempty"`
+	ExecutionMode *string `json:"execution_mode,omitempty"`
+	VM2APIConnectionID *string `json:"vm2api_connection_id,omitempty"`
 	UseImportDefaults    *bool       `json:"use_import_defaults"`
 	GroupIDs             []int64     `json:"group_ids"`
 	Data                 DataPayload `json:"data"`
@@ -229,7 +229,7 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			Platform:            acc.Platform,
 			Type:                acc.Type,
 			Credentials:         acc.Credentials,
-			Extra:               service.RedactOpenAICodexTicketExtra(acc.Extra),
+			Extra:               service.RedactOpenAICPSCookieExtra(service.RedactOpenAICodexTicketExtra(acc.Extra)),
 			ProxyKey:            proxyKey,
 			Concurrency:         acc.Concurrency,
 			Priority:            acc.Priority,
@@ -428,6 +428,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 
 	for i := range dataPayload.Accounts {
 		item := dataPayload.Accounts[i]
+		service.DropOpenAICPSCookieExtra(item.Extra)
 		if err := validateDataAccount(item); err != nil {
 			result.AccountFailed++
 			result.Errors = append(result.Errors, DataImportError{
@@ -438,11 +439,16 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			continue
 		}
 
+		enrichCredentialsFromIDToken(&item)
+		item.Extra = importedExecutionExtra(item, req)
+		// VM 托管账号的出口由 vm2api 连接分配，导出文件里的本地代理对它没有意义：不解析、也不因找不到而失败。
+		vmManaged := (&service.Account{Extra: item.Extra}).IsVM2APIExecution()
+
 		var proxyID *int64
-		if item.ProxyKey != nil && *item.ProxyKey == "" {
+		if !vmManaged && item.ProxyKey != nil && *item.ProxyKey == "" {
 			proxyID = new(int64(0))
 		}
-		if item.ProxyKey != nil && *item.ProxyKey != "" {
+		if !vmManaged && item.ProxyKey != nil && *item.ProxyKey != "" {
 			if id, ok := proxyKeyToID[*item.ProxyKey]; ok {
 				proxyID = &id
 			} else {
@@ -456,9 +462,6 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 				continue
 			}
 		}
-
-		enrichCredentialsFromIDToken(&item)
-		item.Extra = importedExecutionExtra(item, req)
 
 		accountInput := &service.CreateAccountInput{
 			Name:                 item.Name,
@@ -479,6 +482,8 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			ProtectionEnabled:    firstAccountImportOption(item.ProtectionEnabled, req.ProtectionEnabled),
 			CodexTicketEnabled:   firstAccountImportOption(item.CodexTicketEnabled, req.CodexTicketEnabled),
 			SkipImportDefaults:   skipAccountImportDefaults(firstAccountImportOption(item.UseImportDefaults, req.UseImportDefaults)),
+			// 由导入默认值决定交给 VM 时，同样丢弃文件附带的本地代理。
+			VM2APIIgnoreLocalProxy: true,
 		}
 
 		created, err := h.adminService.CreateAccount(ctx, accountInput)

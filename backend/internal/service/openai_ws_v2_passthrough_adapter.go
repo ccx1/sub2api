@@ -53,6 +53,7 @@ type openAIWSPolicyEnforcingFrameConn struct {
 // frames. Integrity checks run in the policy wrapper before this layer writes,
 // so the client-visible payload and protection snapshot remain unchanged.
 type openAIWSRequestTimezoneFrameConn struct {
+	account *Account
 	inner   openaiwsv2.FrameConn
 	service *OpenAIGatewayService
 }
@@ -68,7 +69,7 @@ func (c *openAIWSRequestTimezoneFrameConn) WriteFrame(ctx context.Context, msgTy
 		return errOpenAIWSConnClosed
 	}
 	if msgType == coderws.MessageText || msgType == coderws.MessageBinary {
-		rewritten, err := c.service.rewriteOpenAIRequestTimezonePayload(ctx, payload)
+		rewritten, err := c.service.rewriteOpenAIRequestTimezonePayload(ctx, payload, c.account)
 		if err != nil {
 			return err
 		}
@@ -835,7 +836,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
 	}
 	firstMessageResponsesLite := isOpenAIResponsesLiteWebSocketPayload(firstClientMessage)
-	if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBody(firstClientMessage, account, firstMessageResponsesLite); normalizeErr != nil {
+	if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(s.cfg, firstClientMessage, account, firstMessageResponsesLite); normalizeErr != nil {
 		return fmt.Errorf("normalize first websocket response.create: %w", normalizeErr)
 	} else if compatibilityChanged {
 		firstClientMessage = normalized
@@ -1072,7 +1073,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	upstreamFrameConn = s.observeOpenAICodexTicketWSFrames(ctx, upstreamFrameConn, ticketReceipt, account)
 	upstreamFrameConn = &randomProxyObservedWSFrameConn{FrameConn: upstreamFrameConn, account: account, source: s.accountRepo}
-	upstreamFrameConn = &openAIWSRequestTimezoneFrameConn{inner: upstreamFrameConn, service: s}
+	upstreamFrameConn = &openAIWSRequestTimezoneFrameConn{inner: upstreamFrameConn, service: s, account: account}
 	if capture := requestcapture.FromContext(ctx); capture != nil {
 		upstreamFrameConn = &captureUpstreamFrameConn{FrameConn: upstreamFrameConn, capture: capture, account: account.ID}
 	}
@@ -1175,7 +1176,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			responsesLite := isResponseCreate && isOpenAIResponsesLiteWebSocketPayload(payload)
 			if isResponseCreate {
-				if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBody(payload, account, responsesLite); normalizeErr != nil {
+				if normalized, compatibilityChanged, normalizeErr := normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(s.cfg, payload, account, responsesLite); normalizeErr != nil {
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", normalizeErr)
 				} else if compatibilityChanged {
 					payload = normalized
@@ -1467,6 +1468,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					RequestID: turn.RequestID,
 					Usage: OpenAIUsage{
 						InputTokens:              turn.Usage.InputTokens,
+						ImageInputTokens:         turn.Usage.ImageInputTokens,
 						OutputTokens:             turn.Usage.OutputTokens,
 						CacheCreationInputTokens: turn.Usage.CacheCreationInputTokens,
 						CacheReadInputTokens:     turn.Usage.CacheReadInputTokens,
@@ -1607,6 +1609,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		RequestID: relayResult.RequestID,
 		Usage: OpenAIUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
+			ImageInputTokens:         relayResult.Usage.ImageInputTokens,
 			OutputTokens:             relayResult.Usage.OutputTokens,
 			CacheCreationInputTokens: relayResult.Usage.CacheCreationInputTokens,
 			CacheReadInputTokens:     relayResult.Usage.CacheReadInputTokens,

@@ -27,10 +27,18 @@ func (a *Account) IsVM2APIExecution() bool {
 	return a != nil && a.ExecutionMode() == AccountExecutionModeVM2API
 }
 
-func VM2APIAccountEligible(account *Account) bool {
+// vm2apiPlatformSupported 只看平台和类型：规则收紧前已切到 VM 的旧账号也满足，用于兜底的并发保护。
+func vm2apiPlatformSupported(account *Account) bool {
 	return account != nil && !account.IsShadow() &&
 		(account.Platform == PlatformOpenAI || account.Platform == PlatformAnthropic) &&
 		(account.Type == AccountTypeOAuth || account.Type == AccountTypeSetupToken)
+}
+
+// VM2APIAccountEligible 判断账号能否交给 vm2api 托管。vm2api 的 Codex 槽只会用 Codex CLI 的 OAuth 客户端续期，
+// Excel 客户端签发的令牌、Agent Identity（私钥签名）和个人访问令牌交过去都无法续期或使用。
+func VM2APIAccountEligible(account *Account) bool {
+	return vm2apiPlatformSupported(account) &&
+		!account.IsExcelOAuth() && !account.IsOpenAIAgentIdentity() && !account.IsOpenAIPersonalAccessToken()
 }
 
 func normalizeAccountExecutionMode(mode string) (string, error) {
@@ -91,7 +99,7 @@ func ValidateAccountExecutionPolicy(account *Account) error {
 		return nil
 	}
 	if !VM2APIAccountEligible(account) {
-		return infraerrors.BadRequest("VM2API_ACCOUNT_INELIGIBLE", "VM 托管仅支持非影子 Claude 和 OpenAI OAuth / Setup Token 账号")
+		return infraerrors.BadRequest("VM2API_ACCOUNT_INELIGIBLE", "VM 托管仅支持非影子 Claude 和 OpenAI OAuth / Setup Token 账号（不含 Excel OAuth、Agent Identity 与个人访问令牌）")
 	}
 	if strings.TrimSpace(stringExtra(account.Extra, VM2APIConnectionIDExtraKey)) == "" {
 		return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 托管必须选择有效连接")

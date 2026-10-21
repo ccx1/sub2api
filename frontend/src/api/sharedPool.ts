@@ -38,6 +38,7 @@ export interface SharedAccount {
   vm2api?: VM2APIStatus | null
   vm2api_state?: string
   vm2api_vm_id?: string
+  openai_request_timezone?: string
   id: number; name: string; platform: SharedPlatform; type: 'oauth' | 'apikey'
   subscription_tier?: string | null
   subscription_tier_override?: string
@@ -59,6 +60,8 @@ export interface SharedAccount {
   dispatch_consent?: boolean
   settlement_multiplier?: number | null
   exclusive?: SharedExclusiveState | null
+  identity_required?: boolean
+  identity_source?: 'automatic' | 'admin' | '' | null
 }
 export interface SharedExclusiveState {
   usable?: boolean; private_group_active?: boolean
@@ -71,6 +74,7 @@ export interface ExclusiveUserGroup { id: number; name: string; platform: Shared
 export interface SharedAccountInput {
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
+  openai_request_timezone?: string
   exclusive?: boolean
   name: string; platform: SharedPlatform; type: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; protection_enabled: boolean; enabled: boolean
@@ -86,10 +90,11 @@ export interface SharedAccountInput {
 export interface SharedAccountAllocationInput {
   group_ids?: number[]; admin_disabled?: boolean; enabled?: boolean; subscription_tier?: string; priority?: number
 }
-export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models'>
+export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
 export interface SharedAccountImportDefaults {
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
+  openai_request_timezone?: string
   protection_enabled: boolean; codex_ticket_enabled: boolean; excel_bps_enabled: boolean
   excel_bps_options: ExcelBPSOptions
   prism_browser_enabled?: boolean
@@ -103,6 +108,7 @@ export interface SharedConfig extends SharedSettlementPolicy {
 export interface SharedImportDefaults {
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
+  openai_request_timezone?: string
   exclusive?: boolean
   name?: string; platform?: SharedPlatform; type?: 'oauth' | 'apikey'; concurrency: number
   proxy_url?: string; enabled: boolean; protection_enabled: boolean

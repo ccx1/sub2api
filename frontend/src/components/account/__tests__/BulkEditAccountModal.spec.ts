@@ -5,6 +5,7 @@ import BulkEditAccountModal from '../BulkEditAccountModal.vue'
 import ModelWhitelistSelector from '../ModelWhitelistSelector.vue'
 import CodexTicketProxySettings from '../CodexTicketProxySettings.vue'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
 vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 import { adminAPI } from '@/api/admin'
 
@@ -103,8 +104,73 @@ describe('BulkEditAccountModal', () => {
     await nextTick()
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
     const payload = vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra: Record<string, unknown>; proxy_id: number }
-    expect(payload.extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, codex_ticket_enabled: false })
+    expect(payload.extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: false, openai_excel_bps: false, openai_codex_ticket_enabled: false })
     expect(payload.proxy_id).toBe(0)
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('changes request timezone only when participating for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode, filters: { platform: 'openai' }, previewCount: 2 } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra?: Record<string, unknown> }
+    await wrapper.get('[data-testid="bulk-request-timezone-enabled"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-request-timezone"]').setValue('Asia/Shanghai')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ openai_request_timezone: 'Asia/Shanghai' })
+    await wrapper.get('[data-testid="bulk-request-timezone"]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ openai_request_timezone: '' })
+    await wrapper.get('[data-testid="bulk-request-timezone-enabled"]').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toBeUndefined()
+    wrapper.unmount()
+  })
+  it('patches only explicitly applied CPS profile and TLS keys', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode: 'selected', selectedCPSEligible: true } })
+    await wrapper.get('[data-testid="bulk-cps-profile-apply"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-cps-tls-apply"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-cps-tls"]').setValue('inherit')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[1].extra).toEqual({ openai_cps_profile: { client: 'desktop', platform: 'macos', versionMode: 'latest' }, openai_cps_tls_strategy: 'inherit' })
+    wrapper.unmount()
+  })
+  it('offers CPS TLS compatibility only while this batch enables CPS', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode: 'selected', selectedCPSEligible: true } })
+    await wrapper.get('[data-testid="bulk-cps-tls-apply"]').setValue(true)
+    expect(wrapper.get('[data-testid="bulk-cps-tls"] option[value="compat"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-edit-openai-cps-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-cps-mode-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="bulk-cps-tls"] option[value="compat"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('patches only explicitly applied CPS switches for the %s target', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'setup-token'], target: {
+      mode, selectedCPSEligible: true, filters: mode === 'filtered' ? { platform: 'openai' } : undefined, previewCount: 2
+    } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra?: Record<string, unknown>; proxy_id?: number }
+    await wrapper.get('#bulk-edit-openai-cps-ticket-apply').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-cps-ticket-enabled"]').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(payload().extra).toEqual({ openai_cps_ticket_enabled: true })
+    expect(payload()).not.toHaveProperty('proxy_id')
+    await wrapper.get('#bulk-edit-openai-cps-ticket-apply').setValue(false)
+    await wrapper.get('#bulk-edit-openai-cps-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-cps-mode-toggle"]').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(payload().extra).toEqual({ openai_cps_enabled: true })
+    await wrapper.get('[data-testid="bulk-edit-openai-cps-mode-toggle"]').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(payload().extra).toEqual({ openai_cps_enabled: false })
+    await wrapper.get('#bulk-edit-openai-cps-enabled').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(payload().extra).toBeUndefined()
+    await wrapper.setProps({ target: { mode, selectedCPSEligible: false } })
+    expect(wrapper.find('#bulk-edit-openai-cps-enabled').exists()).toBe(false)
     wrapper.unmount()
   })
   it.each(['selected', 'filtered'])('applies Prism only when participating to the complete %s target', async mode => {

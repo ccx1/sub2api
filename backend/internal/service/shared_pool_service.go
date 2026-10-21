@@ -96,6 +96,9 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	for key, value := range prismExtra {
 		extra[key] = value
 	}
+	if in.OpenAIRequestTimezone != nil {
+		extra[openAIRequestTimezoneExtraKey] = *in.OpenAIRequestTimezone
+	}
 	proxyID, err := s.applyProxy(ctx, userID, in.ProxyURL, extra)
 	if err != nil {
 		return nil, err
@@ -113,6 +116,9 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 		return nil, err
 	}
 	if err := s.vm2apiRuntime().ValidateAccount(ctx, a); err != nil {
+		return nil, err
+	}
+	if err := s.prepareExcelGrantActivation(ctx, a); err != nil {
 		return nil, err
 	}
 	if err := prepareAccountAdmission(ctx, s.accounts, a); err != nil {
@@ -162,7 +168,7 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		return nil, infraerrors.BadRequest("SHARED_SWITCH_SEPARATE", "请在账号卡片上单独操作共享和保护开关，刷新后重试")
 	}
 	input := SharedPoolAccountUpdate{Name: strings.TrimSpace(in.Name), Concurrency: in.Concurrency,
-		ProxyChanged: in.ProxyURL != nil, DailyCooldown: dailyCooldown}
+		ProxyChanged: in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
 	targetVM := a.IsVM2APIExecution()
 	if in.ExecutionMode != nil {
 		targetVM = *in.ExecutionMode == AccountExecutionModeVM2API
@@ -203,7 +209,8 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 			next.ProxyID = nil
 			next.Extra[ProxyModeExtraKey] = "direct"
 		}
-		if err := validateVM2APIExecutionChange(ctx, s.vm2apiRuntime(), a, &next); err != nil {
+		// 共享池没有对已有账号重新授权的入口，退出 VM 时仍需同一次提交新的本地凭证。
+		if err := validateVM2APIExecutionChangeWithPolicy(ctx, s.vm2apiRuntime(), a, &next, true); err != nil {
 			return nil, err
 		}
 		input.ExecutionExtra = map[string]any{AccountExecutionModeExtraKey: next.ExecutionMode(), VM2APIConnectionIDExtraKey: next.GetExtraString(VM2APIConnectionIDExtraKey)}
@@ -214,7 +221,11 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 			}
 		}
 	}
-
+	if in.OpenAIRequestTimezone != nil {
+		if err := ValidateOpenAIRequestTimezoneExtra(in.Platform, map[string]any{openAIRequestTimezoneExtraKey: *in.OpenAIRequestTimezone}); err != nil {
+			return nil, err
+		}
+	}
 	if input.PrismBrowserExtra, err = sharedPrismBrowserExtra(in, a); err != nil {
 		return nil, err
 	}
@@ -257,7 +268,31 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		if input.ExcelBPSExtra, err = sharedExcelBPSExtra(in, &updated); err != nil {
 			return nil, err
 		}
-		replaceExcelBPSExtra(updated.Extra, input.ExcelBPSExtra)
+	}
+	if input.ExcelBPSChanged || input.Credentials != nil {
+		updated.Extra = maps.Clone(updated.Extra)
+		if updated.Extra == nil {
+			updated.Extra = map[string]any{}
+		}
+		if input.ExcelBPSChanged {
+			replaceExcelBPSExtra(updated.Extra, input.ExcelBPSExtra)
+		}
+		if err := s.prepareExcelGrantActivation(ctx, &updated); err != nil {
+			return nil, err
+		}
+		if updated.Extra[excelBPSExtraKey] == true {
+			input.ExcelBPSChanged = true
+			input.ExcelBPSExtra = excelBPSManagedOptionsExtra(updated.Extra)
+			input.ExcelBPSExtra[ExcelBPSAuthorizationPendingKey] = updated.Extra[ExcelBPSAuthorizationPendingKey] == true
+		} else if input.ExcelBPSChanged {
+			if input.ExcelBPSExtra == nil {
+				input.ExcelBPSExtra = map[string]any{}
+			}
+			input.ExcelBPSExtra[ExcelBPSAuthorizationPendingKey] = false
+		} else if input.Credentials != nil && a.Extra[ExcelBPSAuthorizationPendingKey] == true {
+			input.ExcelBPSChanged = true
+			input.ExcelBPSExtra = map[string]any{ExcelBPSAuthorizationPendingKey: false}
+		}
 	}
 	if err := ValidateAccountExecutionPolicy(&updated); err != nil {
 		return nil, err

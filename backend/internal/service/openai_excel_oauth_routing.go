@@ -1,0 +1,33 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/gin-gonic/gin"
+)
+
+func (a *Account) IsExcelOAuth() bool {
+	return a != nil && a.IsOpenAIOAuthLike() && strings.TrimSpace(a.GetCredential("client_id")) == openai.ExcelClientID
+}
+
+var errExcelOAuthRouteUnavailable = errors.New("Excel OAuth credentials require an enabled Excel BPS route; native Codex is unavailable")
+
+const excelOAuthRouteErrorCode = "excel_oauth_route_unavailable"
+
+type excelOAuthCredentialContextKey struct{}
+
+func (s *OpenAIGatewayService) validateExcelOAuthRoute(ctx context.Context, account *Account, model string) error {
+	if account.IsExcelOAuth() && (!account.IsExcelBPSEnabledForModel(model) || !s.excelBPSGloballyEnabled(ctx)) {
+		return errExcelOAuthRouteUnavailable
+	}
+	return nil
+}
+
+func writeExcelOAuthRouteError(c *gin.Context) error {
+	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "code": excelOAuthRouteErrorCode, "message": errExcelOAuthRouteUnavailable.Error()}})
+	return errExcelOAuthRouteUnavailable
+}

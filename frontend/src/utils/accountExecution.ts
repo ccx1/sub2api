@@ -6,12 +6,31 @@ export function readAccountExecution(extra?: Record<string, unknown> | null, inh
   return { mode: mode === 'vm2api' ? 'vm2api' : mode === 'local' ? 'local' : inherit ? 'inherit' : 'local', connectionId: typeof extra?.vm2api_connection_id === 'string' ? extra.vm2api_connection_id : '' }
 }
 
-export function supportsVMExecution(platform?: string, type?: string): boolean {
-  return (platform === 'openai' || platform === 'anthropic') && (type === 'oauth' || type === 'setup-token')
+const excelOAuthClientId = 'app_fnr0pYvVwwFDocDumLG3H2Bp'
+const personalAccessTokenModes = ['personalaccesstoken', 'personal_access_token']
+
+// vm2api 的 Codex 槽只能用 Codex CLI 的 OAuth 客户端续期：Excel OAuth、Agent Identity、个人访问令牌不能交给 VM。
+// 不传凭证时只按平台和类型判断（新建账号时还不知道凭证）。
+export function supportsVMExecution(platform?: string, type?: string, credentials?: Record<string, unknown> | null): boolean {
+  if (!((platform === 'openai' || platform === 'anthropic') && (type === 'oauth' || type === 'setup-token'))) return false
+  if (platform !== 'openai' || !credentials) return true
+  const text = (key: string) => { const value = credentials[key]; return typeof value === 'string' ? value.trim() : '' }
+  if (text('client_id') === excelOAuthClientId) return false
+  if (type !== 'oauth') return true
+  const mode = text('auth_mode').toLowerCase()
+  return mode !== 'agentidentity' && !personalAccessTokenModes.includes(mode) &&
+    !personalAccessTokenModes.includes(text('openai_auth_mode').toLowerCase())
 }
 
 export function executionSelectionError(selection: AccountExecutionSelection): string | null {
   return selection.mode === 'vm2api' && !selection.connectionId.trim() ? 'vm2api.connectionRequired' : null
+}
+
+// 已切回本地但残留 VM 尚未确认停止：后端在 vm2api_state 变为 stopped/deleted 之前不会调度该账号。
+export function vmCleanupPending(extra?: Record<string, unknown> | null): boolean {
+  if (!extra || extra.execution_mode === 'vm2api') return false
+  const state = typeof extra.vm2api_state === 'string' ? extra.vm2api_state.trim() : ''
+  return state !== '' && state !== 'stopped' && state !== 'deleted'
 }
 
 const localExtraPrefixes = ['codex_ticket_', 'openai_codex_ticket_', 'openai_cps_', 'openai_excel_bps', 'openai_prism_', 'random_proxy_', 'proxy_region_', 'tls_fingerprint_']

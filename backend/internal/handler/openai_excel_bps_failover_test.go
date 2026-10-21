@@ -5,6 +5,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,8 +14,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/Wei-Shaw/sub2api/internal/service/basispoints"
@@ -34,12 +38,13 @@ const excelBPSFailoverRequestBody = `{"model":"gpt-6-astra","stream":%t,"input":
 // every BPS attempt.
 type excelBPSFailoverUpstream struct {
 	service.HTTPUpstream
-	mu         sync.Mutex
-	accountIDs []int64
-	bodies     [][]byte
-	urls       []string
-	answer     func(call int) *http.Response
-	onDo       func(call int)
+	mu          sync.Mutex
+	accountIDs  []int64
+	bodies      [][]byte
+	urls        []string
+	authHeaders []string
+	answer      func(call int) *http.Response
+	onDo        func(call int)
 }
 
 func (u *excelBPSFailoverUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
@@ -49,6 +54,7 @@ func (u *excelBPSFailoverUpstream) Do(req *http.Request, _ string, accountID int
 	u.accountIDs = append(u.accountIDs, accountID)
 	u.bodies = append(u.bodies, body)
 	u.urls = append(u.urls, req.URL.String())
+	u.authHeaders = append(u.authHeaders, req.Header.Get("Authorization"))
 	u.mu.Unlock()
 	if u.onDo != nil {
 		u.onDo(call)
@@ -92,16 +98,40 @@ func (r excelBPSFailoverAccountRepo) ListModelAvailabilityCandidates(_ context.C
 
 // loadBatch selects the production default (load-aware) scheduling path;
 // otherwise the simple priority path is used.
-func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream, loadBatch bool) *OpenAIGatewayHandler {
+func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream, loadBatch bool, dualGrant ...bool) *OpenAIGatewayHandler {
 	t.Helper()
 	var accounts []service.Account
 	for _, id := range []int64{1, 2} {
 		accounts = append(accounts, service.Account{
 			ID: id, Name: fmt.Sprintf("bps-account-%d", id), Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
 			Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{3131},
-			Credentials: map[string]any{"access_token": fmt.Sprintf("token-%d", id), "chatgpt_account_id": fmt.Sprintf("chatgpt-%d", id)},
+			Credentials: map[string]any{"client_id": openai.ExcelClientID, "access_token": fmt.Sprintf("token-%d", id), "chatgpt_account_id": fmt.Sprintf("chatgpt-%d", id)},
 			Extra:       map[string]any{"openai_excel_bps": true},
 		})
+	}
+	dual := len(dualGrant) > 0 && dualGrant[0]
+	if dual {
+		for i := range accounts {
+			accounts[i].Credentials["client_id"] = openai.ClientID
+		}
+	}
+	accountRepo := excelBPSFailoverAccountRepo{openAIImagesFailoverAccountRepo{accounts: accounts}}
+	var options []service.OpenAIGatewayOption
+	if dual {
+		grants := &excelBPSFailoverGrantRepo{records: map[int64]*service.OpenAIExcelGrantRecord{}}
+		for i := range accounts {
+			account := &accounts[i]
+			claims, err := json.Marshal(map[string]any{
+				"client_id": openai.ExcelClientID, "exp": time.Now().Add(time.Hour).Unix(),
+				"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": account.GetCredential("chatgpt_account_id"), "chatgpt_user_id": fmt.Sprintf("user-%d", account.ID)},
+			})
+			require.NoError(t, err)
+			raw, err := json.Marshal(map[string]any{"client_id": openai.ExcelClientID, "access_token": "header." + base64.RawURLEncoding.EncodeToString(claims) + ".signature", "refresh_token": fmt.Sprintf("excel-rt-%d", account.ID)})
+			require.NoError(t, err)
+			grants.records[account.ID] = &service.OpenAIExcelGrantRecord{Revision: "fixture", Ciphertext: string(raw), AccountBinding: service.OpenAIExcelAccountBinding(account)}
+		}
+		grantService := service.NewOpenAIExcelOAuthService(grants, accountRepo, excelBPSFailoverGrantCipher{}, nil, nil)
+		options = service.ProvideOpenAIGatewayOptions(grantService)
 	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	concurrencyService := service.NewConcurrencyService(nil)
@@ -111,12 +141,13 @@ func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream,
 		schedulingConcurrency = concurrencyService
 	}
 	gatewayService := service.NewOpenAIGatewayService(
-		excelBPSFailoverAccountRepo{openAIImagesFailoverAccountRepo{accounts: accounts}},
+		accountRepo,
 		nil, nil, nil, nil, nil, nil, nil,
 		cfg,
 		nil, schedulingConcurrency, nil, nil, nil,
 		upstream,
 		nil, nil, nil, nil, nil, nil, nil, nil,
+		options...,
 	)
 	billingService := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingService.Stop)
@@ -131,6 +162,21 @@ func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream,
 	handler.maxAccountSwitches = 10
 	return handler
 }
+
+type excelBPSFailoverGrantRepo struct {
+	service.OpenAIExcelOAuthRepository
+	records map[int64]*service.OpenAIExcelGrantRecord
+}
+
+func (r *excelBPSFailoverGrantRepo) GetExcelGrant(_ context.Context, id int64) (*service.OpenAIExcelGrantRecord, error) {
+	return r.records[id], nil
+}
+
+// 仅用于合成凭据夹具；没有真实密钥，也不会触发刷新或持久化。
+type excelBPSFailoverGrantCipher struct{}
+
+func (excelBPSFailoverGrantCipher) Encrypt(raw string) (string, error) { return raw, nil }
+func (excelBPSFailoverGrantCipher) Decrypt(raw string) (string, error) { return raw, nil }
 
 func newExcelBPSFailoverTestContext(ctx context.Context, stream bool) (*gin.Context, *httptest.ResponseRecorder) {
 	groupID := int64(3131)
@@ -271,7 +317,7 @@ func TestOpenAIResponsesExcelBPSCooldownAllowsSameModelNativeTools(t *testing.T)
 					}
 					return excelBPSCompleted()
 				}}
-				handler := newExcelBPSFailoverTestHandler(t, upstream, loadBatch)
+				handler := newExcelBPSFailoverTestHandler(t, upstream, loadBatch, true)
 				c, rec := newExcelBPSFailoverTestContext(context.Background(), stream)
 				handler.Responses(c)
 				require.Equal(t, http.StatusTooManyRequests, rec.Code)
@@ -283,6 +329,10 @@ func TestOpenAIResponsesExcelBPSCooldownAllowsSameModelNativeTools(t *testing.T)
 				handler.Responses(c)
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Len(t, upstream.calls(), 3)
+				for _, authorization := range upstream.authHeaders[:2] {
+					require.True(t, strings.HasPrefix(authorization, "Bearer header."), "BPS 必须使用独立 Excel grant")
+				}
+				require.Equal(t, fmt.Sprintf("Bearer token-%d", upstream.calls()[2]), upstream.authHeaders[2], "原生回退必须恢复 Codex 主凭据")
 				require.True(t, strings.HasSuffix(upstream.urls[2], "/backend-api/codex/responses"))
 				require.Equal(t, "web_search", rec.Header().Get("X-Codex2API-Basispoints-Bypass"))
 				require.Contains(t, rec.Body.String(), "done")

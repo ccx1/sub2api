@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -122,4 +123,45 @@ func (h *AccountTokenGuardHandler) Relogin(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{"account_id": accountID, "action": action})
+}
+
+func (h *AccountTokenGuardHandler) Login(c *gin.Context) {
+	var request struct {
+		Email string `json:"email" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BadRequest(c, "请填写有效的邮箱")
+		return
+	}
+	job, err := h.svc.StartCredentialLogin(c.Request.Context(), request.Email)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, service.ErrAccountTokenGuardBusy) {
+			status = http.StatusConflict
+		}
+		if errors.Is(err, service.ErrObserverScope) {
+			status = http.StatusForbidden
+		}
+		response.Error(c, status, err.Error())
+		return
+	}
+	response.Accepted(c, job)
+}
+
+func (h *AccountTokenGuardHandler) LoginJob(c *gin.Context) {
+	job, ok := h.svc.CredentialLoginJob(c.Param("id"))
+	if !ok {
+		response.NotFound(c, "登录任务不存在或已过期")
+		return
+	}
+	response.Success(c, job)
+}
+
+func (h *AccountTokenGuardHandler) CancelLogin(c *gin.Context) {
+	job, ok := h.svc.CancelCredentialLogin(c.Param("id"))
+	if !ok {
+		response.NotFound(c, "登录任务不存在或已过期")
+		return
+	}
+	response.Success(c, job)
 }

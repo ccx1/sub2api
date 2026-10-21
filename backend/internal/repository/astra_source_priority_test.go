@@ -34,7 +34,8 @@ func TestAstraSourcePrioritySchedulingChecksResolvedManualTargets(t *testing.T) 
 				mock.ExpectRollback()
 			} else {
 				mock.ExpectQuery(`SELECT state FROM astra_scheduling_states`).WillReturnRows(sqlmock.NewRows([]string{"state"}))
-				mock.ExpectQuery(`SELECT COALESCE\(jsonb_agg`).WillReturnRows(sqlmock.NewRows([]string{"groups"}).AddRow([]byte(`[]`)))
+				mock.ExpectQuery(`SELECT account_id,group_id,priority,created_at,allowed_models`).WithArgs(int64(303)).
+					WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at", "allowed_models"}))
 				mock.ExpectCommit()
 			}
 			_, err = repo.ApplyAstraScheduling(t.Context(), 303, runtime, true)

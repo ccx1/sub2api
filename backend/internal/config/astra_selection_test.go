@@ -6,6 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCodexGatewayPinReplaceTicketCookieDefaultsToEnabled(t *testing.T) {
+	cfg := CodexGatewayPinConfig{}
+	require.True(t, cfg.ReplaceTicketCookieEnabled())
+	disabled := false
+	cfg.ReplaceTicketCookie = &disabled
+	require.False(t, cfg.ReplaceTicketCookieEnabled())
+}
+
 func TestAstraGroupSelectionDoesNotTrustPreview(t *testing.T) {
 	value := AstraRoutingSettings{CookiePool: CodexGatewayPinConfig{Enabled: true, SourceSelection: "groups", TargetSelection: "groups", SourceGroupIDs: []int64{1}, TargetGroupIDs: []int64{2}, SourceAccountIDs: []int64{99}, TargetAccountIDs: []int64{99}}}
 	resolved, err := ResolveAstraDependencies(value)

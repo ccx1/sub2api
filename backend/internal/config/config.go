@@ -981,10 +981,15 @@ const (
 
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
-	UpstreamRouting upstreamroute.Config      `mapstructure:"upstream_routing"`
-	PrismBrowser    GatewayPrismBrowserConfig `mapstructure:"prism_browser"`
-	CodexWSAnchor   CodexWSAnchorConfig       `mapstructure:"codex_ws_anchor"`
-	CodexGatewayPin CodexGatewayPinConfig     `mapstructure:"codex_gateway_pin"`
+	ExcelBPSStateRedisEnabled         bool                      `mapstructure:"excel_bps_state_redis_enabled"`
+	ExcelBPSStreamDataIntervalTimeout int                       `mapstructure:"excel_bps_stream_data_interval_timeout"`
+	UpstreamRouting                   upstreamroute.Config      `mapstructure:"upstream_routing"`
+	PrismBrowser                      GatewayPrismBrowserConfig `mapstructure:"prism_browser"`
+	CodexWSAnchor                     CodexWSAnchorConfig       `mapstructure:"codex_ws_anchor"`
+	CodexGatewayPin                   CodexGatewayPinConfig     `mapstructure:"codex_gateway_pin"`
+	// MinOutputTokens is the minimum max_output_tokens used when
+	// converting Chat Completions or Anthropic requests to Responses.
+	MinOutputTokens int `mapstructure:"min_output_tokens"`
 	// 等待上游响应头的超时时间（秒），0表示无超时
 	// 注意：这不影响流式数据传输，只控制等待响应头的时间
 	ResponseHeaderTimeout int `mapstructure:"response_header_timeout"`
@@ -1277,6 +1282,7 @@ type OpenAICodexTicketConfig struct {
 	CookieTTLSeconds              int                          `mapstructure:"cookie_ttl_seconds" json:"cookie_ttl_seconds,omitempty"`
 	CookieRefreshBeforeSeconds    *int                         `mapstructure:"cookie_refresh_before_seconds" json:"cookie_refresh_before_seconds,omitempty"`
 	VerifyBusiness                *bool                        `mapstructure:"verify_business" json:"verify_business,omitempty"`
+	AcceptTicketOnResponseFailure *bool                        `mapstructure:"accept_ticket_on_response_failure" json:"accept_ticket_on_response_failure,omitempty"`
 	BusinessVerificationRounds    int                          `mapstructure:"business_verification_rounds" json:"business_verification_rounds,omitempty"`
 	SessionMode                   string                       `mapstructure:"session_mode" json:"session_mode,omitempty"`
 	RefreshStrategy               string                       `mapstructure:"refresh_strategy" json:"refresh_strategy,omitempty"`
@@ -1386,6 +1392,8 @@ type GatewayOpenAIWSConfig struct {
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
 	// HTTPBridgeThresholdBytes: 触发 HTTP bridge 的入站 WS payload 阈值。
 	HTTPBridgeThresholdBytes int64 `mapstructure:"http_bridge_threshold_bytes"`
+	// SSEAccelerationMaxPayloadBytes bounds the encoded HTTP-to-WS request.
+	SSEAccelerationMaxPayloadBytes int64 `mapstructure:"sse_acceleration_max_payload_bytes"`
 
 	// Feature 开关：v2 优先于 v1
 	ResponsesWebsockets   bool `mapstructure:"responses_websockets"`
@@ -2127,6 +2135,7 @@ func configureConfigSource(setConfigFile, addConfigPath func(string)) {
 func setDefaults() {
 	viper.SetDefault("gateway.upstream_routing.enabled", false)
 	viper.SetDefault("run_mode", RunModeStandard)
+	viper.SetDefault("gateway.min_output_tokens", 128)
 	viper.SetDefault("simple_mode.auto_create_default_groups", true)
 	viper.SetDefault("simple_mode_key_rate_limit_enabled", false)
 
@@ -2184,6 +2193,7 @@ func setDefaults() {
 		"api.openai.com",
 		"api.anthropic.com",
 		"api.kimi.com",
+		"api.kimi.ai",
 		"api.moonshot.ai",
 		"api.moonshot.cn",
 		"open.bigmodel.cn",
@@ -2511,6 +2521,8 @@ func setDefaults() {
 
 	// Gateway
 	viper.SetDefault("gateway.response_header_timeout", 600) // 600秒(10分钟)等待上游响应头，LLM高负载时可能排队较久
+	viper.SetDefault("gateway.excel_bps_state_redis_enabled", false)
+	viper.SetDefault("gateway.excel_bps_stream_data_interval_timeout", 120)
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
@@ -2546,6 +2558,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_codex_ticket.cookie_ttl_seconds", DefaultCodexTicketCookieTTLSeconds)
 	viper.SetDefault("gateway.openai_codex_ticket.cookie_refresh_before_seconds", DefaultCodexTicketCookieRefreshBeforeSeconds)
 	viper.SetDefault("gateway.openai_codex_ticket.verify_business", true)
+	viper.SetDefault("gateway.openai_codex_ticket.accept_ticket_on_response_failure", false)
 	viper.SetDefault("gateway.openai_codex_ticket.business_verification_rounds", 1)
 	viper.SetDefault("gateway.openai_codex_ticket.length_mode", CodexTicketLengthStrict)
 	viper.SetDefault("gateway.openai_codex_ticket.target_length", 292)
@@ -2600,6 +2613,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.client_read_limit_bytes", 64*1024*1024)
 	viper.SetDefault("gateway.openai_ws.http_bridge_enabled", true)
 	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 15*1024*1024)
+	viper.SetDefault("gateway.openai_ws.sse_acceleration_max_payload_bytes", 15*1024*1024)
 	viper.SetDefault("gateway.openai_ws.responses_websockets", false)
 	viper.SetDefault("gateway.openai_ws.responses_websockets_v2", true)
 	viper.SetDefault("gateway.openai_ws.max_conns_per_account", 128)
@@ -2867,6 +2881,9 @@ func setEnvReachableDefaults() {
 }
 
 func (c *Config) Validate() error {
+	if c.Gateway.ExcelBPSStreamDataIntervalTimeout < 0 {
+		return fmt.Errorf("gateway.excel_bps_stream_data_interval_timeout must not be negative")
+	}
 	if _, err := upstreamroute.New(c.Gateway.UpstreamRouting); err != nil {
 		return fmt.Errorf("gateway.upstream_routing: %w", err)
 	}
@@ -2884,6 +2901,9 @@ func (c *Config) Validate() error {
 	}
 	if err := ValidateCodexTicketUsage(&c.Gateway.OpenAICodexTicket); err != nil {
 		return fmt.Errorf("gateway.openai_codex_ticket: %w", err)
+	}
+	if c.Gateway.MinOutputTokens < 16 {
+		return fmt.Errorf("gateway.min_output_tokens must be at least 16")
 	}
 	forwardedClientIPHeaders, err := NormalizeForwardedClientIPHeaders(c.Security.ForwardedClientIPHeaders)
 	if err != nil {
@@ -3695,6 +3715,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.OpenAIWS.ClientReadLimitBytes <= 0 {
 		return fmt.Errorf("gateway.openai_ws.client_read_limit_bytes must be positive")
+	}
+	if c.Gateway.OpenAIWS.SSEAccelerationMaxPayloadBytes <= 0 {
+		return fmt.Errorf("gateway.openai_ws.sse_acceleration_max_payload_bytes must be positive")
 	}
 	if c.Gateway.OpenAIWS.HTTPBridgeThresholdBytes < 0 {
 		return fmt.Errorf("gateway.openai_ws.http_bridge_threshold_bytes must be non-negative")

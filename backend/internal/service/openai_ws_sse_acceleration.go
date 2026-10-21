@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -32,6 +33,7 @@ func (s *OpenAIGatewayService) resolveOpenAIHTTPWSSSEDecision(
 	clientTransport := GetOpenAIClientTransport(c)
 	if clientTransport == OpenAIClientTransportHTTP &&
 		decision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 &&
+		!account.IsOpenAICPSModeEnabled() &&
 		account.IsOpenAIOAuthWSSSEAccelerationEnabled() && !account.IsOpenAIPassthroughEnabled() &&
 		c.Request != nil && c.Request.Method == http.MethodPost &&
 		strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/responses") &&
@@ -63,5 +65,46 @@ func canFallbackOpenAIWSSSEHandshake(ctx context.Context, c *gin.Context, err er
 		// Authentication, permission and rate-limit failures keep their normal
 		// error handling; changing transports must not circumvent them.
 		return false
+	}
+}
+
+var errOpenAIWSSSEPayloadTooLarge = errors.New("HTTP SSE acceleration payload exceeds WS limit")
+
+const openAIWSSSEMaxPayloadBytesDefault int64 = 15 * 1024 * 1024
+
+func (s *OpenAIGatewayService) openAIWSSSEMaxPayloadBytes() int64 {
+	if s == nil || s.cfg == nil || s.cfg.Gateway.OpenAIWS.SSEAccelerationMaxPayloadBytes <= 0 {
+		return openAIWSSSEMaxPayloadBytesDefault
+	}
+	return s.cfg.Gateway.OpenAIWS.SSEAccelerationMaxPayloadBytes
+}
+
+func encodeOpenAIWSSSEPayload(value any, maxBytes int64, write func([]byte) error) error {
+	return json.NewEncoder(openAIWSSSEPayloadWriter(func(p []byte) (int, error) {
+		if int64(len(p)) > maxBytes {
+			return 0, errOpenAIWSSSEPayloadTooLarge
+		}
+		if err := write(p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	})).Encode(value)
+}
+
+type openAIWSSSEPayloadWriter func([]byte) (int, error)
+
+func (w openAIWSSSEPayloadWriter) Write(p []byte) (int, error) { return w(p) }
+
+func openAIWSSSEFallbackReason(ctx context.Context, c *gin.Context, err error) string {
+	if err == nil || ctx.Err() != nil || c == nil || c.Writer == nil || c.Writer.Written() {
+		return ""
+	}
+	switch {
+	case errors.Is(err, errOpenAIWSSSEPayloadTooLarge):
+		return "oauth_ws_sse_payload_too_large"
+	case canFallbackOpenAIWSSSEHandshake(ctx, c, err):
+		return "oauth_ws_sse_handshake_fallback"
+	default:
+		return ""
 	}
 }

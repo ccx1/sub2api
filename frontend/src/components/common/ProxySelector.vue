@@ -236,6 +236,13 @@ const toggle = () => {
   }
 }
 
+watch(() => props.disabled, (disabled) => {
+  if (disabled) {
+    isOpen.value = false
+    searchQuery.value = ''
+  }
+})
+
 const selectOption = (value: number | null) => {
   if (props.disabled || (value === null && !props.allowDirect)) return
   if (value !== null && !props.proxies.some(proxy => proxy.id === value)) return

@@ -35,6 +35,13 @@ type CodexGatewayPinConfig struct {
 	Enabled             bool    `mapstructure:"enabled" json:"enabled"`
 	SourceAccountIDs    []int64 `mapstructure:"source_account_ids" json:"source_account_ids"`
 	TargetAccountIDs    []int64 `mapstructure:"target_account_ids" json:"target_account_ids"`
+	// ReplaceTicketCookie controls whether target ticket probes receive the
+	// borrowed __oailb route cookie. Nil preserves existing behavior.
+	ReplaceTicketCookie *bool `mapstructure:"replace_ticket_cookie" json:"replace_ticket_cookie,omitempty"`
+}
+
+func (c CodexGatewayPinConfig) ReplaceTicketCookieEnabled() bool {
+	return c.ReplaceTicketCookie == nil || *c.ReplaceTicketCookie
 }
 
 func (c CodexGatewayPinConfig) Validate() error {

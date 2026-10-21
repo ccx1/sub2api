@@ -48,6 +48,9 @@ func TestExcelBPSToolFallbackPolicy(t *testing.T) {
 					upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(excelBPSToolPolicyResponse))}}
 					svc := openAIClientToolsTestService(upstream)
 					account := excelAccount()
+					if tc.nativeReason != "" && !omit {
+						delete(account.Credentials, "client_id")
+					}
 					if omit {
 						account.Extra["openai_excel_bps_omit_unsupported_tools"] = true
 					}
@@ -104,6 +107,7 @@ func TestExcelBPSToolPolicyRespectsModelScope(t *testing.T) {
 		t.Run(fmt.Sprint(models), func(t *testing.T) {
 			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(excelBPSToolPolicyResponse))}}
 			account := excelAccount()
+			delete(account.Credentials, "client_id")
 			account.Extra["openai_excel_bps_omit_unsupported_tools"] = true
 			account.Extra["openai_excel_bps_models"] = models
 			rec := httptest.NewRecorder()

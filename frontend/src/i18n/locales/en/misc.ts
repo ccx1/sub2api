@@ -309,6 +309,12 @@ export default {
 
   // Payment System
   payment: {
+    renewalMode: {
+      title: 'Renewal mode', currentExpiry: 'Current expiry: {date}',
+      restart: 'Restart term', extend: 'Extend term (default)',
+      restartHint: 'Reset daily, weekly and monthly usage and start a new term when payment completes. Unused remaining time is discarded.',
+      extendHint: 'Keep current usage and add the plan duration to the existing expiry.',
+    },
     title: 'Recharge / Subscription',
     amountLabel: 'Amount',
     paymentAmount: 'Payment Amount',

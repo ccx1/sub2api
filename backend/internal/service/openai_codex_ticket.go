@@ -34,26 +34,27 @@ const (
 var ErrOpenAICodexTicketUnavailable = errors.New("codex turn-state ticket unavailable")
 
 type openAICodexTicket struct {
-	AttemptID           string                    `json:"attempt_id,omitempty"`
-	Invalidation        *CodexTicketInvalidation  `json:"invalidation,omitempty"`
-	Revoked             bool                      `json:"revoked,omitempty"`
-	Verified            bool                      `json:"verified,omitempty"`
-	VerificationSkipped bool                      `json:"verification_skipped,omitempty"`
-	Standby             *openAICodexTicket        `json:"standby,omitempty"`
-	Reserve             []*openAICodexTicket      `json:"reserve,omitempty"`
-	RouteRotation       *codexTicketRouteRotation `json:"route_rotation,omitempty"`
-	Binding             string                    `json:"binding,omitempty"`
-	AccountBinding      string                    `json:"account_binding,omitempty"`
-	Egress              string                    `json:"egress,omitempty"`
-	HarvestProxyID      int64                     `json:"harvest_proxy_id,omitempty"`
-	HarvestProxyName    string                    `json:"harvest_proxy_name,omitempty"`
-	HarvestEgress       string                    `json:"harvest_egress,omitempty"`
-	HarvestCountry      string                    `json:"harvest_country,omitempty"` // 采集出口国家，判断 __oailb 节点是否跨大区
-	SessionID           string                    `json:"session_id,omitempty"`
-	AccountID           int64                     `json:"account_id"`
-	Model               string                    `json:"model"`
-	State               string                    `json:"state"`
-	CredentialMode      string                    `json:"credential_mode,omitempty"`
+	AttemptID               string                    `json:"attempt_id,omitempty"`
+	Invalidation            *CodexTicketInvalidation  `json:"invalidation,omitempty"`
+	Revoked                 bool                      `json:"revoked,omitempty"`
+	Verified                bool                      `json:"verified,omitempty"`
+	VerificationSkipped     bool                      `json:"verification_skipped,omitempty"`
+	ResponseFailureAccepted bool                      `json:"response_failure_accepted,omitempty"`
+	Standby                 *openAICodexTicket        `json:"standby,omitempty"`
+	Reserve                 []*openAICodexTicket      `json:"reserve,omitempty"`
+	RouteRotation           *codexTicketRouteRotation `json:"route_rotation,omitempty"`
+	Binding                 string                    `json:"binding,omitempty"`
+	AccountBinding          string                    `json:"account_binding,omitempty"`
+	Egress                  string                    `json:"egress,omitempty"`
+	HarvestProxyID          int64                     `json:"harvest_proxy_id,omitempty"`
+	HarvestProxyName        string                    `json:"harvest_proxy_name,omitempty"`
+	HarvestEgress           string                    `json:"harvest_egress,omitempty"`
+	HarvestCountry          string                    `json:"harvest_country,omitempty"` // 采集出口国家，判断 __oailb 节点是否跨大区
+	SessionID               string                    `json:"session_id,omitempty"`
+	AccountID               int64                     `json:"account_id"`
+	Model                   string                    `json:"model"`
+	State                   string                    `json:"state"`
+	CredentialMode          string                    `json:"credential_mode,omitempty"`
 	// 发送投影仅属于已验证的运行时 receipt，不改变库存原票和撤销身份。
 	CookieMode           string         `json:"-"`
 	CookiePolicyVerified bool           `json:"-"`
@@ -352,7 +353,7 @@ func (s *OpenAIGatewayService) applyOpenAICodexTicket(ctx context.Context, accou
 }
 
 func (s *OpenAIGatewayService) applyOpenAICodexTicketSnapshot(ctx context.Context, account *Account, model string, h http.Header) (*openAICodexTicketReceipt, error) {
-	if s == nil || h == nil || !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
+	if s == nil || h == nil || !openAICPSAllowsRequestTickets(account) || !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
 		return nil, nil
 	}
 	model = normalizeOpenAICodexTicketModel(model)
@@ -435,6 +436,9 @@ func (s *OpenAIGatewayService) applyOpenAICodexTicketSnapshot(ctx context.Contex
 // （默认非空），此时若门控仍按客户端原始模型判定，就会把「实际出站是非门控
 // 模型、根本不需要票」的 compact 请求整片误拦成不可调度。
 func (s *OpenAIGatewayService) openAICodexTicketOutboundModel(account *Account, requestedModel string, requireCompact bool) string {
+	if account.IsOpenAICPSModeEnabled() {
+		return strings.TrimSpace(requestedModel)
+	}
 	if account.IsExcelBPSEnabledForModel(requestedModel) {
 		return account.GetMappedModel(requestedModel)
 	}
@@ -461,14 +465,17 @@ func (s *OpenAIGatewayService) openAICodexTicketOutboundModel(account *Account, 
 // outboundModel 必须是真正会发给上游的模型名（openAICodexTicketOutboundModel），
 // 不是客户端原始模型：注入侧读的是出站 body.model，两侧口径必须一致。
 func (s *OpenAIGatewayService) openAICodexTicketBlocksAccount(account *Account, outboundModel string) bool {
-	if account.IsPrismBrowserEnabledForModel(outboundModel) {
+	if !account.IsOpenAICPSModeEnabled() && account.IsPrismBrowserEnabledForModel(outboundModel) {
 		return false
 	}
 	return s.openAICodexTicketBlocksAccountContext(withCodexTicketTurnAdmission(context.Background()), account, outboundModel)
 }
 
 func (s *OpenAIGatewayService) openAICodexTicketBlocksAccountContext(ctx context.Context, account *Account, outboundModel string) bool {
-	if account.IsPrismBrowserEnabledForModel(outboundModel) {
+	if !openAICPSAllowsRequestTickets(account) {
+		return false
+	}
+	if !account.IsOpenAICPSModeEnabled() && account.IsPrismBrowserEnabledForModel(outboundModel) {
 		return false
 	}
 	if ctx.Err() != nil {
@@ -492,14 +499,14 @@ func (s *OpenAIGatewayService) openAICodexTicketBlocksAccountContext(ctx context
 	if account == nil {
 		return true
 	}
-	if !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
+	if !openAICPSAllowsRequestTickets(account) || !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
 		return false
 	}
 	account = s.codexTicketAdmissionAccount(ctx, account)
 	if account == nil {
 		return true
 	}
-	if !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
+	if !openAICPSAllowsRequestTickets(account) || !OpenAICodexTicketAccountEnabled(account) || !isOpenAICodexTicketAccount(account, model) {
 		return false
 	}
 	// 逐轮准入由发送时的原子领取判定，允许本轮发送刚领取的最后一张票。
@@ -570,6 +577,9 @@ func (s *OpenAIGatewayService) StartOpenAICodexTicketHarvester() {
 	s.codexModelQuality.mu.Unlock()
 	go func() {
 		defer close(done)
+		coverageDone := make(chan struct{})
+		go func() { defer close(coverageDone); s.runCodexTicketCoverageLoop(ctx) }()
+		defer func() { cancel(); <-coverageDone }()
 		qualityDone := make(chan struct{})
 		go func() {
 			defer close(qualityDone)
@@ -693,12 +703,12 @@ func IsOpenAICodexTicketExtraKey(key string) bool {
 func MergeOpenAICodexTicketExtra(extra, current map[string]any) map[string]any {
 	result := maps.Clone(extra)
 	for key := range result {
-		if IsOpenAICodexTicketExtraKey(key) {
+		if IsOpenAICodexTicketExtraKey(key) || IsOpenAICPSCookiePrivateExtraKey(key) || key == ExcelBPSCredentialStateExtraKey {
 			delete(result, key)
 		}
 	}
 	for key, value := range current {
-		if IsOpenAICodexTicketExtraKey(key) {
+		if IsOpenAICodexTicketExtraKey(key) || IsOpenAICPSCookiePrivateExtraKey(key) || key == ExcelBPSCredentialStateExtraKey {
 			if result == nil {
 				result = make(map[string]any)
 			}
@@ -800,7 +810,7 @@ func IsOpenAICodexTicketPrivateExtraKey(key string) bool {
 func RedactOpenAICodexTicketExtra(extra map[string]any) map[string]any {
 	redacted := maps.Clone(extra)
 	for key := range redacted {
-		if IsOpenAICodexTicketPrivateExtraKey(key) {
+		if IsOpenAICodexTicketPrivateExtraKey(key) || IsOpenAICPSCookiePrivateExtraKey(key) {
 			delete(redacted, key)
 		}
 	}

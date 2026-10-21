@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
 vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]), status: vi.fn().mockResolvedValue({ observed_state: 'ready' }) } }))
+vi.mock('../ExcelOAuthGrantPanel.vue', () => ({ default: { template: '<div data-testid="excel-grant-stub" />' } }))
+import {
+  BUILTIN_PLATFORM_CATALOG,
+  resetPlatformCatalog,
+  setPlatformCatalog
+} from '@/constants/platformCatalog'
 
 const { updateAccountMock, checkMixedChannelRiskMock, authIsSimpleMode } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
@@ -332,13 +339,73 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 
 describe('EditAccountModal', () => {
   it('saves a ready VM account without local OAuth tokens or local strategies', async () => {
-    const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: true, codex_ticket_enabled: true } }
+    const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: true, openai_excel_bps: true, openai_codex_ticket_enabled: true } }
     const wrapper = mountModal(account)
     await flushPromises()
     expect(wrapper.getComponent(AccountExecutionSettings).props('modelValue')).toEqual({ mode: 'vm2api', connectionId: 'conn' })
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
-    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, codex_ticket_enabled: false }) }))
+    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: false, openai_excel_bps: false, openai_codex_ticket_enabled: false }) }))
     expect(updateAccountMock.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    wrapper.unmount()
+  })
+  it('loads and explicitly clears the request timezone without replacing the primary credentials', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.extra = { openai_request_timezone: 'Asia/Shanghai' }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect((wrapper.get('[data-testid="edit-request-timezone"]').element as HTMLInputElement).value).toBe('Asia/Shanghai')
+    await wrapper.get('[data-testid="edit-request-timezone"]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra.openai_request_timezone).toBe('')
+    wrapper.unmount()
+  })
+  it('restores CPS identity and keeps it and TLS when CPS is disabled', async () => {
+    const profile = { mode: 'custom', userAgent: 'codex_exec/0.155.0' }
+    const account = buildOpenAIOAuthParentAccount()
+    account.extra = { openai_cps_enabled: true, openai_cps_profile: profile, openai_cps_tls_strategy: 'compat' }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect((wrapper.get('[data-testid="cps-profile-settings"] textarea').element as HTMLTextAreaElement).value).toBe(profile.userAgent)
+    expect((wrapper.get('[data-testid="edit-cps-tls"]').element as HTMLSelectElement).value).toBe('compat')
+    await wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').trigger('click')
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: false, openai_cps_profile: profile, openai_cps_tls_strategy: 'compat' })
+    wrapper.unmount()
+  })
+  it('restores CPS switches and preserves borrowing and outbound settings when CPS is disabled', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.proxy_id = 7
+    account.extra = { openai_cps_enabled: true, openai_cps_ticket_enabled: true, custom_flag: 'keep', proxy_mode: 'random', random_proxy_pool_scope: 'all', random_proxy_empty_pool_policy: 'direct' }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-testid="edit-openai-cps-ticket-toggle"]').attributes('aria-checked')).toBe('true')
+    await wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').trigger('click')
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: false, openai_cps_ticket_enabled: true, custom_flag: 'keep', proxy_mode: 'random', random_proxy_empty_pool_policy: 'direct' })
+    wrapper.unmount()
+  })
+
+  it.each(['oauth', 'setup-token'])('saves independent CPS borrowing on a %s account', async type => {
+    const account = { ...buildOpenAIOAuthParentAccount(), type, proxy_id: 7, extra: { openai_cps_enabled: true, openai_cps_ticket_enabled: false } }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    await wrapper.get('[data-testid="edit-openai-cps-ticket-toggle"]').trigger('click')
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: true, openai_cps_ticket_enabled: true })
+    expect(updateAccountMock.mock.lastCall?.[1].proxy_id).toBe(7)
+    wrapper.unmount()
+  })
+
+  it.each([
+    { parent_account_id: 5 }, { credentials: { auth_mode: 'agentIdentity' } },
+    { credentials: { auth_mode: 'personalAccessToken' } }, { type: 'apikey' }
+  ])('hides CPS for unsupported account %j', override => {
+    const wrapper = mountModal({ ...buildOpenAIOAuthParentAccount(), ...override })
+    expect(wrapper.find('[data-testid="edit-openai-cps-mode-toggle"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('passes the resolved subscription country only for OAuth accounts', () => {
@@ -1556,6 +1623,104 @@ describe('EditAccountModal', () => {
       account_mode: 'go',
       api_protocol: 'adaptive',
       base_url: 'https://opencode.ai/zen/go/v1'
+    })
+  })
+
+  describe('providers using the generic form', () => {
+    beforeEach(() => {
+      setPlatformCatalog({
+        platforms: [
+          ...BUILTIN_PLATFORM_CATALOG.platforms,
+          {
+            id: 'acme_router',
+            display_name: 'Acme Router',
+            gateway: 'openai',
+            cn_provider: false,
+            multi_protocol: {
+              default_mode: 'standard',
+              routing: 'by_model',
+              modes: [
+                {
+                  mode: 'standard',
+                  base_urls: {
+                    chat_completions: 'https://api.acme-router.example/provider/v1',
+                    anthropic: 'https://api.acme-router.example/provider'
+                  },
+                  protocol_rules: [{ pattern: 'claude-*', protocol: 'anthropic' }]
+                },
+                {
+                  mode: 'team',
+                  base_urls: {
+                    chat_completions: 'https://team.acme-router.example/provider/v1',
+                    anthropic: 'https://team.acme-router.example/provider'
+                  },
+                  protocol_rules: [{ pattern: 'sonnet-*', protocol: 'anthropic' }]
+                }
+              ]
+            }
+          }
+        ],
+        composite_precedence: [...BUILTIN_PLATFORM_CATALOG.composite_precedence, 'acme_router']
+      })
+      checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    })
+
+    afterEach(() => {
+      resetPlatformCatalog()
+    })
+
+    function commandCodeAccount() {
+      const account = buildAccount()
+      account.platform = 'acme_router'
+      account.credentials = {
+        api_key: 'sk-cc',
+        account_mode: 'standard',
+        api_protocol: 'adaptive',
+        base_url: 'https://relay.example.com/v1',
+        api_base_urls: {
+          chat_completions: 'https://relay.example.com/v1',
+          anthropic: 'https://relay.example.com'
+        },
+        protocol_rules: [{ pattern: 'custom-*', protocol: 'anthropic' }]
+      }
+      updateAccountMock.mockReset().mockResolvedValue(account)
+      return account
+    }
+
+    it('preserves stored endpoints and rules on submit', async () => {
+      const wrapper = mountModal(commandCodeAccount())
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+      expect(updateAccountMock).toHaveBeenCalledTimes(1)
+      expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
+        account_mode: 'standard',
+        api_protocol: 'adaptive',
+        base_url: 'https://relay.example.com/v1',
+        api_base_urls: {
+          chat_completions: 'https://relay.example.com/v1',
+          anthropic: 'https://relay.example.com'
+        },
+        protocol_rules: [{ pattern: 'custom-*', protocol: 'anthropic' }]
+      })
+      expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.api_base_urls).not.toHaveProperty('responses')
+    })
+
+    it('offers the provider modes and keeps customised endpoints when switching mode', async () => {
+      const wrapper = mountModal(commandCodeAccount())
+      const modeButtons = wrapper.get('[data-testid="edit-generic-account-mode"]').findAll('button')
+      expect(modeButtons.map(button => button.text())).toEqual(['standard', 'team'])
+      await modeButtons[1].trigger('click')
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+      expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
+        account_mode: 'team',
+        // 自定义端点与规则不是上一模式的默认值，切换模式时保留。
+        api_base_urls: {
+          chat_completions: 'https://relay.example.com/v1',
+          anthropic: 'https://relay.example.com'
+        },
+        protocol_rules: [{ pattern: 'custom-*', protocol: 'anthropic' }]
+      })
     })
   })
 

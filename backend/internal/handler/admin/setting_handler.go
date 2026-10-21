@@ -421,6 +421,9 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ChannelMonitorShowQuota:              settings.ChannelMonitorShowQuota,
 		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
 		PrismBrowserEnabled:                  settings.PrismBrowserEnabled,
+		ExcelBPSEnabled:                      settings.ExcelBPSEnabled,
+		GrokVideoSourceURLEnabled:            settings.GrokVideoSourceURLEnabled,
+		OpenAIRequestTimezoneEnabled:         settings.OpenAIRequestTimezoneEnabled,
 		PrismBrowserBaseURL:                  settings.PrismBrowserBaseURL,
 		PrismBrowserAPIKeyConfigured:         settings.PrismBrowserAPIKeyConfigured,
 
@@ -444,6 +447,8 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		AccountSchedulingThresholds: settings.AccountSchedulingThresholds,
 		AllowUserViewErrorRequests:  settings.AllowUserViewErrorRequests,
 		UsageShowLongContextBadge:   settings.UsageShowLongContextBadge,
+		UsageShowCacheRate:          settings.UsageShowCacheRate,
+		UsageShowCacheRateToUsers:   settings.UsageShowCacheRateToUsers,
 		RequestCaptureEnabled:       settings.RequestCaptureEnabled,
 		RequestCaptureQuotaMiB:      settings.RequestCaptureQuotaMiB,
 		RequestCaptureRetentionDays: settings.RequestCaptureRetentionDays,

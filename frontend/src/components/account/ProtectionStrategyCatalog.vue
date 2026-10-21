@@ -10,7 +10,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="font-semibold text-gray-900 dark:text-white">{{ strategy.name }}</h3>
             <span v-if="strategy.id === defaultMode" class="rounded px-2 py-0.5 text-xs text-primary-600 bg-primary-50 dark:bg-primary-900/30 dark:text-primary-300">{{ t('accountProtection.defaultBadge') }}</span>
-            <span v-if="!strategy.apply_supported" class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">{{ t('accountProtection.previewOnly') }}</span>
+            <span v-if="!strategy.apply_supported && !strategy.overlay" class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">{{ t('accountProtection.previewOnly') }}</span>
           </div>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ strategy.description }}</p>
         </div>
@@ -18,7 +18,7 @@
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.identity') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ label('identityModes', strategy.identity_mode) }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.tls') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ label('tlsModes', strategy.tls_profile) }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.concurrency') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ strategy.max_concurrency || t('accountProtection.unchanged') }}</dd></div>
-          <div class="border-t border-gray-100 pt-2 dark:border-dark-700"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('accountProtection.applicability') }}</dt><dd class="mt-1 text-gray-700 dark:text-gray-300">{{ t(strategy.requires_openai_oauth ? 'accountProtection.openaiOnly' : 'accountProtection.compatibleAccounts') }}</dd></div>
+          <div class="border-t border-gray-100 pt-2 dark:border-dark-700"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('accountProtection.applicability') }}</dt><dd class="mt-1 text-gray-700 dark:text-gray-300">{{ t(strategy.requires_cps ? 'admin.accounts.openai.cpsTLS.onlyCPS' : strategy.requires_openai_oauth ? 'accountProtection.openaiOnly' : 'accountProtection.compatibleAccounts') }}</dd></div>
         </dl>
       </article>
     </div>

@@ -3,8 +3,28 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
+
+// 第三方地址不能套用 Google 官方账号等级和每日重置时间。
+func isOfficialGeminiAPIBaseURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "https") &&
+		strings.EqualFold(u.Host, "generativelanguage.googleapis.com") &&
+		strings.TrimRight(u.EscapedPath(), "/") == "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
 
 // geminiAIStudioActions 是允许出现在上游 URL 里的 action 集合，与 ForwardNative
 // 的入站校验保持一致，同时避免 compat 侧把可变字符串直接拼进 path。

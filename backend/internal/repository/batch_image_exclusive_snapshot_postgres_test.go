@@ -24,6 +24,7 @@ func exclusiveBatchSnapshotFixture(t *testing.T) *admissionPGFixture {
 	 VALUES('legacy-before-exclusive',1,'gemini_api','gemini-2.5-flash-image',1,0.6)`)
 	f.migrate(t, "269_batch_image_exclusive_snapshot.sql")
 	f.migrate(t, "269_batch_image_exclusive_snapshot.sql")
+	f.migrate(t, "270_batch_image_exclusive_quota_snapshot.sql")
 	return f
 }
 

@@ -90,6 +90,22 @@ function mountModal(account: Record<string, unknown> = {
 }
 
 describe('AccountTestModal', () => {
+  it('renders safe upstream evidence and clears it for a new account', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true }); await flushPromises()
+    global.fetch = vi.fn().mockResolvedValue(createStreamResponse([
+      'data: {"type":"upstream_response","upstream_status":403,"upstream_model":"gpt-test","request_id":"req-1","upstream_error_code":"forbidden"}\n',
+      'data: {"type":"test_complete","success":false}\n'
+    ])) as any
+    await wrapper.findAll('button').find(button => button.text().includes('admin.accounts.startTest'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="upstream-evidence"]').text()).toContain('403')
+    expect(wrapper.get('[data-testid="upstream-evidence"]').text()).toContain('req-1')
+    await wrapper.setProps({ account: { id: 43, name: 'Other', platform: 'gemini', type: 'apikey', status: 'active' } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="upstream-evidence"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
   beforeEach(() => {
     getAvailableModels.mockResolvedValue([
       { id: 'gemini-2.0-flash', display_name: 'Gemini 2.0 Flash' },

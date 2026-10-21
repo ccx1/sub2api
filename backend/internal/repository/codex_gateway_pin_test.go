@@ -369,6 +369,27 @@ func TestAstraGatewayTargetPreparesSourceBeforeForwarding(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
+func TestAstraGatewayTicketProbeCanKeepTargetCookie(t *testing.T) {
+	cfg := &config.Config{}
+	replace := false
+	cfg.Gateway.CodexGatewayPin = pinConfig()
+	cfg.Gateway.CodexGatewayPin.ReplaceTicketCookie = &replace
+	cfg.SetAstraRoutingLoader(func(context.Context) config.AstraRoutingSettings {
+		return config.AstraRoutingSettings{CookiePool: cfg.Gateway.CodexGatewayPin}
+	})
+	wrapper := &astraRoutingUpstream{cfg: cfg}
+	wrapper.delegate = gatewayPinDelegate{call: func(r *http.Request, _ string, id int64, _ int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+		require.Equal(t, int64(300), id)
+		require.Equal(t, "__oailb=target-route", r.Header.Get("Cookie"))
+		return pinResponse(""), nil
+	}}
+	req := pinRequest(t).WithContext(service.WithCodexTicketProbeRequest(context.Background()))
+	req.Header.Set("Cookie", "__oailb=target-route")
+	resp, err := wrapper.Do(req, "", 300, 1)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+}
+
 func TestTrustedSourceAcquisitionDoesNotRequireCandyAnswer(t *testing.T) {
 	for _, controlled := range []bool{false, true} {
 		pool := &codexGatewayPinUpstream{config: pinConfig()}

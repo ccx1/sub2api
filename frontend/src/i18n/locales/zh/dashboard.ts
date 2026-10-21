@@ -66,6 +66,28 @@ export default {
 
   // API Keys
   keys: {
+    quickConfigure: '一键配置',
+    quickConfigureModal: {
+      title: 'Codex 一键配置',
+      warning: '脚本内含当前 API 密钥，请仅在本人电脑上运行，不要分享或提交到代码仓库。',
+      description: '下载并运行脚本后生成 Codex 配置。默认拒绝覆盖已有配置；明确勾选后先备份再替换。脚本含密钥，请妥善保管。',
+      replaceExisting: '允许替换已有配置（先创建备份）',
+      macLinux: 'macOS / Linux',
+      windows: 'Windows',
+      importCatalog: '同时导入当前 API Key 的模型目录',
+      importCatalogHint: '默认关闭。开启后会获取当前 Key 可用模型，并一并生成 codex-models.json。',
+      importCatalogLoading: '正在获取模型目录…',
+      importCatalogReady: '模型目录已准备好，共 {count} 个模型。',
+      importCatalogError: '模型目录获取失败，请取消勾选后重试，或检查 API Key 是否可用。',
+      copy: '复制脚本',
+      copied: '已复制',
+      download: '下载脚本',
+      copySuccessMessage: '脚本已复制到剪贴板，请粘贴保存后运行脚本完成 Codex 配置。',
+      downloadSuccessMessage: '脚本已下载，请运行脚本完成 Codex 配置；看到配置成功提示后重启 Codex。',
+      errorMessage: '操作未完成，请重试或检查浏览器的剪贴板和下载权限。',
+      runTitle: '运行方式',
+      windowsRun: '下载 .cmd 文件后双击运行，无需安装额外包。确认系统弹窗或终端结果后按任意键关闭窗口；配置成功后完全退出并重启 Codex。'
+    },
     title: 'API 密钥',
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',
@@ -419,7 +441,17 @@ export default {
     latencyFirstToken: '首字',
     latencyDuration: '总耗时',
     latencyTps: '平均 TPS',
+    latencyCacheRate: '缓存率',
+    latencyCacheRateHint: '缓存率 = 缓存读取 {read} ÷ (输入 {input} + 缓存读取 {read} + 缓存写入 {write})。与渠道监控和用量趋势同一口径。',
     latencyTpsHint: '平均 TPS = 输出 Token ÷ 总耗时(秒). 包含等待时间及上游计入输出用量的推理 Token, 不代表模型实际生成速度.',
+    latencyTpsUnavailable: {
+      singleToken: '只记到 1 个输出 Token，算不出速度。多是流式请求中途中断（上游报错或客户端断开）：上游没发最终用量，只记下了开头的 1 个 Token。',
+      noOutput: '没有记录到输出 Token，算不出速度。',
+      noDuration: '没有记录总耗时，算不出速度。',
+      media: '图片和视频请求不计算 TPS。'
+    },
+    outputTps: '输出 TPS',
+    outputTpsHint: '输出 Token ÷ 总耗时（包含首字等待），单位 tok/s。输出 Token 可能包含推理 Token。',
     time: '时间',
     ws: 'WS',
     stream: '流式',

@@ -4,8 +4,6 @@ import SharedAccountDialog from '../SharedAccountDialog.vue'
 import SharedCredentialsForm from '../SharedCredentialsForm.vue'
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
 import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
-vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { sharedConnections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM' }]) } }))
-import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
 import type { SharedAccount } from '@/api/sharedPool'
 
 const { create, update } = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }))
@@ -37,6 +35,15 @@ describe('shared account creation and edit boundaries', () => {
     await wrapper.get('[data-test="exclusive-choice"]').trigger('click')
     await wrapper.get('form').trigger('submit'); await flushPromises()
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ exclusive: true, execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false, excel_bps_enabled: false, prism_browser_enabled: false, proxy_url: '' }))
+    wrapper.unmount()
+  })
+  it('updates or clears a bound request timezone without changing credentials', async () => {
+    const wrapper = render(true, { openai_request_timezone: 'Asia/Shanghai' } as Partial<SharedAccount>)
+    expect((wrapper.get('[data-testid="shared-request-timezone"]').element as HTMLInputElement).value).toBe('Asia/Shanghai')
+    await wrapper.get('[data-testid="shared-request-timezone"]').setValue('')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ openai_request_timezone: '' }))
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('credentials')
     wrapper.unmount()
   })
   beforeEach(() => { vi.clearAllMocks(); create.mockResolvedValue({}); update.mockResolvedValue({}) })

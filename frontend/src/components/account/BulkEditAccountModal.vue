@@ -36,6 +36,12 @@
       </div>
 
       <!-- Excel / BPS protocol (ChatGPT OAuth only) -->
+      <div v-if="allOpenAIPassthroughCapable" class="space-y-2">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableRequestTimezone" type="checkbox" data-testid="bulk-request-timezone-enabled" />{{ t('admin.accounts.requestTimezone') }}</label>
+        <input v-if="enableRequestTimezone" v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="bulk-request-timezone" />
+        <p class="input-hint">{{ t('admin.accounts.requestTimezoneBulkHint') }}</p>
+        <p v-if="allOpenAIOAuthOnly" class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
+      </div>
       <div v-if="allPrismEligible" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="flex items-center gap-2 text-sm">
           <input v-model="enablePrismBrowser" type="checkbox" data-testid="bulk-prism-participate" />
@@ -204,6 +210,44 @@
             />
           </button>
         </div>
+      </div>
+
+      <div v-if="allOpenAICPSEligible" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <div class="flex-1 pr-4">
+            <label class="input-label mb-0" for="bulk-edit-openai-cps-enabled">{{ t('admin.accounts.openai.cpsMode') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.cpsModeDesc') }}</p>
+          </div>
+          <input v-model="enableOpenAICPS" id="bulk-edit-openai-cps-enabled" type="checkbox" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+        </div>
+        <div v-if="enableOpenAICPS" class="space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm">{{ t('admin.accounts.openai.cpsMode') }}</span>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="openaiCPSModeEnabled"
+            :aria-label="t('admin.accounts.openai.cpsMode')"
+            data-testid="bulk-edit-openai-cps-mode-toggle"
+            @click="openaiCPSModeEnabled = !openaiCPSModeEnabled"
+            :class="['relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2', openaiCPSModeEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']"
+          >
+            <span :class="['pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition', openaiCPSModeEnabled ? 'translate-x-5' : 'translate-x-0']" />
+            </button>
+          </div>
+        </div>
+        <div class="mt-3 flex items-center justify-between gap-3">
+          <label for="bulk-edit-openai-cps-ticket-apply" class="text-sm">{{ t('admin.accounts.openai.cpsTicketEnabled') }}</label>
+          <input v-model="enableOpenAICPSTicket" id="bulk-edit-openai-cps-ticket-apply" type="checkbox" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+        </div>
+        <div v-if="enableOpenAICPSTicket" class="mt-3 flex items-center justify-between gap-3">
+          <span class="text-sm">{{ t('admin.accounts.openai.cpsTicketEnabled') }}</span>
+          <Toggle v-model="openaiCPSTicketEnabled" :aria-label="t('admin.accounts.openai.cpsTicketEnabled')" data-testid="bulk-edit-openai-cps-ticket-enabled" />
+        </div>
+        <label class="mt-3 flex items-center justify-between gap-3 text-sm"><span>{{ t('admin.accounts.openai.cpsProfile.applyBulk') }}</span><input v-model="enableOpenAICPSProfile" type="checkbox" data-testid="bulk-cps-profile-apply" /></label>
+        <CPSProfileSettings v-if="enableOpenAICPSProfile" v-model="openaiCPSProfile" v-model:error="openaiCPSProfileError" class="mt-3" />
+        <label class="mt-3 flex items-center justify-between gap-3 text-sm"><span>{{ t('admin.accounts.openai.cpsTLS.applyBulk') }}</span><input v-model="enableOpenAICPSTLS" type="checkbox" data-testid="bulk-cps-tls-apply" /></label>
+        <label v-if="enableOpenAICPSTLS" class="mt-3 block"><span class="input-label">{{ t('admin.accounts.openai.cpsTLS.title') }}</span><select v-model="openaiCPSTLSStrategy" class="input" data-testid="bulk-cps-tls"><option value="inherit">{{ t('admin.accounts.openai.cpsTLS.inherit') }}</option><option value="compat" :disabled="!enableOpenAICPS || !openaiCPSModeEnabled">{{ t('admin.accounts.openai.cpsTLS.compat') }}</option></select><p class="input-hint">{{ t('admin.accounts.openai.cpsTLS.description') }}</p></label>
       </div>
 
       <!-- OpenAI Codex namespace 工具摊平（兼容开关，仅 OAuth） -->
@@ -1703,6 +1747,9 @@ import { randomProxyExtra, isValidRandomProxyReuseMinutes, normalizeRandomProxyG
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
+import Toggle from '@/components/common/Toggle.vue'
+import CPSProfileSettings from '@/components/account/CPSProfileSettings.vue'
+import { openAICPSProfilePatch, type OpenAICPSProfile, type OpenAICPSTLSStrategy } from '@/utils/openaiCPSProfile'
 import { defaultPrismBrowserOptions, normalizePrismBrowserOptions } from '@/utils/prismBrowserOptions'
 import Icon from '@/components/icons/Icon.vue'
 import {
@@ -1743,6 +1790,7 @@ interface Props {
     selectedPlanTypes?: string[]
     selectedExcelBPSEligible?: boolean
     selectedPrismEligible?: boolean
+    selectedCPSEligible?: boolean
   }
   proxies: ProxyConfig[]
   groups: AdminGroup[]
@@ -1757,6 +1805,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const enableRequestTimezone = ref(false)
+const openaiRequestTimezone = ref('')
 
 // Platform awareness
 const targetMode = computed(() => props.target?.mode ?? 'selected')
@@ -1804,6 +1854,7 @@ const allOpenAIExcelBPSEligible = computed(() =>
   allOpenAIOAuthOnly.value && props.target?.selectedExcelBPSEligible === true
 )
 const allPrismEligible = computed(() => allOpenAIOAuthOnly.value && props.target?.selectedPrismEligible === true)
+const allOpenAICPSEligible = computed(() => allOpenAIOAuth.value && props.target?.selectedCPSEligible === true)
 
 const allOpenAIAPIKey = computed(() => {
   return (
@@ -1956,6 +2007,15 @@ const excelBPS403GroupOptions = computed(() => [
     .map(group => ({ value: group.id, label: group.name }))
 ])
 const openaiPassthroughEnabled = ref(false)
+const enableOpenAICPS = ref(false)
+const enableOpenAICPSTicket = ref(false)
+const openaiCPSModeEnabled = ref(false)
+const openaiCPSTicketEnabled = ref(false)
+const enableOpenAICPSProfile = ref(false)
+const openaiCPSProfile = ref<OpenAICPSProfile | null>(null)
+const openaiCPSProfileError = ref<string | null>(null)
+const enableOpenAICPSTLS = ref(false)
+const openaiCPSTLSStrategy = ref<OpenAICPSTLSStrategy>('compat')
 
 const handleRandomProxyChange = (enabled: boolean) => {
   if (enabled) {
@@ -2207,6 +2267,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
 
   if (enableProxy.value) {
+    // 保留原代理批量更新语义。
     // 后端期望 proxy_id: 0 表示清除代理，而不是 null。随机代理同样清空固定代理列。
     updates.proxy_id = randomProxyEnabled.value || proxyId.value === null ? 0 : proxyId.value
     const extra = ensureExtra()
@@ -2286,6 +2347,14 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
+  if (enableRequestTimezone.value && allOpenAIPassthroughCapable.value) {
+    const timezone = openaiRequestTimezone.value.trim()
+    if (timezone) {
+      try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format() }
+      catch { appStore.showError(t('admin.accounts.requestTimezoneInvalid')); return null }
+    }
+    ensureExtra().openai_request_timezone = timezone
+  }
   if (enablePrismBrowser.value && allPrismEligible.value) {
     const extra = ensureExtra()
     extra.openai_prism_browser = prismBrowserEnabled.value
@@ -2298,6 +2367,13 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     if (!openaiPassthroughEnabled.value) {
       extra.openai_oauth_passthrough = false
     }
+  }
+
+  if (allOpenAICPSEligible.value) {
+    if (enableOpenAICPS.value) ensureExtra().openai_cps_enabled = openaiCPSModeEnabled.value
+    if (enableOpenAICPSTicket.value) ensureExtra().openai_cps_ticket_enabled = openaiCPSTicketEnabled.value
+    if (enableOpenAICPSProfile.value) Object.assign(ensureExtra(),openAICPSProfilePatch(openaiCPSProfile.value))
+    if (enableOpenAICPSTLS.value) ensureExtra().openai_cps_tls_strategy = openaiCPSTLSStrategy.value
   }
 
   // 同时校验可见性：勾选后又改了目标筛选条件时，不应把该键写到非 OAuth 账号上
@@ -2517,11 +2593,13 @@ const preCheckMixedChannelRisk = async (built: Record<string, unknown>): Promise
 }
 
 const handleSubmit = async () => {
-  if (submitting.value) return
   if (enableExecution.value && execution.value.mode === 'vm2api') {
     enableProxy.value = false; enableProxyRegion.value = false; enableCodexTicketProxy.value = false
-    enableExcelBPS.value = false; enablePrismBrowser.value = false
+    enableExcelBPS.value = false; enablePrismBrowser.value = false; enableOpenAICPSProfile.value = false
+    openaiCPSProfileError.value = null
   }
+  if (enableOpenAICPSProfile.value && openaiCPSProfileError.value) { appStore.showError(t(openaiCPSProfileError.value)); return }
+  if (submitting.value) return
   const regionError = enableProxyRegion.value && accountProxyRegionValidationError(proxyRegion.value)
   if (regionError) {
     appStore.showError(t(regionError))
@@ -2563,8 +2641,10 @@ const handleSubmit = async () => {
     enableDailyCooldown.value ||
     enableBaseUrl.value ||
     (enableExcelBPS.value && allOpenAIExcelBPSEligible.value) ||
+    (enableRequestTimezone.value && allOpenAIPassthroughCapable.value) ||
     (enablePrismBrowser.value && allPrismEligible.value) ||
     enableOpenAIPassthrough.value ||
+    (allOpenAICPSEligible.value && (enableOpenAICPS.value || enableOpenAICPSTicket.value || enableOpenAICPSProfile.value || enableOpenAICPSTLS.value)) ||
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
@@ -2727,6 +2807,8 @@ watch(
       execution.value = readAccountExecution()
       // Reset all enable flags
       enableBaseUrl.value = false
+      enableRequestTimezone.value = false
+      openaiRequestTimezone.value = ''
       enableModelRestriction.value = false
       enableCustomErrorCodes.value = false
       enableInterceptWarmup.value = false
@@ -2785,6 +2867,15 @@ watch(
       excelBPSAutoMoveOn403.value = false
       excelBPS403TargetGroupID.value = ''
       openaiPassthroughEnabled.value = false
+      enableOpenAICPS.value = false
+      enableOpenAICPSTicket.value = false
+      openaiCPSModeEnabled.value = false
+      openaiCPSTicketEnabled.value = false
+      enableOpenAICPSProfile.value = false
+      openaiCPSProfile.value = null
+      openaiCPSProfileError.value = null
+      enableOpenAICPSTLS.value = false
+      openaiCPSTLSStrategy.value = 'compat'
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']

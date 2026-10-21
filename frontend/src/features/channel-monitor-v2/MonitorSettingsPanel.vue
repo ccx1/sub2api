@@ -89,11 +89,19 @@
           <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
             {{ t('channelMonitorV2.settings.platformsHint') }}
           </p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <select v-model="newPlatform" data-testid="new-platform" class="input min-w-0 flex-1" :disabled="saving" :aria-label="t('channelMonitorV2.settings.addPlatform')">
+              <option value="">{{ t('channelMonitorV2.settings.choosePlatform') }}</option>
+              <option v-for="option in availablePlatforms" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+            <button type="button" data-testid="add-platform" class="btn btn-secondary" :disabled="saving || !newPlatform || draft.platforms.length >= 64" @click="addPlatform">{{ t('channelMonitorV2.settings.addPlatform') }}</button>
+          </div>
         </div>
         <div class="divide-y divide-gray-100 dark:divide-dark-700">
           <div
-            v-for="platform in draft.platforms"
+            v-for="(platform, index) in draft.platforms"
             :key="platform.platform"
+            :data-platform="platform.platform"
             class="grid grid-cols-1 items-center gap-3 px-5 py-3 sm:grid-cols-[auto_7rem_minmax(0,1fr)_auto]"
           >
             <Toggle v-model="platform.enabled" />
@@ -105,12 +113,12 @@
               :placeholder="t('channelMonitorV2.settings.modelsPlaceholder')"
               @change="setModels(platform, $event)"
             />
-            <span
-              class="badge justify-self-start sm:justify-self-end"
-              :class="platform.models.length ? 'badge-gray' : 'badge badge-primary'"
-            >
-              {{ platform.models.length ? t('channelMonitorV2.settings.badgeOther') : t('channelMonitorV2.settings.badgeAllModels') }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1">
+              <span class="badge badge-gray">{{ platform.models.length ? t('channelMonitorV2.settings.badgeOther') : t('channelMonitorV2.settings.badgeAllModels') }}</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-testid="platform-up" :aria-label="t('channelMonitorV2.settings.moveUp')" :disabled="index === 0" @click="movePlatform(index, -1)">↑</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-testid="platform-down" :aria-label="t('channelMonitorV2.settings.moveDown')" :disabled="index === draft.platforms.length - 1" @click="movePlatform(index, 1)">↓</button>
+              <button v-if="!factoryPlatforms.has(platform.platform)" type="button" class="btn btn-ghost btn-sm" data-testid="platform-remove" :disabled="platform.enabled" @click="removePlatform(platform.platform)">{{ t('channelMonitorV2.settings.removePlatform') }}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -276,6 +284,7 @@ import {
 } from '@/api/channelMonitorV2'
 import { adminAPI } from '@/api/admin'
 import type { AdminGroup } from '@/types'
+import { GROUP_PLATFORM_OPTIONS } from '@/constants/platforms'
 
 const { t, te } = useI18n()
 const appStore = useAppStore()
@@ -284,6 +293,33 @@ const saving = ref(false)
 const draft = ref<MonitorConfig | null>(null)
 const original = ref('')
 const groups = ref<AdminGroup[]>([])
+const newPlatform = ref('')
+const factoryPlatforms = new Set(['anthropic', 'openai', 'grok', 'kiro', 'gemini', 'antigravity'])
+const availablePlatforms = computed(() => {
+  const configured = new Set(draft.value?.platforms.map(item => item.platform))
+  const options = new Map(GROUP_PLATFORM_OPTIONS.map(item => [item.value as string, item.label]))
+  for (const group of groups.value) options.set(group.platform, platformLabel(group.platform))
+  return [...options].filter(([value]) => !configured.has(value)).map(([value, label]) => ({ value, label }))
+})
+
+function addPlatform() {
+  if (saving.value || !draft.value || draft.value.platforms.length >= 64 || !availablePlatforms.value.some(item => item.value === newPlatform.value)) return
+  draft.value.platforms.push({ platform: newPlatform.value, enabled: false, models: [] })
+  newPlatform.value = ''
+}
+
+function movePlatform(index: number, direction: number) {
+  if (!draft.value) return
+  const target = index + direction
+  if (target < 0 || target >= draft.value.platforms.length) return
+  const [item] = draft.value.platforms.splice(index, 1)
+  draft.value.platforms.splice(target, 0, item)
+}
+
+function removePlatform(platform: string) {
+  if (!draft.value || factoryPlatforms.has(platform)) return
+  draft.value.platforms = draft.value.platforms.filter(item => item.platform !== platform || item.enabled)
+}
 
 const dirty = computed(() => (draft.value ? JSON.stringify(draft.value) !== original.value : false))
 const namedModelCount = computed(

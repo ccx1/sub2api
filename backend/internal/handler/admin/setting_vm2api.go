@@ -46,6 +46,7 @@ func (h *SettingHandler) SaveVM2APIConnection(c *gin.Context) {
 		return
 	}
 	input.ManagementKey = ""
+	input.ManagementKeySet = input.ManagementKeyCiphertext != ""
 	response.Success(c, input)
 }
 

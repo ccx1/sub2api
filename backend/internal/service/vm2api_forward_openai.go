@@ -145,6 +145,7 @@ func (s *OpenAIGatewayService) forwardVM2APIOpenAI(ctx context.Context, c *gin.C
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		s.coolDownVM2APIUnreachable(ctx, account, err)
 		return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: []byte(`{"error":{"type":"upstream_error","message":"VM 托管服务不可用"}}`)}
 	}
 	defer resp.Body.Close()

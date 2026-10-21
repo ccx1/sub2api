@@ -39,6 +39,7 @@ func TestBatchImageExclusiveSettlementRecordsKeyCostsOnlyAndSnapshotSurvivesRetr
 	job.BillingMode, job.ExclusiveGroupID = BatchImageBillingModeExclusive, 7
 	job.ExclusiveEventID, job.ExclusiveGrantVersion, job.ExclusiveIdentity = 42, 3, "fixture"
 	job.APIKeyRateLimitEnabled = true
+	job.APIKeyQuotaEnabled = true
 	zero := 0.0
 	job.HoldAmount = &zero
 	repo.jobs[job.BatchID] = job

@@ -1467,7 +1467,11 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 			continue
 		}
 		if s.service.isOpenAIAccountRequestRuntimeBlockedContext(ctx, account, req.RequestedModel, req.RequireCompact) {
-			filterStats.exclude("runtime_blocked")
+			if s.service.isExcelBPSModelCoolingDown(account, req.RequestedModel) {
+				filterStats.exclude(excelBPSModelPermissionFilterReason)
+			} else {
+				filterStats.exclude("runtime_blocked")
+			}
 			continue
 		}
 		// require_privacy_set is a group-scoped eligibility gate. Do not mutate the
@@ -1845,6 +1849,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 		return false, "privacy_not_set"
 	}
 	if s != nil && s.service != nil && s.service.isOpenAIAccountRequestRuntimeBlockedContext(ctx, account, req.RequestedModel, req.RequireCompact) {
+		if s.service.isExcelBPSModelCoolingDown(account, req.RequestedModel) {
+			return false, excelBPSModelPermissionFilterReason
+		}
 		return false, "runtime_blocked"
 	}
 	if s != nil && s.service != nil && s.service.isOpenAIProxyStreamQuarantined(ctx, account) {
@@ -1872,7 +1879,7 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	}) {
 		return false, "shadow_parent_unhealthy"
 	}
-	if req.RequestedModel != "" && !account.IsModelSupported(req.RequestedModel) {
+	if req.RequestedModel != "" && !supportsOpenAIRequestModel(account, req.RequestedModel, req.RequireCompact) {
 		return false, "model_not_supported"
 	}
 	if req.RequestedModel != "" && !account.IsModelAllowedInGroup(req.GroupID, req.RequestedModel) {
@@ -2206,6 +2213,7 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForImages(
 	excludedIDs map[int64]struct{},
 	requiredCapability OpenAIImagesCapability,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	ctx = withOpenAICPSImagesScope(ctx)
 	selection, decision, err := s.selectAccountWithScheduler(ctx, groupID, "", sessionHash, requestedModel, excludedIDs, OpenAIUpstreamTransportHTTPSSE, "", requiredCapability, false, PlatformOpenAI, false, false)
 	if err == nil && selection != nil && selection.Account != nil {
 		return selection, decision, nil
@@ -2433,7 +2441,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				decision.StickySessionHit = true
 				decision.SelectedAccountID = selection.Account.ID
 				decision.SelectedAccountType = selection.Account.Type
-				selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
+				selection.Account = openAICPSAccountForContext(ctx, cloneOpenAICodexTicketAccount(selection.Account))
 				if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 					if selection.ReleaseFunc != nil {
 						selection.ReleaseFunc()
@@ -2549,7 +2557,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	if err != nil || selection == nil || selection.Account == nil {
 		return selection, decision, err
 	}
-	selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
+	selection.Account = openAICPSAccountForContext(ctx, cloneOpenAICodexTicketAccount(selection.Account))
 	if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 		if selection.ReleaseFunc != nil {
 			selection.ReleaseFunc()
@@ -2668,6 +2676,10 @@ func (s *OpenAIGatewayService) ObserveOpenAIAccountHealthFailure(ctx context.Con
 }
 
 func ignoreOpenAIAccountHealthError(err error) bool {
+	var failover *UpstreamFailoverError
+	if errors.As(err, &failover) && failover.IsExcelBPSImageAdmissionRejection() {
+		return true
+	}
 	if isGrokRequestScopedFailure(err) {
 		return true
 	}

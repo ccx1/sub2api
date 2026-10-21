@@ -156,7 +156,8 @@ func TestAstraGroupSchedulingUsesCurrentMembership(t *testing.T) {
 				mock.ExpectRollback()
 			} else {
 				mock.ExpectQuery(`SELECT state FROM astra_scheduling_states`).WillReturnRows(sqlmock.NewRows([]string{"state"}))
-				mock.ExpectQuery(`SELECT COALESCE\(jsonb_agg`).WillReturnRows(sqlmock.NewRows([]string{"groups"}).AddRow([]byte(`[]`)))
+				mock.ExpectQuery(`SELECT account_id,group_id,priority,created_at,allowed_models`).WithArgs(int64(202)).
+					WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at", "allowed_models"}))
 				mock.ExpectCommit()
 			}
 			result, err := repo.ApplyAstraScheduling(t.Context(), 202, value, true)
@@ -178,11 +179,12 @@ func TestAstraGroupSchedulingRestoresPausedMember(t *testing.T) {
 	expectAstraGroupSchedulingStart(t, mock, value, false)
 	expectAstraGroupAccounts(mock, []int64{12}, []int64{202})
 	mock.ExpectQuery(`SELECT state FROM astra_scheduling_states`).WithArgs(int64(202)).WillReturnRows(sqlmock.NewRows([]string{"state"}).AddRow([]byte(`{"mode":"account"}`)))
-	mock.ExpectQuery(`SELECT COALESCE\(jsonb_agg`).WithArgs(int64(202)).WillReturnRows(sqlmock.NewRows([]string{"groups"}).AddRow([]byte(`[]`)))
+	mock.ExpectQuery(`SELECT account_id,group_id,priority,created_at,allowed_models`).WithArgs(int64(202)).
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at", "allowed_models"}))
 	mock.ExpectExec(`UPDATE accounts SET schedulable=true`).WithArgs(int64(202)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`DELETE FROM astra_scheduling_states`).WithArgs(int64(202)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`UPDATE accounts SET updated_at=clock_timestamp\(\)`).WithArgs(int64(202)).WillReturnRows(sqlmock.NewRows([]string{"updated_at"}).AddRow(time.Now()))
 	mock.ExpectExec(`INSERT INTO scheduler_outbox`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(`DELETE FROM astra_scheduling_states`).WithArgs(int64(202)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	result, err := repo.ApplyAstraScheduling(t.Context(), 202, value, true)
 	require.NoError(t, err)

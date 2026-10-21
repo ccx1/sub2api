@@ -51,8 +51,10 @@ type VM2APIAccountState struct {
 	Deleted bool
 }
 type VM2APIWork struct {
-	Binding *VM2APIAccountBinding
-	Lease   VM2APILease
+	Binding         *VM2APIAccountBinding
+	Lease           VM2APILease
+	MutationStarted bool
+	ReadinessLost   bool
 }
 type VM2APIResolvedAccount struct{ BaseURL, APIKey, VMID string }
 
@@ -63,12 +65,17 @@ type VM2APIRepository interface {
 	ListAccountBindings(context.Context) ([]VM2APIAccountBinding, error)
 	GetBinding(context.Context, int64) (*VM2APIAccountBinding, error)
 	DiscoverAccounts(context.Context) error
-	ClaimWork(context.Context, string, time.Duration) (*VM2APIWork, error)
+	// ClaimWork 领取一条到期任务；excludedConnections 中的连接（本进程冷却中）本轮不领取。
+	ClaimWork(ctx context.Context, worker string, ttl time.Duration, excludedConnections []string) (*VM2APIWork, error)
 	CurrentAccount(context.Context, int64) (*VM2APIAccountState, error)
 	SaveBinding(context.Context, VM2APILease, *VM2APIAccountBinding) error
 	CompleteReady(context.Context, VM2APILease, *VM2APIAccountBinding) error
 	FinishWork(context.Context, VM2APILease, time.Duration, string) error
 	ReconcileAccount(context.Context, int64) error
+}
+
+type VM2APIConnectionDeleteRepository interface {
+	DeleteConnection(context.Context, string) error
 }
 
 func VM2APIDesiredState(state *VM2APIAccountState) string {
@@ -77,6 +84,10 @@ func VM2APIDesiredState(state *VM2APIAccountState) string {
 	}
 	a := state.Account
 	if a.Status != StatusActive || !a.Schedulable || !SharedPoolSharingAllowed(a) {
+		return "stopped"
+	}
+	// 本地调度拒绝过期账号的同时，远端也必须停止托管。
+	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !time.Now().Before(*a.ExpiresAt) {
 		return "stopped"
 	}
 	return "ready"

@@ -49,6 +49,8 @@
             <p class="input-hint">{{ t('sharedPool.dailyCooldownHint') }}</p>
           </div>
           <div class="space-y-4">
+            <label class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="shared-import-request-timezone" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
+            <p class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
             <div><label class="flex items-center gap-2 text-sm font-medium"><input v-model="defaults.protection_enabled" type="checkbox" class="h-4 w-4 rounded" />{{ t('sharedPool.protection') }}</label><p class="input-hint">{{ t('sharedPool.protectionHint') }}</p></div>
             <div class="flex items-start justify-between gap-4">
               <div><label for="shared-import-excel-bps" class="input-label">{{ t('sharedPool.excelBPS') }}</label><p class="input-hint">{{ t('sharedPool.excelBPSHint') }}</p></div>
@@ -106,6 +108,7 @@ const props = defineProps<{ show: boolean; config: SharedConfig; initialDefaults
 const emit = defineEmits<{ close: []; imported: [] }>()
 const { t } = useI18n()
 const execution = ref<AccountExecutionSelection>({ mode: props.initialDefaults?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.initialDefaults?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
+const openaiRequestTimezone = ref(props.initialDefaults?.openai_request_timezone || '')
 const app = useAppStore()
 const editableDefaults = { ...props.initialDefaults }
 delete editableDefaults.codex_ticket_enabled
@@ -172,6 +175,10 @@ async function submit() {
   if (importing.value) return
   const executionError = executionSelectionError(execution.value)
   if (executionError) { error.value = t(executionError); return }
+  if (openaiRequestTimezone.value.trim()) {
+    try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value.trim() }).format() }
+    catch { error.value = t('admin.accounts.requestTimezoneInvalid'); return }
+  }
   if (!exclusive.value && !canConsent.value) { error.value = t('sharedPool.settlementRequired'); return }
   const cooldownError = dailyCooldownValidationError(dailyCooldown.value)
   if (cooldownError) { error.value = t(cooldownError); result.value = null; return }
@@ -180,6 +187,7 @@ async function submit() {
     const cooldown = dailyCooldownChanged.value || props.initialDefaults?.daily_cooldown !== undefined
       ? { daily_cooldown: withDailyCooldownExtra(undefined, dailyCooldown.value).daily_cooldown } : {}
     const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, ...(exclusive.value || defaults.exclusive !== undefined ? { exclusive: exclusive.value } : {}), enabled: !exclusive.value, dispatch_consent: !exclusive.value, ...cooldown, name: defaults.name?.trim(),
+      ...(openaiRequestTimezone.value.trim() ? { openai_request_timezone: openaiRequestTimezone.value.trim() } : {}),
       prism_browser_enabled: prismEnabled.value, prism_browser_models: prismEnabled.value ? [...prismOptions.value.models] : [],
       ...(defaults.excel_bps_enabled ? { excel_bps_options: sharedExcelBPSOptions(excelBPSOptions.value) } : {}) } }
     input.defaults = applyExecutionSelection(input.defaults, execution.value, true)

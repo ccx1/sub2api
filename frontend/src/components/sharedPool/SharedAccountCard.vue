@@ -13,7 +13,7 @@
       <span v-if="hiddenGroupCount" data-test="account-groups-more" class="cursor-help rounded border border-gray-200 px-1.5 py-0.5 text-xs text-gray-500 dark:border-dark-600 dark:text-dark-400" :title="allGroupNames" :aria-label="allGroupNames">+{{ hiddenGroupCount }}</span>
       <span v-if="!account.groups?.length" class="text-xs text-amber-600">{{ t('sharedPool.noGroup') }}</span>
     </div>
-    <SharedAccountUsage v-if="account.execution_mode !== 'vm2api' && !admin && account.type === 'oauth'" :account="account" :busy="busy" @busy-change="usageBusy = $event" @usage-updated="emit('usageUpdated')" />
+    <SharedAccountUsage v-if="!admin && account.type === 'oauth'" :account="account" :busy="busy" @busy-change="usageBusy = $event" @usage-updated="emit('usageUpdated')" />
     <ExclusiveAccountStatus :account="account" />
     <dl v-if="!account.exclusive?.selected" class="mt-3 grid grid-cols-3 gap-2 text-sm">
       <div class="min-w-0"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.today') }}</dt><dd class="mt-1 break-all font-semibold tabular-nums">{{ money(account.today_earnings) }}</dd></div>

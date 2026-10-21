@@ -938,6 +938,9 @@ describe('admin UsageView model audit export', () => {
 		])
 		const row = sheetAddAoa.mock.calls[0][1][0]
 		expect(row.slice(4, 8)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
+		const cacheRateIndex = headers.indexOf('usage.latencyCacheRate')
+		expect(cacheRateIndex).toBe(headers.indexOf('admin.usage.cacheCreationTokens') + 1)
+		expect(row[cacheRateIndex]).toBe('0%')
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
 })
@@ -981,6 +984,7 @@ describe('observer own usage view', () => {
     expect(wrapper.find('usage-cleanup-dialog-stub').exists()).toBe(false)
     expect(wrapper.find('user-balance-history-modal-stub').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('usage.tabs.ranking')
+    expect(wrapper.findComponent(UsageTableStub).attributes('cache-rate-audience')).toBe('user')
     for (const name of ['model-distribution-chart-stub', 'group-distribution-chart-stub', 'endpoint-distribution-chart-stub']) {
       expect(wrapper.findComponent(name).props('enableBreakdown')).toBe(false)
     }
@@ -995,6 +999,7 @@ describe('observer own usage view', () => {
     await flushPromises()
     expect(own.list).toHaveBeenLastCalledWith(expect.objectContaining({ page_size: 100, exact_total: true, account_id: 7 }), expect.anything())
     expect(saveAs).toHaveBeenCalled()
+    expect(aoaToSheet.mock.calls[0][0][0]).not.toContain('usage.latencyCacheRate')
     const errorTab = wrapper.findAll('[data-testid="usage-detail-tab"]').find(tab => tab.text() === 'usage.tabs.errors')!
     await errorTab.trigger('click')
     await flushPromises()

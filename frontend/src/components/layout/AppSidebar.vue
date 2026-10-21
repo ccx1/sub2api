@@ -842,6 +842,7 @@ const adminNavItems = computed((): NavItem[] => {
     // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
+    { path: '/admin/vm-management', label: t('vm2api.managementTitle'), icon: ServerIcon },
     { path: '/admin/strategy', label: t('nav.strategyManagement'), icon: ShieldIcon, expandOnly: true, children: [
       { path: '/admin/account-protection', label: t('accountProtection.title'), icon: ShieldIcon },
       { path: '/admin/codex-ticket-settings', label: t('codexTicketSettings.title'), icon: TicketIcon },
@@ -853,6 +854,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/smart-ops', label: t('accountOps.smartTitle'), icon: SmartOpsIcon, expandOnly: true, children: [
       { path: '/admin/account-quality', label: t('qualityOps.title'), icon: QualityOpsIcon },
       { path: '/admin/account-ops', label: t('accountOps.title'), icon: AccountOpsIcon },
+      { path: '/admin/group-cache-tests', label: t('admin.groupCacheTest.title'), icon: QualityOpsIcon },
       { path: '/admin/token-guard', label: t('tokenGuard.title'), icon: TokenGuardIcon },
     ] },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },

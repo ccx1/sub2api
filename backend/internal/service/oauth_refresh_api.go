@@ -302,7 +302,7 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 			return nil, err
 		}
 		// 上游返回时账号可能已切换 VM，迟到刷新不能重新写回本地 Token。
-		if VM2APIAccountEligible(freshAccount) {
+		if vm2apiPlatformSupported(freshAccount) {
 			latestAccount, readErr := api.accountRepo.GetByID(ctx, freshAccount.ID)
 			if readErr != nil || latestAccount == nil {
 				return nil, errOAuthRefreshAccountRereadFailed

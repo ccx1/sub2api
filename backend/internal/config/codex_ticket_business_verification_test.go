@@ -19,6 +19,20 @@ func TestCodexTicketBusinessVerificationDefaultsAndExplicitFalse(t *testing.T) {
 	require.False(t, CodexTicketBusinessVerificationEnabled(normalized))
 }
 
+func TestCodexTicketAcceptHeaderOnResponseFailureDefaultsOff(t *testing.T) {
+	require.False(t, CodexTicketAcceptHeaderOnResponseFailure(OpenAICodexTicketConfig{}))
+	enabled := true
+	require.True(t, CodexTicketAcceptHeaderOnResponseFailure(OpenAICodexTicketConfig{AcceptTicketOnResponseFailure: &enabled}))
+}
+
+func TestCodexTicketAcceptHeaderOnResponseFailureEnvironment(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_OPENAI_CODEX_TICKET_ACCEPT_TICKET_ON_RESPONSE_FAILURE", "true")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, CodexTicketAcceptHeaderOnResponseFailure(cfg.Gateway.OpenAICodexTicket))
+}
+
 func TestCodexTicketBusinessVerificationRoundsNormalize(t *testing.T) {
 	for _, rounds := range []int{0, -1} {
 		cfg := NormalizeOpenAICodexTicketConfig(OpenAICodexTicketConfig{BusinessVerificationRounds: rounds})

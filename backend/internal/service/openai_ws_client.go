@@ -39,6 +39,8 @@ type OpenAIWSTransportMetricsSnapshot struct {
 	TransportReuseRatio    float64 `json:"transport_reuse_ratio"`
 }
 
+type openAIWSPreparedJSON []byte
+
 // openAIWSClientConn 抽象 WS 客户端连接，便于替换底层实现。
 type openAIWSClientConn interface {
 	WriteJSON(ctx context.Context, value any) error
@@ -165,6 +167,12 @@ func (d *coderOpenAIWSClientDialer) dialWithClient(ctx context.Context, wsURL st
 			return true
 		},
 	}
+	parsedCookieTarget, _ := url.Parse(targetURL)
+	if opts.HTTPHeader == nil {
+		opts.HTTPHeader = make(http.Header)
+	}
+	cpsCookieLease := ApplyOpenAICPSCookieHeadersFromContext(ctx, opts.HTTPHeader, parsedCookieTarget, proxyURL)
+	defer cpsCookieLease.ReleaseOpenAICPSCookie()
 	if profile != nil {
 		client, err := d.fingerprintHTTPClient(targetURL, proxyURL, profile)
 		if err != nil {
@@ -208,7 +216,11 @@ func (d *coderOpenAIWSClientDialer) dialWithClient(ctx context.Context, wsURL st
 		opts.HTTPClient = &clone
 	}
 
+	opts.HTTPClient = openAICPSCookieHandshakeClient(ctx, opts.HTTPClient, cpsCookieLease)
 	conn, resp, err := coderws.Dial(ctx, targetURL, opts)
+	if resp != nil {
+		CompleteOpenAICPSCookieResponse(ctx, cpsCookieLease, resp)
+	}
 	if region != "" {
 		parsed, _ := url.Parse(targetURL)
 		status := 0
@@ -390,6 +402,9 @@ func (c *coderOpenAIWSClientConn) WriteJSON(ctx context.Context, value any) erro
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if payload, ok := value.(openAIWSPreparedJSON); ok {
+		return c.conn.Write(ctx, coderws.MessageText, payload)
 	}
 	return wsjson.Write(ctx, c.conn, value)
 }

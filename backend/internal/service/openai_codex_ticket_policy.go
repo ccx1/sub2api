@@ -89,11 +89,17 @@ func (ticket *openAICodexTicket) usable(now time.Time, account *Account, cfg con
 	if ticket == nil || ticket.consumed || !ticket.accountCompatible(account) {
 		return false
 	}
+	if ticket.ResponseFailureAccepted && !config.CodexTicketAcceptHeaderOnResponseFailure(cfg) {
+		return false
+	}
 	if config.CodexTicketUsageAgedEnabled(cfg) {
 		return ticket.historicalUsable(now, account, cfg)
 	}
-	if ticket.VerificationSkipped && config.CodexTicketBusinessVerificationEnabled(cfg) {
+	if ticket.VerificationSkipped && !ticket.ResponseFailureAccepted && config.CodexTicketBusinessVerificationEnabled(cfg) {
 		return false
+	}
+	if ticket.ResponseFailureAccepted {
+		return ticket.validStateShape(now)
 	}
 	if config.CodexTicketUsesCookies(cfg) {
 		return ticket.cookieUsable(now, cfg)
@@ -105,6 +111,14 @@ func (ticket *openAICodexTicket) usable(now time.Time, account *Account, cfg con
 		return ticket.autoUsable(now, account)
 	}
 	return ticket.valid(now, openAICodexTicketTargetLength(account, cfg)) && !codexTicketStateRejected(ticket.State, cfg)
+}
+
+func (ticket *openAICodexTicket) validStateShape(now time.Time) bool {
+	if ticket == nil || ticket.Revoked || !codexTicketAutoStateShape(strings.TrimSpace(ticket.State)) {
+		return false
+	}
+	expiresAt := ticket.hardExpiresAt()
+	return !expiresAt.IsZero() && now.Before(expiresAt)
 }
 
 func (ticket *openAICodexTicket) historicalExpires(cfg config.OpenAICodexTicketConfig) time.Time {
@@ -127,6 +141,9 @@ func (ticket *openAICodexTicket) historicalUsable(now time.Time, account *Accoun
 	if ticket.Revoked || !expires.IsZero() && !expires.After(now) {
 		return false
 	}
+	if ticket.ResponseFailureAccepted && config.CodexTicketAcceptHeaderOnResponseFailure(cfg) {
+		return ticket.validStateShape(now)
+	}
 	if config.CodexTicketUsesCookies(cfg) {
 		if !ticket.usesCookies() || ticket.CredentialMode != cfg.CredentialMode || len(ticket.Cookies) == 0 || len(ticket.Cookies) > 32 {
 			return false
@@ -145,6 +162,9 @@ func (ticket *openAICodexTicket) historicalUsable(now time.Time, account *Accoun
 	state := strings.TrimSpace(ticket.State)
 	if !strings.HasPrefix(state, openAICodexTicketStatePrefix) || len(state) != ticket.Length {
 		return false
+	}
+	if ticket.ResponseFailureAccepted && config.CodexTicketAcceptHeaderOnResponseFailure(cfg) {
+		return ticket.validStateShape(now)
 	}
 	return cfg.LengthMode == config.CodexTicketLengthAuto || len(state) == openAICodexTicketTargetLength(account, cfg) && !codexTicketStateRejected(state, cfg)
 }

@@ -15,9 +15,22 @@
         <span id="import-default-excel-bps" class="text-sm">{{ t('admin.accounts.dataImportExcelBPS') }}</span>
         <Toggle v-model="settings.excel_bps_enabled" :disabled="disabled" aria-labelledby="import-default-excel-bps" data-testid="import-settings-excel-bps" />
       </div>
+      <div class="flex items-center justify-between gap-3">
+        <span id="import-default-cps" class="text-sm">{{ t('admin.accounts.openai.cpsMode') }}</span>
+        <Toggle v-model="cpsEnabled" :disabled="disabled" aria-labelledby="import-default-cps" data-testid="import-settings-cps" />
+      </div>
     </div>
     <p class="input-hint">{{ t('admin.accountImportSettings.protectionHint') }}</p>
+    <label class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="import-request-timezone" :disabled="disabled" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
+    <p class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
     <p class="input-hint">{{ t('admin.accountImportSettings.excelBPSHint') }}</p>
+    <p class="input-hint">{{ t('admin.accountImportSettings.cpsHint') }}</p>
+    <label v-if="cpsEnabled" class="flex items-center gap-2 text-sm">
+      <span>{{ t('admin.accounts.openai.cpsTicketEnabled') }}</span>
+      <Toggle v-model="cpsTicketEnabled" :disabled="disabled" :aria-label="t('admin.accounts.openai.cpsTicketEnabled')" data-testid="import-settings-cps-ticket" />
+    </label>
+    <CPSProfileSettings v-if="cpsEnabled" v-model="cpsProfile" v-model:error="cpsProfileError" :disabled="disabled" />
+    <label class="block"><span class="input-label">{{ t('admin.accounts.openai.cpsTLS.title') }}</span><select v-model="cpsTLSStrategy" class="input" :disabled="disabled || !cpsEnabled" data-testid="import-cps-tls"><option value="inherit">{{ t('admin.accounts.openai.cpsTLS.inherit') }}</option><option value="compat">{{ t('admin.accounts.openai.cpsTLS.compat') }}</option></select><p class="input-hint">{{ t('admin.accounts.openai.cpsTLS.description') }}</p></label>
     <div class="space-y-3">
       <label class="flex items-center gap-2 text-sm">
         <input v-model="prismBrowserEnabled" type="checkbox" data-testid="import-settings-prism-toggle" :disabled="disabled" />
@@ -71,6 +84,8 @@ import { useI18n } from 'vue-i18n'
 import type { Group, Proxy } from '@/types'
 import type { AccountImportSettings } from '@/api/admin/accountImportSettings'
 import Toggle from '@/components/common/Toggle.vue'
+import CPSProfileSettings from '@/components/account/CPSProfileSettings.vue'
+import { readOpenAICPSTLSStrategy, validateOpenAICPSProfile, type OpenAICPSProfile } from '@/utils/openaiCPSProfile'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import RandomProxySettings from '@/components/account/RandomProxySettings.vue'
 import AccountProxyRegionSettings from '@/components/account/AccountProxyRegionSettings.vue'
@@ -100,13 +115,40 @@ watch(() => settings.value.execution_mode, mode => {
   settings.value.protection_enabled = false
   settings.value.excel_bps_enabled = false
   const extra = executionExtra(settings.value.extra, execution.value) || {}
-  for (const key of ['execution_mode', 'vm2api_connection_id', 'codex_ticket_enabled', 'openai_codex_ticket_enabled', 'openai_cps_enabled', 'openai_cps_ticket_enabled', 'openai_excel_bps', 'anti_degradation', 'protection_scope', 'proxy_mode', 'tls_fingerprint_enabled']) delete extra[key]
+  for (const key of ['execution_mode', 'vm2api_connection_id', 'codex_ticket_enabled', 'openai_codex_ticket_enabled', 'openai_excel_bps', 'anti_degradation', 'protection_scope', 'proxy_mode', 'tls_fingerprint_enabled']) delete extra[key]
   settings.value.extra = extra
   settings.value.proxy_mode = 'preserve'; settings.value.proxy_id = null
 }, { immediate: true })
 const proxyModes = ['preserve', 'direct', 'fixed', 'random'] as const
 const groupError = ref<string | null>(null)
 const updateExtra = (patch: Record<string, unknown>) => { settings.value.extra = { ...settings.value.extra, ...patch } }
+const openaiRequestTimezone = computed({
+  get: () => typeof settings.value.extra.openai_request_timezone === 'string' ? settings.value.extra.openai_request_timezone : '',
+  set: value => updateExtra({ openai_request_timezone: value.trim() })
+})
+const cpsEnabled = computed({
+  get: () => settings.value.extra.openai_cps_enabled === true,
+  set: value => updateExtra({ openai_cps_enabled: value })
+})
+const cpsTicketEnabled = computed({
+  get: () => settings.value.extra.openai_cps_ticket_enabled === true,
+  set: value => updateExtra({ openai_cps_ticket_enabled: value })
+})
+const cpsProfileError = ref<string | null>(null)
+const cpsProfile = computed<OpenAICPSProfile | null>({
+  get: () => (settings.value.extra.openai_cps_profile as OpenAICPSProfile | undefined) ?? null,
+  set: value => {
+    const extra = { ...settings.value.extra }
+    if (value) extra.openai_cps_profile = value
+    else delete extra.openai_cps_profile
+    settings.value.extra = extra
+  }
+})
+watch(cpsEnabled, enabled => { if (!enabled) cpsProfileError.value = null })
+const cpsTLSStrategy = computed({
+  get: () => readOpenAICPSTLSStrategy(settings.value.extra.openai_cps_tls_strategy),
+  set: value => updateExtra({ openai_cps_tls_strategy: value })
+})
 const prismBrowserEnabled = computed({
   get: () => settings.value.extra.openai_prism_browser === true,
   set: value => updateExtra({ openai_prism_browser: value, openai_prism_browser_models: value ? prismBrowserOptions.value.models : [] })
@@ -184,6 +226,14 @@ const ticketConfigured = computed({
 })
 const error = computed(() => {
   if (execution.value.mode === 'vm2api') return executionSelectionError(execution.value)
+  if (openaiRequestTimezone.value) {
+    try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value }).format() }
+    catch { return 'admin.accounts.requestTimezoneInvalid' }
+  }
+  if (cpsEnabled.value && cpsProfileError.value) return cpsProfileError.value
+  const profileError = cpsProfile.value ? validateOpenAICPSProfile(cpsProfile.value) : null
+  if (profileError) return profileError
+  if (cpsEnabled.value && (settings.value.excel_bps_enabled || prismBrowserEnabled.value)) return 'admin.accounts.openai.cpsProfile.modeConflict'
   if (settings.value.excel_bps_enabled && excelBPSOptions.value.auto_move_on_403) {
     const target = excelBPSOptions.value.target_group_id
     if (target === null || (target !== 0 && !props.groups.some(group => group.id === target && group.platform === 'openai'))) return 'admin.accounts.openai.excelBPS403SelectTarget'

@@ -333,6 +333,12 @@ export default {
 
   // Payment System
   payment: {
+    renewalMode: {
+      title: '续费方式', currentExpiry: '当前订阅到期时间：{date}',
+      restart: '重开周期', extend: '延长周期（默认）',
+      restartHint: '立即重置日、周、月已用额度，并从支付成功时间重新计算有效期；当前剩余时长不保留。',
+      extendHint: '保留当前额度使用情况，在原到期时间上增加本套餐时长。',
+    },
     title: '充值/订阅',
     amountLabel: '充值金额',
     paymentAmount: '支付金额',

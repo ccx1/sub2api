@@ -8,7 +8,7 @@ import (
 )
 
 func (s *VM2APIService) deleteRemoteVM(ctx context.Context, w *VM2APIWork, connection *VM2APIConnection, client *vm2apiClient) error {
-	remove := func() error {
+	remove := func(ctx context.Context) error {
 		return client.call(ctx, http.MethodDelete, "/vms/"+url.PathEscape(w.Binding.VMID), nil, nil)
 	}
 	err := s.mutate(ctx, w, remove)
@@ -45,7 +45,7 @@ func (s *VM2APIService) activateCleanupReplacement(ctx context.Context, w *VM2AP
 		var activated struct {
 			VMID string `json:"active_vm"`
 		}
-		err = s.mutate(ctx, w, func() error {
+		err = s.mutate(ctx, w, func(ctx context.Context) error {
 			ready, err := s.cleanupReplacementReady(ctx, &candidate, connection, client)
 			if err != nil || !ready {
 				return ErrVM2APIChanged
@@ -86,7 +86,7 @@ func (s *VM2APIService) cleanupReplacementReady(ctx context.Context, candidate *
 	if err != nil {
 		return false, err
 	}
-	if VM2APIEffectiveDesiredState(state, currentConnection) != "ready" || state.Account.GetExtraString("vm2api_connection_id") != connection.ID {
+	if s.effectiveDesiredState(ctx, state, currentConnection) != "ready" || state.Account.GetExtraString("vm2api_connection_id") != connection.ID {
 		return false, nil
 	}
 	vm, err := client.vm(ctx, candidate.VMID)

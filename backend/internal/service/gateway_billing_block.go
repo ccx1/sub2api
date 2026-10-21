@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"unicode/utf16"
 
 	"github.com/tidwall/gjson"
 )
@@ -17,16 +18,16 @@ const fingerprintSalt = "59cf53e54c78"
 
 // computeClaudeCodeFingerprint 复刻真实 Claude Code CLI 的 cc_version 指纹算法：
 //
-//  1. 取 messages 中第一条 role=user 的纯文本（首块 text）
-//  2. 取该文本的第 4、7、20 字符（不足以 '0' 补齐）
+//  1. 取 messages 中第一条非 meta role=user 的纯文本（首块 text）
+//  2. 按 JavaScript UTF-16 下标取第 4、7、20 个 code unit（不足以 '0' 补齐）
 //  3. SHA256(SALT + chars + cc_version) 取 hex 前 3 字符
 //
 // 算法来自 Parrot src/transform/cc_mimicry.py:compute_fingerprint，与官方 CLI 字节对齐。
 // 任何偏差都会导致 cc_version=X.Y.Z.{fp} 在上游侧与真实 CLI 不一致。
 func computeClaudeCodeFingerprint(body []byte, version string) string {
-	firstText := extractFirstUserText(body)
+	firstText := utf16.Encode([]rune(extractFirstUserText(body)))
 	indices := []int{4, 7, 20}
-	chars := make([]byte, 0, 3)
+	chars := make([]uint16, 0, 3)
 	for _, i := range indices {
 		if i < len(firstText) {
 			chars = append(chars, firstText[i])
@@ -34,7 +35,8 @@ func computeClaudeCodeFingerprint(body []byte, version string) string {
 			chars = append(chars, '0')
 		}
 	}
-	sum := sha256.Sum256([]byte(fingerprintSalt + string(chars) + version))
+	// JavaScript 下标读取 UTF-16 code unit，拼接后才进行 UTF-8 编码。
+	sum := sha256.Sum256([]byte(fingerprintSalt + string(utf16.Decode(chars)) + version))
 	return hex.EncodeToString(sum[:])[:3]
 }
 
@@ -47,7 +49,7 @@ func extractFirstUserText(body []byte) string {
 	}
 	first := ""
 	messages.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "user" {
+		if msg.Get("role").String() != "user" || msg.Get("isMeta").Bool() || msg.Get("is_meta").Bool() {
 			return true
 		}
 		content := msg.Get("content")

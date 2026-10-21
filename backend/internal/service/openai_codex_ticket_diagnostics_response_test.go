@@ -66,6 +66,22 @@ func TestCodexTicketDiagnosticsRetainsReceivedHeadersForAllResponseFailures(t *t
 	}
 }
 
+func TestCodexTicketAcceptsHeaderTicketAfterProtocolFailureWhenEnabled(t *testing.T) {
+	enabled := true
+	item := runCodexTicketDiagnosticHarvest(t, config.OpenAICodexTicketConfig{
+		LengthMode:                    config.CodexTicketLengthAuto,
+		AcceptTicketOnResponseFailure: &enabled,
+	}, func(int) (*http.Response, error) {
+		response := codexTicketCompletedResponse("gpt-6-astra", fakeCodexTicketState(312))
+		response.Body = io.NopCloser(strings.NewReader("data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_is_overloaded\"}}}\n\n"))
+		return response, nil
+	})
+	require.True(t, item.Success)
+	require.Equal(t, "verified", item.Reason)
+	require.Equal(t, 312, *item.HarvestTicketLength)
+	require.Equal(t, http.StatusOK, *item.HarvestHTTPStatus)
+}
+
 func TestCodexTicketDiagnosticsResponseReturnedWithTransportErrorStillRecordsObservedHeader(t *testing.T) {
 	item := runCodexTicketDiagnosticHarvest(t, config.OpenAICodexTicketConfig{LengthMode: config.CodexTicketLengthAuto}, func(int) (*http.Response, error) {
 		return codexTicketCompletedResponse("gpt-6-astra", fakeCodexTicketState(312)), errors.New("connection reset")

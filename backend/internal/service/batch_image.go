@@ -140,8 +140,9 @@ type BatchImageJob struct {
 	ExclusiveGroupID       int64
 	ExclusiveGrantVersion  int64
 	APIKeyRateLimitEnabled bool
-	ExclusiveWithProxy    bool
-	ExclusiveIdentity     string
+	APIKeyQuotaEnabled     bool
+	ExclusiveWithProxy     bool
+	ExclusiveIdentity      string
 	Currency               string
 	HoldID                 *string
 
@@ -207,8 +208,9 @@ type CreateBatchImageJobParams struct {
 	ExclusiveGroupID        int64
 	ExclusiveGrantVersion   int64
 	APIKeyRateLimitEnabled  bool
-	ExclusiveWithProxy     bool
-	ExclusiveIdentity      string
+	APIKeyQuotaEnabled      bool
+	ExclusiveWithProxy      bool
+	ExclusiveIdentity       string
 	Currency                string
 	HoldID                  *string
 

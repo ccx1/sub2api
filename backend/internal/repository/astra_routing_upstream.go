@@ -24,6 +24,8 @@ import (
 type astraRoutingUpstream struct {
 	rotationCache   astraRotationCache
 	proxyResolver   service.AstraSourceProxyResolver
+	prepareCallMu   sync.Mutex
+	prepareCall     *astraPreparation
 	prepareMu       sync.Mutex
 	preparer        func(context.Context, int64) error
 	retryAfter      time.Time
@@ -66,8 +68,18 @@ func (s *astraRoutingUpstream) Do(r *http.Request, p string, a int64, n int) (*h
 	return s.DoWithTLS(r, p, a, n, nil)
 }
 func (s *astraRoutingUpstream) DoWithTLS(r *http.Request, p string, a int64, n int, f *tlsfingerprint.Profile) (*http.Response, error) {
+	if r != nil && service.AstraTicketBorrowingDisabled(r.Context()) {
+		return s.delegate.DoWithTLS(r, p, a, n, f)
+	}
 	if r != nil && service.IsNativeQualityProbe(r.Context()) {
 		return s.delegate.DoWithTLS(r, p, a, n, f)
+	}
+	if r != nil && service.IsCodexTicketProbeRequest(r.Context()) && codexGatewayPinRequest(r) && codexGatewayPinAstra(r) {
+		if pool := s.current(r.Context()); pool != nil && slices.Contains(pool.config.TargetAccountIDs, a) && !pool.config.ReplaceTicketCookieEnabled() {
+			// Ticket probes can use the target route while normal business
+			// requests continue to receive the borrowed __oailb.
+			return s.delegate.DoWithTLS(r, p, a, n, f)
+		}
 	}
 	if r != nil && service.AstraBorrowingRequiredFromContext(r.Context()) {
 		pool := s.current(r.Context())
@@ -81,7 +93,7 @@ func (s *astraRoutingUpstream) DoWithTLS(r *http.Request, p string, a int64, n i
 				return nil, service.ErrAstraProxyLeaseChanged
 			}
 			if slices.Contains(pool.config.TargetAccountIDs, a) && codexGatewayPinAstra(r) {
-				if service.AstraManagedTicketFromContext(r.Context()) {
+				if service.AstraManagedTicketFromContext(r.Context()) && pool.config.ReplaceTicketCookieEnabled() {
 					return nil, errors.New("astra_ticket_route_incompatible")
 				}
 				cookie, _, effectiveProxy, release, err := s.targetRoute(r, p, a, n, f)
@@ -140,12 +152,53 @@ func (s *astraRoutingUpstream) SetAstraGatewayPreparer(fn func(context.Context, 
 	s.prepareMu.Unlock()
 }
 func (s *astraRoutingUpstream) PrepareAstraGateway(ctx context.Context) error {
-	if !s.prepareMu.TryLock() {
-		return errors.New("preparation_in_progress")
-	}
-	defer s.prepareMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pool := s.current(ctx)
+	s.prepareCallMu.Lock()
+	if call := s.prepareCall; call != nil {
+		s.prepareCallMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-call.done:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if call.pool != pool || s.current(ctx) != pool {
+				return errors.New("configuration_changed")
+			}
+			return call.err
+		}
+	}
+	call := &astraPreparation{done: make(chan struct{}), pool: pool}
+	s.prepareCall = call
+	s.prepareCallMu.Unlock()
+	defer func() {
+		s.prepareCallMu.Lock()
+		s.prepareCall = nil
+		close(call.done)
+		s.prepareCallMu.Unlock()
+	}()
+	call.err = s.prepareAstraGateway(ctx)
+	return call.err
+}
+
+type astraPreparation struct {
+	done chan struct{}
+	pool *codexGatewayPinUpstream
+	err  error
+}
+
+func (s *astraRoutingUpstream) prepareAstraGateway(ctx context.Context) error {
+	s.prepareMu.Lock()
+	defer s.prepareMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pool := s.current(ctx)
 	if pool == nil {
 		return errors.New("cookie_pool_disabled")

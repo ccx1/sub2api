@@ -28,6 +28,9 @@ type CustomEndpoint struct {
 
 // SystemSettings represents the admin settings API response payload.
 type SystemSettings struct {
+	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
+	GrokVideoSourceURLEnabled           bool                     `json:"grok_video_source_url_enabled"`
+	OpenAIRequestTimezoneEnabled        bool                     `json:"openai_request_timezone_enabled"`
 	PrismBrowserEnabled                 bool                     `json:"prism_browser_enabled"`
 	PrismBrowserBaseURL                 string                   `json:"prism_browser_base_url"`
 	PrismBrowserAPIKeyConfigured        bool                     `json:"prism_browser_api_key_configured"`
@@ -377,6 +380,8 @@ type SystemSettings struct {
 	// 允许终端用户在用量页查看自己的失败请求
 	AllowUserViewErrorRequests  bool   `json:"allow_user_view_error_requests"`
 	UsageShowLongContextBadge   bool   `json:"usage_show_long_context_badge"`
+	UsageShowCacheRate          bool   `json:"usage_show_cache_rate"`
+	UsageShowCacheRateToUsers   bool   `json:"usage_show_cache_rate_to_users"`
 	RequestCaptureEnabled       bool   `json:"request_capture_enabled"`
 	RequestCaptureQuotaMiB      int64  `json:"request_capture_quota_mib"`
 	RequestCaptureRetentionDays int    `json:"request_capture_retention_days"`
@@ -400,6 +405,8 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
+	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
+	PrismBrowserEnabled                 bool                     `json:"prism_browser_enabled"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
 	ForceEmailOnThirdPartySignup        bool                     `json:"force_email_on_third_party_signup"`
@@ -489,6 +496,8 @@ type PublicSettings struct {
 	AllowUserViewErrorRequests bool `json:"allow_user_view_error_requests"`
 
 	UsageShowLongContextBadge bool `json:"usage_show_long_context_badge"`
+	UsageShowCacheRate        bool `json:"usage_show_cache_rate"`
+	UsageShowCacheRateToUsers bool `json:"usage_show_cache_rate_to_users"`
 }
 
 type LoginAgreementDocument struct {

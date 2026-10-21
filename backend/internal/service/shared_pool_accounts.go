@@ -61,45 +61,49 @@ type SharedPoolUserRate struct {
 }
 
 type SharedPoolAccountRecord struct {
-	Assigned      bool
-	AccountID     int64
-	OwnerUserID   int64
-	OwnerEmail    string
-	Enabled       bool
-	AdminDisabled bool
+	Assigned         bool
+	AccountID        int64
+	OwnerUserID      int64
+	OwnerEmail       string
+	Enabled          bool
+	AdminDisabled    bool
+	IdentityRequired bool
+	IdentitySource   string
 }
 
 type SharedPoolAccountInput struct {
-	ExecutionMode       *string                  `json:"execution_mode,omitempty"`
-	VM2APIConnectionID  *string                  `json:"vm2api_connection_id,omitempty"`
-	Name                string                   `json:"name"`
-	Platform            string                   `json:"platform"`
-	Type                string                   `json:"type"`
-	Concurrency         int                      `json:"concurrency"`
-	ProxyURL            *string                  `json:"proxy_url"`
-	ProtectionEnabled   bool                     `json:"protection_enabled"`
-	CodexTicketEnabled  *bool                    `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled     *bool                    `json:"excel_bps_enabled"`
-	ExcelBPSOptions     *ExcelBPSOptions         `json:"excel_bps_options,omitempty"`
-	PrismBrowserEnabled *bool                    `json:"prism_browser_enabled"`
-	PrismBrowserModels  *[]string                `json:"prism_browser_models,omitempty"`
-	ConfirmDisable      bool                     `json:"confirm_disable"`
-	Enabled             bool                     `json:"enabled"`
-	DispatchConsent     bool                     `json:"dispatch_consent"`
-	Exclusive           *bool                    `json:"exclusive,omitempty"`
-	Credentials         map[string]any           `json:"credentials"`
-	DailyCooldown       *SharedPoolDailyCooldown `json:"daily_cooldown,omitempty"`
+	ExecutionMode         *string                  `json:"execution_mode,omitempty"`
+	VM2APIConnectionID    *string                  `json:"vm2api_connection_id,omitempty"`
+	OpenAIRequestTimezone *string                  `json:"openai_request_timezone,omitempty"`
+	Name                  string                   `json:"name"`
+	Platform              string                   `json:"platform"`
+	Type                  string                   `json:"type"`
+	Concurrency           int                      `json:"concurrency"`
+	ProxyURL              *string                  `json:"proxy_url"`
+	ProtectionEnabled     bool                     `json:"protection_enabled"`
+	CodexTicketEnabled    *bool                    `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled       *bool                    `json:"excel_bps_enabled"`
+	ExcelBPSOptions       *ExcelBPSOptions         `json:"excel_bps_options,omitempty"`
+	PrismBrowserEnabled   *bool                    `json:"prism_browser_enabled"`
+	PrismBrowserModels    *[]string                `json:"prism_browser_models,omitempty"`
+	ConfirmDisable        bool                     `json:"confirm_disable"`
+	Enabled               bool                     `json:"enabled"`
+	DispatchConsent       bool                     `json:"dispatch_consent"`
+	Exclusive             *bool                    `json:"exclusive,omitempty"`
+	Credentials           map[string]any           `json:"credentials"`
+	DailyCooldown         *SharedPoolDailyCooldown `json:"daily_cooldown,omitempty"`
 }
 
 type SharedPoolAccountUpdate struct {
-	ExecutionExtra map[string]any
-	Name           string
-	Concurrency    int
-	ProxyChanged   bool
-	ProxyID        *int64
-	Credentials    map[string]any
-	Fingerprint    string
-	DailyCooldown  *SharedPoolDailyCooldown
+	ExecutionExtra        map[string]any
+	OpenAIRequestTimezone *string
+	Name                  string
+	Concurrency           int
+	ProxyChanged          bool
+	ProxyID               *int64
+	Credentials           map[string]any
+	Fingerprint           string
+	DailyCooldown         *SharedPoolDailyCooldown
 	// ExcelBPSChanged 时先清除整族 BPS 键，再写入 ExcelBPSExtra；nil 表示关闭协议。
 	ExcelBPSChanged     bool
 	ExcelBPSExtra       map[string]any
@@ -132,6 +136,7 @@ type SharedPoolAccountView struct {
 	VM2APIConnectionID       string   `json:"vm2api_connection_id,omitempty"`
 	VM2APIState              string   `json:"vm2api_state,omitempty"`
 	VM2APIVMID               string   `json:"vm2api_vm_id,omitempty"`
+	OpenAIRequestTimezone    *string  `json:"openai_request_timezone,omitempty"`
 	ID                       int64    `json:"id"`
 	OwnerUserID              int64    `json:"owner_user_id,omitempty"`
 	OwnerEmail               string   `json:"owner_email,omitempty"`
@@ -169,6 +174,8 @@ type SharedPoolAccountView struct {
 	LastUsedAt          *time.Time               `json:"last_used_at"`
 	CreatedAt           time.Time                `json:"created_at"`
 	Exclusive           *ExclusiveAccountState   `json:"exclusive,omitempty"`
+	IdentityRequired    bool                     `json:"identity_required"`
+	IdentitySource      string                   `json:"identity_source,omitempty"`
 }
 
 type SharedPoolAccountPage struct {

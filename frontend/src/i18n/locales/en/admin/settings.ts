@@ -1,5 +1,14 @@
 export default {
     settings: {
+      gatewayFeatures: {
+        title: 'Routes and request options',
+        excelBps: 'Enable BPS routes',
+        excelBpsHint: 'Disabling blocks BPS forwarding. Native routes keep their existing configuration.',
+        timezone: 'Enable account request timezone',
+        timezoneHint: 'Off by default. Only existing timezone fields are changed. Codex policy and the global override take precedence; otherwise an unspecified account uses Asia/Singapore.',
+        grokSourceUrl: 'Return original Grok video URL',
+        grokSourceUrlHint: 'Off by default. Adds a validated signed URL that anyone holding it can access. The authenticated URL remains available.',
+      },
       prismBrowser: {
         title: 'Prism Browser Bridge',
         enabled: 'Enabled',
@@ -1417,6 +1426,14 @@ export default {
       long_context_badge: {
         label: 'Show long-context billing badge',
         description: 'When enabled, usage records billed under long-context tiered pricing show an x2 badge next to their cost. Enabled by default.',
+      },
+      cache_rate: {
+        label: 'Show usage cache rate',
+        description: 'When enabled, the usage record status column shows the cache rate for that request. Turning it off hides the rate from both admins and users. Enabled by default.',
+      },
+      cache_rate_to_users: {
+        label: 'Show cache rate to users',
+        description: 'When enabled, users can see the per-request cache rate on their own usage page. Off by default, so only admins see it.',
       },
       saveSettings: 'Save Settings',
       saving: 'Saving...',

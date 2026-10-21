@@ -242,6 +242,8 @@ type AccountTokenGuardService struct {
 	job         *AccountTokenGuardJob
 	rootCtx     context.Context
 	accountRuns sync.Map
+	loginMu     sync.Mutex
+	loginJobs   map[string]*AccountTokenGuardLoginJob
 
 	lastRun     time.Time
 	lastMessage string
@@ -616,6 +618,7 @@ func (s *AccountTokenGuardService) Stop() {
 		}
 	}
 	s.jobMu.Unlock()
+	s.cancelCredentialLogins()
 	s.accountRuns.Range(func(_, value any) bool { value.(context.CancelFunc)(); return true })
 	s.wg.Wait()
 }

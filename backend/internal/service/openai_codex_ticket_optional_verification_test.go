@@ -33,7 +33,11 @@ func TestCodexTicketBusinessVerificationSwitch(t *testing.T) {
 				require.NotNil(t, ticket)
 				require.Equal(t, enabled, ticket.Verified)
 				require.Equal(t, !enabled, ticket.VerificationSkipped)
-				require.Equal(t, openAICodexTicketEgress("http://business.example:8080"), ticket.Egress)
+				wantEgress := ""
+				if enabled {
+					wantEgress = openAICodexTicketEgress("http://business.example:8080")
+				}
+				require.Equal(t, wantEgress, ticket.Egress)
 				require.True(t, ticket.usable(time.Now(), account, svc.openAICodexTicketConfig()))
 				if !enabled {
 					on := true
@@ -42,6 +46,26 @@ func TestCodexTicketBusinessVerificationSwitch(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCodexTicketSkippingVerificationDoesNotRequireBusinessProxy(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
+			cfg := config.NormalizeOpenAICodexTicketConfig(config.OpenAICodexTicketConfig{Enabled: true, VerifyBusiness: &enabled})
+			svc := ticketTestService(t, cfg, nil)
+			account := ticketTestAccount(41)
+			account.Extra = map[string]any{
+				ProxyModeExtraKey:                  ProxyModeRandom,
+				RandomProxyEmptyPoolPolicyExtraKey: RandomProxyEmptyPoolPolicyReject,
+			}
+			input := &openAICodexTicketProbeInput{
+				Account: account, Token: "tok", Model: "gpt-6-astra", ProxyURL: "harvest",
+				Config: &cfg,
+			}
+			require.Equal(t, !enabled, svc.verifyOpenAICodexTicketBusiness(context.Background(), input, fakeCodexTicketState(292)))
+			require.Equal(t, "harvest", input.ProxyURL, "跳过复核时不能解析或替换业务出口")
+		})
 	}
 }
 

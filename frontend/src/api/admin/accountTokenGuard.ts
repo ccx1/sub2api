@@ -86,6 +86,15 @@ export interface TokenGuardJob {
   cancel_requested?: boolean
 }
 
+export interface TokenGuardLoginJob {
+  id: string
+  email: string
+  status: 'running' | 'succeeded' | 'failed' | 'canceled'
+  account_id?: number
+  created?: boolean
+  error?: string
+}
+
 export interface TokenGuardStatus {
   config: TokenGuardConfig
   accounts: TokenGuardAccountState[]
@@ -121,6 +130,18 @@ export async function getTokenGuardJob(jobId: string, signal?: AbortSignal): Pro
 
 export async function cancelTokenGuardJob(jobId: string): Promise<TokenGuardJob> {
   return (await apiClient.post(`/admin/account-ops/token-guard/jobs/${encodeURIComponent(jobId)}/cancel`)).data
+}
+
+export async function startTokenGuardLogin(email: string): Promise<TokenGuardLoginJob> {
+  return (await apiClient.post('/admin/account-ops/token-guard/login', { email })).data
+}
+
+export async function getTokenGuardLoginJob(jobId: string, signal?: AbortSignal): Promise<TokenGuardLoginJob> {
+  return (await apiClient.get(`/admin/account-ops/token-guard/login-jobs/${encodeURIComponent(jobId)}`, { signal })).data
+}
+
+export async function cancelTokenGuardLoginJob(jobId: string): Promise<TokenGuardLoginJob> {
+  return (await apiClient.post(`/admin/account-ops/token-guard/login-jobs/${encodeURIComponent(jobId)}/cancel`)).data
 }
 
 export async function reloginTokenGuardAccount(accountId: number): Promise<{ account_id: number; action: string }> {

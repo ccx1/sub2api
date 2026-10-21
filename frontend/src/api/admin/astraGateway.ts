@@ -6,6 +6,7 @@ export interface AstraGatewaySettings {
   scheduling_group_ids?: number[]
   cookie_pool: {
     node_cooldown_seconds?: number; rotate_nodes?: boolean; max_node_attempts?: number; ip_affinity?: boolean; ttl_seconds?: number; enabled: boolean
+    replace_ticket_cookie?: boolean
     source_selection?: 'accounts' | 'groups'; target_selection?: 'accounts' | 'groups'
     source_group_ids?: number[]; target_group_ids?: number[]
     source_account_ids: number[]; target_account_ids: number[]
@@ -30,6 +31,7 @@ export function normalizeAstraGateway(value: AstraGatewaySettings): AstraGateway
       max_node_attempts: value.cookie_pool.max_node_attempts || 3,
       node_cooldown_seconds: value.cookie_pool.node_cooldown_seconds || 3600,
       ttl_seconds: value.cookie_pool.ttl_seconds || 230,
+      replace_ticket_cookie: value.cookie_pool.replace_ticket_cookie ?? true,
       source_account_ids: [...(value.cookie_pool.source_account_ids || [])],
       target_account_ids: [...(value.cookie_pool.target_account_ids || [])]
     },

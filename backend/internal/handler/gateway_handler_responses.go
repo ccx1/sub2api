@@ -61,6 +61,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	}
 
 	setOpsRequestContext(c, "", false)
+	service.SetOpenAICPSRequestBody(c, body)
 
 	// Validate JSON
 	if !gjson.ValidBytes(body) {
@@ -283,6 +284,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		forwardBody := body
 		if channelMapping.Mapped {
 			forwardBody = h.gatewayService.ReplaceModelInBody(body, channelMapping.MappedModel)
+			c.Request = c.Request.WithContext(service.WithOpenAIForwardModel(c.Request.Context(), channelMapping.MappedModel, false))
 		}
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")

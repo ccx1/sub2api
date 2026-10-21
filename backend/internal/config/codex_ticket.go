@@ -146,6 +146,10 @@ func CodexTicketBusinessVerificationEnabled(cfg OpenAICodexTicketConfig) bool {
 	return cfg.VerifyBusiness == nil || *cfg.VerifyBusiness
 }
 
+func CodexTicketAcceptHeaderOnResponseFailure(cfg OpenAICodexTicketConfig) bool {
+	return cfg.AcceptTicketOnResponseFailure != nil && *cfg.AcceptTicketOnResponseFailure
+}
+
 func ValidateCodexTicketRefreshStrategy(cfg *OpenAICodexTicketConfig) error {
 	if cfg.RefreshStrategy == "" {
 		cfg.RefreshStrategy = CodexTicketRefreshRevalidate

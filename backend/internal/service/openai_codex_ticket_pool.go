@@ -223,7 +223,7 @@ func codexTicketPrimaryReason(ticket *openAICodexTicket, account *Account, cfg c
 	} else if !ticket.hardExpiresAt().After(now) {
 		return "expired"
 	}
-	if ticket.VerificationSkipped && config.CodexTicketBusinessVerificationEnabled(resolved) {
+	if ticket.VerificationSkipped && !ticket.ResponseFailureAccepted && config.CodexTicketBusinessVerificationEnabled(resolved) {
 		return "unverified"
 	}
 	if !ticket.usable(now, account, resolved) {

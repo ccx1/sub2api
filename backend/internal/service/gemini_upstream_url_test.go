@@ -6,6 +6,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIsOfficialGeminiAPIBaseURL(t *testing.T) {
+	tests := []struct {
+		name string
+		base string
+		want bool
+	}{
+		{"default", "", true},
+		{"blank", " \t\n", true},
+		{"official", "https://generativelanguage.googleapis.com", true},
+		{"root_slash", "https://generativelanguage.googleapis.com/", true},
+		{"case_and_whitespace", " HTTPS://GENERATIVELANGUAGE.GOOGLEAPIS.COM/ ", true},
+		{"relay", "https://relay.example.com", false},
+		{"http", "http://generativelanguage.googleapis.com", false},
+		{"port", "https://generativelanguage.googleapis.com:443", false},
+		{"empty_port", "https://generativelanguage.googleapis.com:", false},
+		{"escaped_root", "https://generativelanguage.googleapis.com/%2f", false},
+		{"path_prefix", "https://generativelanguage.googleapis.com/proxy", false},
+		{"query", "https://generativelanguage.googleapis.com?key=value", false},
+		{"empty_query", "https://generativelanguage.googleapis.com?", false},
+		{"fragment", "https://generativelanguage.googleapis.com#relay", false},
+		{"empty_fragment", "https://generativelanguage.googleapis.com#", false},
+		{"userinfo", "https://user@generativelanguage.googleapis.com", false},
+		{"host_suffix", "https://generativelanguage.googleapis.com.example.com", false},
+		{"host_prefix", "https://relay.generativelanguage.googleapis.com", false},
+		{"relative", "//generativelanguage.googleapis.com", false},
+		{"malformed", "https://%zz", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isOfficialGeminiAPIBaseURL(tt.base))
+		})
+	}
+}
+
 func TestBuildGeminiAIStudioModelActionURL(t *testing.T) {
 	const base = "https://generativelanguage.googleapis.com"
 

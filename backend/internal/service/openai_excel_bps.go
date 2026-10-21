@@ -31,7 +31,13 @@ var excelBPSCatalog basispoints.CatalogCache
 // BPS uses the account's OAuth credentials, so authentication failures must
 // update the same scheduling state as ordinary OpenAI requests. Keep arbitrary
 // BPS error text (which may echo request data) out of persisted account reasons.
-func (s *OpenAIGatewayService) handleExcelBPSUnauthorized(ctx context.Context, account *Account, status int, headers http.Header, raw []byte) {
+func (s *OpenAIGatewayService) handleExcelBPSUnauthorized(ctx context.Context, account *Account, status int, headers http.Header, raw []byte, token ...string) {
+	if status == http.StatusUnauthorized && !isQualityObservation(ctx) && len(token) > 0 && s.excelGrant != nil {
+		if err := s.excelGrant.RejectAccessToken(ctx, account.ID, token[0]); err != nil {
+			logger.LegacyPrintf("service.openai_excel_bps", "Excel grant rejection update failed: account_id=%d", account.ID)
+		}
+		return
+	}
 	if status != http.StatusUnauthorized || s.rateLimitService == nil || isQualityObservation(ctx) {
 		return
 	}
@@ -171,6 +177,11 @@ func newExcelBPSRequestTo(ctx context.Context, targetURL, accept string, body []
 // proxy observation, bounded fixed-proxy fallback, TLS profile, request timing)
 // without Codex ticket/header policies or OAuth plugins.
 func (s *OpenAIGatewayService) doExcelBPSUpstream(req *http.Request, proxyURL string, account *Account) (resp *http.Response, err error) {
+	defer func() {
+		if err == nil {
+			s.guardExcelBPSProgress(req.Context(), resp)
+		}
+	}()
 	if _, err = resolveMode1TLSProfile(account); err != nil {
 		return nil, err
 	}
@@ -257,6 +268,25 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 		}
 		return nil, newExcelBPSRateLimitedFailoverError(retryAfter)
 	}
+	var imageSettings ExcelBPSImageRelaySettings
+	imageSettingsLoaded := false
+	if IsExcelBPSImageAdmissionMarked(c) && !isQualityObservation(ctx) {
+		var settingsErr error
+		imageSettings, settingsErr = s.settingService.GetExcelBPSImageRelaySettings(ctx)
+		if settingsErr != nil {
+			if isExcelBPSClientCancellation(c, settingsErr) {
+				return clientCanceled()
+			}
+			return fail(503, "basispoints_image_settings_unavailable", "Excel BPS image settings are unavailable")
+		}
+		imageSettingsLoaded = true
+		// 准入发生在转换、摘要和上传之前；拒绝后仍可安全换号。
+		release, admissionErr := s.admitExcelBPSImageRequest(c, imageSettings, len(body))
+		if admissionErr != nil {
+			return nil, admissionErr
+		}
+		defer release()
+	}
 	var err error
 	body, err = sjson.SetBytes(body, "model", model)
 	if err != nil {
@@ -298,6 +328,16 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 	var catalog *basispoints.CatalogCache
 	if identity != "" {
 		replay, catalog = &excelBPSReplay, &excelBPSCatalog
+		if s.cfg != nil && s.cfg.Gateway.ExcelBPSStateRedisEnabled && !transient {
+			store, ok := s.cache.(basispoints.StateStore)
+			if !ok {
+				return fail(503, "basispoints_state_unavailable", basispoints.ErrStateUnavailable.Error())
+			}
+			replay, catalog = basispoints.NewPersistentCaches(ctx, store)
+		}
+	}
+	if err := basispoints.ValidateNewAgentMessage(body); err != nil {
+		return fail(400, "basispoints_request_invalid", err.Error())
 	}
 	if account.IsExcelBPSIgnoreEncryptedContentEnabled() {
 		stripped, stripErr := basispoints.StripEncryptedContent(body)
@@ -306,24 +346,22 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 		}
 		body = stripped
 	}
-	var imageSettings ExcelBPSImageRelaySettings
-	imageSettingsLoaded := false
 	if account.IsExcelBPSIgnoreImagesEnabled() {
 		stripped, stripErr := basispoints.StripInputImages(body)
 		if stripErr != nil {
 			return fail(400, "basispoints_request_invalid", stripErr.Error())
 		}
-		// 只有真实图片需要读取全局开关；纯文本请求继续保持无图片配置依赖。
-		if !bytes.Equal(stripped, body) {
+		// 内部调用只在真实图片出现时读取配置；网关调用复用准入快照。
+		if !bytes.Equal(stripped, body) && !imageSettingsLoaded {
 			var settingsErr error
 			imageSettings, settingsErr = s.settingService.GetExcelBPSImageRelaySettings(ctx)
 			if settingsErr != nil {
 				return fail(503, "basispoints_image_settings_unavailable", "Excel BPS image settings are unavailable")
 			}
 			imageSettingsLoaded = true
-			if !imageSettings.Enabled {
-				body = stripped
-			}
+		}
+		if !imageSettings.Enabled {
+			body = stripped
 		}
 	}
 	upstreamBody, bridge, err := basispoints.PrepareWithCatalog(body, scope, replay, catalog)
@@ -378,13 +416,16 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 		}
 	}
 	if err != nil {
+		if errors.Is(err, basispoints.ErrStateUnavailable) || errors.Is(err, basispoints.ErrStateCapacity) {
+			return fail(503, "basispoints_state_unavailable", err.Error())
+		}
 		var contentErr *basispoints.ContentValidationError
 		if errors.As(err, &contentErr) {
 			return fail(400, "basispoints_request_invalid", err.Error(), contentErr.Path)
 		}
 		return fail(400, "basispoints_request_invalid", err.Error())
 	}
-	token, _, err := s.GetAccessToken(ctx, account)
+	token, err := s.getExcelBPSAccessToken(ctx, account)
 	if err != nil {
 		if isExcelBPSClientCancellation(c, err) {
 			return clientCanceled()
@@ -509,6 +550,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		observeBPSTestResponse(ctx, resp, model, token, gjson.GetBytes(raw, "error.code").String())
 		// BPS throttles its own endpoint. A BPS 429 must not write Codex
 		// quota/cooldown state; it cools only the BPS route and fails over.
 		// Preserve the original rejection for Ops without exposing it to clients.
@@ -543,11 +585,14 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 			return failoverRateLimited(resp.Header.Get("Retry-After"))
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
-			s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw)
+			s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw, token)
 			return fail(resp.StatusCode, "basispoints_upstream_error", "Excel BPS authentication failed; request was not replayed")
 		}
 		code := gjson.GetBytes(raw, "error.code").String()
-		if code == "basispoints_model_access_changed" {
+		if isExcelBPSModelPermissionError(resp.StatusCode, code) {
+			if !isQualityObservation(ctx) {
+				s.coolDownExcelBPSModel(account, model)
+			}
 			return fail(resp.StatusCode, code, "This model is not available on the account's Excel BPS endpoint")
 		}
 		message := "Excel BPS rejected this request; account scheduling was not changed"
@@ -571,6 +616,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 		}
 		return fail(resp.StatusCode, errorCode, message)
 	}
+	observeBPSTestResponse(ctx, resp, model, token, "")
 	// BPS and Codex share quota. Refresh at the HTTP boundary even if the client
 	// disconnects or a later stream/protocol error prevents normal completion.
 	s.UpdateCodexUsageSnapshotFromHeaders(ctx, account.ID, resp.Header)
@@ -602,8 +648,11 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 				rateLimitedAfterOutput.Store(true)
 				return nil, errExcelBPSRateLimitedAfterOutput
 			}
-			s.handleExcelBPSUnauthorized(repairCtx, account, repairResp.StatusCode, repairResp.Header, raw)
-			if repairResp.StatusCode == http.StatusForbidden && gjson.GetBytes(raw, "error.code").String() != "basispoints_model_access_changed" {
+			s.handleExcelBPSUnauthorized(repairCtx, account, repairResp.StatusCode, repairResp.Header, raw, token)
+			if isExcelBPSModelPermissionError(repairResp.StatusCode, gjson.GetBytes(raw, "error.code").String()) && !isQualityObservation(repairCtx) {
+				s.coolDownExcelBPSModel(account, model)
+			}
+			if repairResp.StatusCode == http.StatusForbidden && !isExcelBPSModelPermissionError(repairResp.StatusCode, gjson.GetBytes(raw, "error.code").String()) {
 				s.moveExcelBPSOn403(repairCtx, account)
 				s.disableExcelBPSOn403(repairCtx, account)
 			}
@@ -633,8 +682,11 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 				rateLimitedAfterOutput.Store(true)
 				return nil, errExcelBPSRateLimitedAfterOutput
 			}
-			s.handleExcelBPSUnauthorized(repairCtx, account, repaired.StatusCode, repaired.Header, raw)
-			if repaired.StatusCode == http.StatusForbidden && gjson.GetBytes(raw, "error.code").String() != "basispoints_model_access_changed" {
+			s.handleExcelBPSUnauthorized(repairCtx, account, repaired.StatusCode, repaired.Header, raw, token)
+			if isExcelBPSModelPermissionError(repaired.StatusCode, gjson.GetBytes(raw, "error.code").String()) && !isQualityObservation(repairCtx) {
+				s.coolDownExcelBPSModel(account, model)
+			}
+			if repaired.StatusCode == http.StatusForbidden && !isExcelBPSModelPermissionError(repaired.StatusCode, gjson.GetBytes(raw, "error.code").String()) {
 				s.moveExcelBPSOn403(repairCtx, account)
 				s.disableExcelBPSOn403(repairCtx, account)
 			}

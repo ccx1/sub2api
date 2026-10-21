@@ -79,6 +79,8 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 		Timeout: time.Duration(cfg.HarvestAttemptTimeoutSeconds) * time.Second, CheckControls: true, Attempt: attempt,
 		Config: &cfg, SubscriptionTier: openAICodexTicketSubscriptionTier(account), HarvestProxyPolicy: &proxy.policy,
 		CookieJar: newOpenAICodexTicketCookieJar(), SessionID: &harvestSessionID, HarvestProxy: &proxy}
+	responseFailureAccepted := false
+	input.ResponseFailureAccepted = &responseFailureAccepted
 	if schedule := codexTicketScheduleFrom(ctx); schedule != nil {
 		input.SessionEpoch = &schedule.reservation.SessionEpoch
 	}
@@ -158,13 +160,20 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 			return
 		}
 	}
-	verified := config.CodexTicketBusinessVerificationEnabled(cfg)
+	verified := config.CodexTicketBusinessVerificationEnabled(cfg) && !responseFailureAccepted
+	// 未执行业务复验时没有可证明的业务出口，不能把采集代理伪装成业务 egress；
+	// 采集出口另由 HarvestEgress 记录。
+	egress := ""
+	if verified {
+		egress = openAICodexTicketEgress(input.ProxyURL)
+	}
 	ttl := time.Duration(cfg.TTLSeconds) * time.Second
 	ticket := &openAICodexTicket{AttemptID: attempt.ID, AccountID: account.ID, Model: model, State: state, Length: len(state), CapturedAt: captured,
 		ExpiresAt: captured.Add(ttl), RevalidateAt: captured.Add(ttl), Attempts: 1, Verified: verified, VerificationSkipped: !verified, Binding: binding,
-		Egress: openAICodexTicketEgress(input.ProxyURL), HarvestProxyID: proxy.proxyID, HarvestProxyName: proxy.proxyName,
+		Egress: egress, HarvestProxyID: proxy.proxyID, HarvestProxyName: proxy.proxyName,
 		SessionID: harvestSessionID, HarvestEgress: openAICodexTicketEgress(proxy.url),
 		HarvestCountry: s.codexTicketProxyEgressCountry(ctx, proxy.proxyID)}
+	ticket.ResponseFailureAccepted = responseFailureAccepted
 	if metadata, metadataErr := parseOpenAICodexTicketStateMetadata(state); metadataErr == nil && cfg.CredentialMode != config.CodexTicketCredentialCookie {
 		ticket.IssuedAt = metadata.IssuedAt
 		ticket.StateExpiresAt = codexTicketStateExpiresAt(metadata)
@@ -208,6 +217,9 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 	attempt.Reason = "publish_failed"
 	if s.storeOpenAICodexTicket(ctx, input.Account, ticket) {
 		attempt.Success, attempt.Reason = true, "verified"
+		if responseFailureAccepted {
+			attempt.Reason = "response_failure_accepted"
+		}
 		if !verified {
 			attempt.Reason = "verification_skipped"
 		}

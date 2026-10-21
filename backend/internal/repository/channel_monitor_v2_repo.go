@@ -203,7 +203,7 @@ func (r *channelMonitorV2Repository) GetDimensions(ctx context.Context, filter s
 		Models:    []service.ChannelMonitorV2Dimension{},
 	}
 	for value, count := range platformCounts {
-		result.Platforms = append(result.Platforms, service.ChannelMonitorV2Dimension{Value: value, Label: value, RequestCount: count})
+		result.Platforms = append(result.Platforms, service.ChannelMonitorV2Dimension{Value: value, Label: service.ChannelMonitorV2PlatformLabel(value), RequestCount: count})
 	}
 	for value, meta := range modelCounts {
 		result.Models = append(result.Models, service.ChannelMonitorV2Dimension{Value: value, Label: channelMonitorV2ModelLabel(value), Platform: meta.platform, RequestCount: meta.count})
@@ -211,7 +211,9 @@ func (r *channelMonitorV2Repository) GetDimensions(ctx context.Context, filter s
 	for id, value := range groupCounts {
 		result.Groups = append(result.Groups, service.ChannelMonitorV2GroupDimension{ID: id, Name: value.name, Platform: value.platform, RequestCount: value.count})
 	}
-	sort.Slice(result.Platforms, func(i, j int) bool { return result.Platforms[i].RequestCount > result.Platforms[j].RequestCount })
+	sort.Slice(result.Platforms, func(i, j int) bool {
+		return channelMonitorV2PlatformLess(cfg, result.Platforms[i].Value, result.Platforms[j].Value)
+	})
 	sort.Slice(result.Models, func(i, j int) bool { return result.Models[i].RequestCount > result.Models[j].RequestCount })
 	sort.Slice(result.Groups, func(i, j int) bool { return result.Groups[i].RequestCount > result.Groups[j].RequestCount })
 	return result, rows.Err()
@@ -482,7 +484,7 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 	sort.Slice(result.Items, func(i, j int) bool {
 		a, b := result.Items[i], result.Items[j]
 		if a.Platform != b.Platform {
-			return a.Platform < b.Platform
+			return channelMonitorV2PlatformLess(cfg, a.Platform, b.Platform)
 		}
 		if a.GroupName != b.GroupName {
 			return a.GroupName < b.GroupName

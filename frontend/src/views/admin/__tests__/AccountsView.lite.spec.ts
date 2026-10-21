@@ -22,6 +22,7 @@ const {
   getAllGroups,
   refreshCredentials,
   setCodexTicketEnabled,
+  bulkUpdate,
   showError,
   showWarning
 } = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ const {
   getAllGroups: vi.fn(),
   refreshCredentials: vi.fn(),
   setCodexTicketEnabled: vi.fn(),
+  bulkUpdate: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn()
 }))
@@ -56,7 +58,8 @@ vi.mock('@/api/admin', () => ({
       batchRefresh: vi.fn(),
       toggleSchedulable: vi.fn(),
       refreshCredentials,
-      setCodexTicketEnabled
+      setCodexTicketEnabled,
+      bulkUpdate
     },
     proxies: { getAll: getAllProxies, listGroups: listProxyGroups },
     groups: { getAll: getAllGroups }
@@ -85,6 +88,7 @@ const DataTableStub = defineComponent({
         <slot name="cell-groups" :row="row" />
         <slot name="cell-proxy" :row="row" />
         <slot name="cell-codex_ticket" :row="row" />
+        <slot name="cell-openai_cps" :row="row" />
         <slot name="cell-capacity" :row="row" />
         <slot name="cell-upstream_billing_rate" :row="row" />
         <slot name="cell-actions" :row="row" />
@@ -222,8 +226,42 @@ describe('admin AccountsView lite account list', () => {
     probeUpstreamBilling.mockReset()
     refreshCredentials.mockReset()
     setCodexTicketEnabled.mockReset()
+    bulkUpdate.mockReset().mockResolvedValue({ success: 1, failed: 0, results: [{ account_id: 42, success: true }] })
     showError.mockReset()
     showWarning.mockReset()
+  })
+
+  it('patches a single CPS field without replacing stale extra or outbound settings', async () => {
+    const row = { ...listRow, extra: { openai_cps_enabled: false, openai_cps_ticket_enabled: true, proxy_mode: 'random', random_proxy_empty_pool_policy: 'direct', custom: 'keep' } }
+    listAccounts.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenLastCalledWith([42], { extra: { openai_cps_enabled: true } })
+    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('true')
+    await wrapper.get('[data-testid="account-cps-ticket"]').trigger('click')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenLastCalledWith([42], { extra: { openai_cps_ticket_enabled: false } })
+    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('locks the row while saving and retains the old value on a failed CPS patch', async () => {
+    const request = deferred<{ success: number; failed: number; results: Array<{ account_id: number; success: boolean; error: string }> }>()
+    bulkUpdate.mockReturnValue(request.promise)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
+    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
+    expect(bulkUpdate).toHaveBeenCalledTimes(1)
+    request.resolve({ success: 0, failed: 1, results: [{ account_id: 42, success: false, error: 'save rejected' }] })
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith('save rejected')
+    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
   })
 
   afterEach(() => {
@@ -262,7 +300,7 @@ describe('admin AccountsView lite account list', () => {
     expect(bulkEditor.props('target')).toEqual({
       mode: 'selected', accountIds: [71, 72],
       selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['oauth', 'apikey'], selectedPlanTypes: [],
-      selectedExcelBPSEligible: false
+      selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false
     })
     expect(wrapper.getComponent(EditAccountModalStub).props('show')).toBe(false)
     wrapper.unmount()

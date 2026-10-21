@@ -108,6 +108,9 @@ var accountImportTicketProxyKeys = []string{
 
 var accountImportTicketCredentialKeys = []string{CodexTicketCredentialPolicyExtraKey}
 
+var accountImportCPSKeys = []string{OpenAICPSEnabledExtraKey, OpenAICPSTicketEnabledExtraKey}
+var accountImportCPSProfileKeys = []string{OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey}
+
 func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 	mode, err := normalizeAccountExecutionMode(settings.ExecutionMode)
 	if err != nil {
@@ -142,6 +145,11 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 		return err
 	}
 	settings.ExcelBPSOptions = options
+	cpsEnabled, _ := settings.Extra[OpenAICPSEnabledExtraKey].(bool)
+	prismEnabled, _ := settings.Extra["openai_prism_browser"].(bool)
+	if cpsEnabled && (settings.ExcelBPSEnabled || prismEnabled) {
+		return infraerrors.BadRequest("OPENAI_CPS_MODE_CONFLICT", "CPS 导入默认配置不能同时开启 Excel / BPS 或 Prism")
+	}
 	if settings.Extra == nil {
 		settings.Extra = map[string]any{}
 	}
@@ -155,7 +163,11 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 
 func validateAccountImportExtra(extra map[string]any) error {
 	allowed := make(map[string]bool)
-	for _, keys := range [][]string{accountImportRoutingKeys[1:], accountImportRegionKeys, accountImportTicketProxyKeys, accountImportTicketCredentialKeys, PrismBrowserExtraKeys()} {
+	allowed[openAIRequestTimezoneExtraKey] = true
+	if err := ValidateOpenAIRequestTimezoneExtra(PlatformOpenAI, extra); err != nil {
+		return err
+	}
+	for _, keys := range [][]string{accountImportRoutingKeys[1:], accountImportRegionKeys, accountImportTicketProxyKeys, accountImportTicketCredentialKeys, accountImportCPSKeys, accountImportCPSProfileKeys, PrismBrowserExtraKeys()} {
 		for _, key := range keys {
 			allowed[key] = true
 		}
@@ -172,11 +184,14 @@ func validateAccountImportExtra(extra map[string]any) error {
 		}
 	}
 	for _, validate := range []func(map[string]any) error{
-		ValidateRandomProxyPoolExtra, ValidateRandomProxyReuseExtra, ValidateProxyRegionExtra, ValidateCodexTicketProxyExtra, NormalizePrismBrowserExtra,
+		ValidateRandomProxyPoolExtra, ValidateRandomProxyReuseExtra, ValidateProxyRegionExtra, ValidateCodexTicketProxyExtra, NormalizePrismBrowserExtra, NormalizeOpenAICPSExtra,
 	} {
 		if err := validate(extra); err != nil {
 			return err
 		}
+	}
+	if err := ValidateOpenAICPSTLSStrategy(&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: extra}); err != nil {
+		return err
 	}
 	return nil
 }

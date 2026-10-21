@@ -30,6 +30,7 @@ export interface CodexTicketSettings {
   cookie_refresh_before_seconds?: number
   cookie_refresh_mode?: 'fresh_per_ticket' | 'reuse_on_refresh'
   verify_business?: boolean
+  accept_ticket_on_response_failure?: boolean
   business_verification_rounds?: number
   length_mode?: 'auto' | 'strict'
   target_length: number

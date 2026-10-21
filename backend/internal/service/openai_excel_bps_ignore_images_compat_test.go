@@ -50,7 +50,7 @@ func TestExcelBPSIgnoreImagesBulkSetting(t *testing.T) {
 func TestExcelBPSIgnoreImagesTextSkipsUnavailableSettings(t *testing.T) {
 	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_text\",\"status\":\"completed\",\"output\":[]}}\n\n"))}}
 	svc := openAIClientToolsTestService(upstream)
-	svc.settingService = NewSettingService(&excelBPSImageSettingsRepo{err: errors.New("image settings unavailable")}, svc.cfg)
+	svc.settingService = NewSettingService(&excelBPSUnavailableImageOnlySettings{excelBPSImageSettingsRepo: excelBPSImageSettingsRepo{err: errors.New("image settings unavailable")}}, svc.cfg)
 	account := excelAccount()
 	account.Extra[ExcelBPSIgnoreImagesKey] = true
 	body := []byte(`{"model":"gpt-6-astra","input":[{"role":"user","content":[{"type":"input_text","text":"input_image and data:image are literal text"}]}]}`)
@@ -62,6 +62,15 @@ func TestExcelBPSIgnoreImagesTextSkipsUnavailableSettings(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Len(t, upstream.requests, 1)
 	require.Contains(t, string(upstream.lastBody), "input_image and data:image are literal text")
+}
+
+type excelBPSUnavailableImageOnlySettings struct{ excelBPSImageSettingsRepo }
+
+func (r *excelBPSUnavailableImageOnlySettings) GetValue(ctx context.Context, key string) (string, error) {
+	if key == SettingKeyExcelBPSEnabled {
+		return "true", nil
+	}
+	return r.excelBPSImageSettingsRepo.GetValue(ctx, key)
 }
 
 func TestExcelBPSContentValidationParamWithoutPayload(t *testing.T) {

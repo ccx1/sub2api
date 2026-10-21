@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { applyExecutionSelection, applyImportExecution, executionSelectionError, readAccountExecution, supportsVMExecution } from '../accountExecution'
+import { applyExecutionSelection, applyImportExecution, executionSelectionError, readAccountExecution, supportsVMExecution, vmCleanupPending } from '../accountExecution'
 
 describe('account execution payload boundaries', () => {
   const vm = { mode: 'vm2api' as const, connectionId: ' conn ' }
+  it('flags local accounts whose leftover VM is not yet confirmed stopped', () => {
+    expect(vmCleanupPending({ execution_mode: 'local', vm2api_state: 'pending' })).toBe(true)
+    expect(vmCleanupPending({ vm2api_state: 'retrying' })).toBe(true)
+    expect(vmCleanupPending({ execution_mode: 'local', vm2api_state: 'stopped' })).toBe(false)
+    expect(vmCleanupPending({ execution_mode: 'local', vm2api_state: 'deleted' })).toBe(false)
+    expect(vmCleanupPending({ execution_mode: 'vm2api', vm2api_state: 'pending' })).toBe(false)
+    expect(vmCleanupPending({})).toBe(false)
+    expect(vmCleanupPending(null)).toBe(false)
+  })
   it('defaults existing accounts to local and imports to inherit', () => {
     expect(readAccountExecution().mode).toBe('local')
     expect(readAccountExecution(undefined, true).mode).toBe('inherit')
@@ -10,6 +19,16 @@ describe('account execution payload boundaries', () => {
     expect(supportsVMExecution('openai', 'apikey')).toBe(false)
     expect(supportsVMExecution('anthropic', 'setup-token')).toBe(true)
     expect(executionSelectionError({ mode: 'vm2api', connectionId: ' ' })).toBe('vm2api.connectionRequired')
+  })
+  it('rejects OpenAI credentials vm2api cannot refresh', () => {
+    expect(supportsVMExecution('openai', 'oauth', { client_id: 'app_EMoamEEZ73f0CkXaXp7hrann' })).toBe(true)
+    expect(supportsVMExecution('openai', 'oauth', { client_id: 'app_fnr0pYvVwwFDocDumLG3H2Bp' })).toBe(false)
+    expect(supportsVMExecution('openai', 'setup-token', { client_id: 'app_fnr0pYvVwwFDocDumLG3H2Bp' })).toBe(false)
+    expect(supportsVMExecution('openai', 'oauth', { auth_mode: 'agentIdentity' })).toBe(false)
+    expect(supportsVMExecution('openai', 'oauth', { auth_mode: 'personalAccessToken' })).toBe(false)
+    expect(supportsVMExecution('openai', 'oauth', { openai_auth_mode: 'personal_access_token' })).toBe(false)
+    expect(supportsVMExecution('anthropic', 'oauth', { auth_mode: 'agentIdentity' })).toBe(true)
+    expect(supportsVMExecution('openai', 'oauth', null)).toBe(true)
   })
   it('clears local execution strategies without losing identity, billing or groups', () => {
     const source = { credentials: { access_token: 'fixture' }, proxy_id: 7, group_ids: [9], rate_multiplier: 2, extra: { openai_cps_enabled: true, openai_cps_profile: {}, openai_excel_bps: true, openai_prism_browser: true, openai_codex_ticket_enabled: true, random_proxy_pool_ids: [8], proxy_region_country: 'JP', local_billing: true } }

@@ -39,7 +39,10 @@ func TestSharedImportExcelBPSOnlyAppliesToOpenAIOAuth(t *testing.T) {
 			require.Equal(t, 4, result.Created)
 			want := defaults.ExcelBPSEnabled != nil && *defaults.ExcelBPSEnabled
 			for _, account := range r.accounts {
-				require.Equal(t, want && account.IsOpenAIOAuthLike(), account.IsExcelBPSEnabled())
+				requested := want && account.IsOpenAIOAuthLike()
+				require.Equal(t, requested, account.Extra["openai_excel_bps"] == true)
+				require.Equal(t, requested, account.Extra[service.ExcelBPSAuthorizationPendingKey] == true)
+				require.False(t, account.IsExcelBPSEnabled(), "导入 Codex 凭据不会生成独立 Excel 授权")
 			}
 		})
 	}
@@ -78,8 +81,11 @@ func TestSharedImportExcelBPSOptionsCopiedPerOpenAIOAuthEntry(t *testing.T) {
 			require.False(t, account.IsExcelBPSEnabled())
 			continue
 		}
-		require.True(t, account.IsExcelBPSEnabled())
-		require.True(t, account.IsExcelBPSAutoDisableOn403Enabled())
+		require.Equal(t, true, account.Extra["openai_excel_bps"])
+		require.Equal(t, true, account.Extra[service.ExcelBPSAuthorizationPendingKey])
+		require.False(t, account.IsExcelBPSEnabled())
+		require.True(t, service.ExcelBPSOptionsFromAccount(account).AutoDisableOn403)
+		require.False(t, account.IsExcelBPSAutoDisableOn403Enabled())
 		require.False(t, account.IsExcelBPSCacheCreationAsInputEnabled())
 		require.Equal(t, []string{"gpt-6-astra"}, account.Extra["openai_excel_bps_models"])
 	}
@@ -116,11 +122,14 @@ func TestSharedImportFileBPSOverridesFormAndGlobalDefaults(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, result.Created, result.Items)
 			account := repo.accounts[1]
-			require.Equal(t, tc.wantEnabled, account.IsExcelBPSEnabled())
+			require.Equal(t, tc.wantEnabled, account.Extra["openai_excel_bps"] == true)
+			require.Equal(t, tc.wantEnabled, account.Extra[service.ExcelBPSAuthorizationPendingKey] == true)
+			require.False(t, account.IsExcelBPSEnabled())
 			require.Equal(t, int64(901), account.Extra[service.SharedPoolOwnerKey])
 			if tc.wantEnabled {
 				require.Equal(t, tc.wantModels, *service.ExcelBPSOptionsFromAccount(account).Models)
-				require.Equal(t, tc.wantAutoDisable, account.IsExcelBPSAutoDisableOn403Enabled())
+				require.Equal(t, tc.wantAutoDisable, service.ExcelBPSOptionsFromAccount(account).AutoDisableOn403)
+				require.False(t, account.IsExcelBPSAutoDisableOn403Enabled())
 			} else {
 				require.NotContains(t, account.Extra, "openai_excel_bps_models")
 			}

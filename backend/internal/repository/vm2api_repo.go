@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 type vm2apiRepository struct{ db *sql.DB }
@@ -28,7 +29,7 @@ func scanVM2APIConnection(row vm2apiScanner) (*service.VM2APIConnection, error) 
 	return c, err
 }
 func (r *vm2apiRepository) ListConnections(ctx context.Context) ([]service.VM2APIConnection, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections ORDER BY created_at,id`)
+	rows, err := r.featureReader(ctx).QueryContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections ORDER BY created_at,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func (r *vm2apiRepository) ListConnections(ctx context.Context) ([]service.VM2AP
 	return items, rows.Err()
 }
 func (r *vm2apiRepository) GetConnection(ctx context.Context, id string) (*service.VM2APIConnection, error) {
-	return scanVM2APIConnection(r.db.QueryRowContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections WHERE id=$1`, id))
+	return scanVM2APIConnection(r.featureReader(ctx).QueryRowContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections WHERE id=$1`, id))
 }
 func (r *vm2apiRepository) SaveConnection(ctx context.Context, c *service.VM2APIConnection) error {
 	_, err := r.db.ExecContext(ctx, `INSERT INTO vm2api_connections(`+vm2apiConnectionColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -69,10 +70,10 @@ func scanVM2APIBinding(row vm2apiScanner) (*service.VM2APIAccountBinding, error)
 	return b, err
 }
 func (r *vm2apiRepository) GetBinding(ctx context.Context, id int64) (*service.VM2APIAccountBinding, error) {
-	return scanVM2APIBinding(r.db.QueryRowContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings WHERE account_id=$1`, id))
+	return scanVM2APIBinding(r.featureReader(ctx).QueryRowContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings WHERE account_id=$1`, id))
 }
 func (r *vm2apiRepository) ListAccountBindings(ctx context.Context) ([]service.VM2APIAccountBinding, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings ORDER BY account_id`)
+	rows, err := r.featureReader(ctx).QueryContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings ORDER BY account_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +89,13 @@ func (r *vm2apiRepository) ListAccountBindings(ctx context.Context) ([]service.V
 	return items, rows.Err()
 }
 
-const vm2apiAccountColumns = `id,name,platform,type,credentials,extra,status,schedulable,concurrency,deleted_at`
+const vm2apiAccountColumns = `id,name,platform,type,credentials,extra,status,schedulable,concurrency,deleted_at,expires_at,auto_pause_on_expired`
 
 func readVM2APIAccount(row vm2apiScanner) (*service.VM2APIAccountState, error) {
 	a := &service.Account{}
 	var credentials, extra []byte
 	var deleted sql.NullTime
-	err := row.Scan(&a.ID, &a.Name, &a.Platform, &a.Type, &credentials, &extra, &a.Status, &a.Schedulable, &a.Concurrency, &deleted)
+	err := row.Scan(&a.ID, &a.Name, &a.Platform, &a.Type, &credentials, &extra, &a.Status, &a.Schedulable, &a.Concurrency, &deleted, &a.ExpiresAt, &a.AutoPauseOnExpired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &service.VM2APIAccountState{Deleted: true}, nil
 	}
@@ -112,7 +113,7 @@ func readVM2APIAccount(row vm2apiScanner) (*service.VM2APIAccountState, error) {
 	return &service.VM2APIAccountState{Account: a, Deleted: deleted.Valid}, nil
 }
 func (r *vm2apiRepository) CurrentAccount(ctx context.Context, id int64) (*service.VM2APIAccountState, error) {
-	return readVM2APIAccount(r.db.QueryRowContext(ctx, `SELECT `+vm2apiAccountColumns+` FROM accounts WHERE id=$1`, id))
+	return readVM2APIAccount(r.featureReader(ctx).QueryRowContext(ctx, `SELECT `+vm2apiAccountColumns+` FROM accounts WHERE id=$1`, id))
 }
 
 func (r *vm2apiRepository) DiscoverAccounts(ctx context.Context) error {
@@ -139,12 +140,7 @@ func (r *vm2apiRepository) DiscoverAccounts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err = r.refreshAccount(ctx, id, false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.refreshDiscoveredAccounts(ctx, ids)
 }
 func (r *vm2apiRepository) ReconcileAccount(ctx context.Context, id int64) error {
 	return r.refreshAccount(ctx, id, true)
@@ -156,7 +152,16 @@ func (r *vm2apiRepository) refreshAccount(ctx context.Context, id int64, force b
 		return err
 	}
 	defer tx.Rollback()
-	state, err := readVM2APIAccount(tx.QueryRowContext(ctx, `SELECT `+vm2apiAccountColumns+` FROM accounts WHERE id=$1 FOR UPDATE`, id))
+	enabled, err := lockVM2APIEnabled(ctx, tx)
+	if err != nil {
+		return err
+	}
+	lock := ""
+	if !force {
+		// 后台发现遇到正在变更的账号立即跳过，人工同步仍保留原来的等待语义。
+		lock = " NOWAIT"
+	}
+	state, err := readVM2APIAccount(tx.QueryRowContext(ctx, `SELECT `+vm2apiAccountColumns+` FROM accounts WHERE id=$1 FOR UPDATE`+lock, id))
 	if err != nil {
 		return err
 	}
@@ -166,44 +171,72 @@ func (r *vm2apiRepository) refreshAccount(ctx context.Context, id int64, force b
 	}
 	var connection *service.VM2APIConnection
 	if conn != "" {
-		connection, err = scanVM2APIConnection(tx.QueryRowContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections WHERE id=$1 FOR SHARE`, conn))
+		connection, err = scanVM2APIConnection(tx.QueryRowContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections WHERE id=$1 FOR SHARE`+lock, conn))
 		if err != nil {
 			return err
 		}
 	}
-	b, err := scanVM2APIBinding(tx.QueryRowContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings WHERE account_id=$1 FOR UPDATE`, id))
+	b, err := scanVM2APIBinding(tx.QueryRowContext(ctx, `SELECT `+vm2apiBindingColumns+` FROM vm2api_account_bindings WHERE account_id=$1 FOR UPDATE`+lock, id))
 	if err != nil {
 		return err
 	}
-	desired := service.VM2APIEffectiveDesiredState(state, connection)
+	desiredForConnection := service.VM2APIEffectiveDesiredState(state, connection)
+	if desiredForConnection == "ready" && !enabled {
+		desiredForConnection = "stopped"
+	}
+	desired := desiredForConnection
 	if b == nil {
 		if desired == "deleted" || conn == "" {
 			return tx.Commit()
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO vm2api_account_bindings(account_id,connection_id,vm_id,desired_state)
             SELECT $1,id,$3,$4 FROM vm2api_connections WHERE id=$2 ON CONFLICT(account_id) DO NOTHING`, id, conn, "sub2api-"+uuid.NewString(), desired)
-	} else {
-		if conn != b.ConnectionID {
-			desired = "deleted"
+		if err != nil {
+			return err
 		}
-		if b.ObservedState == "deleted" && service.VM2APIDesiredState(state) != "deleted" && conn != "" && hasVM2APIImportCredentials(state.Account) {
-			_, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET connection_id=$2,vm_id=$3,
-                key_id='',key_ciphertext='',handoff_ciphertext='',credential_digest='',imported_digest='',
-                identity_digest='',desired_state=$4,observed_state='pending',generation=generation+1,
-                attempts=0,last_error='',next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id, conn, "sub2api-"+uuid.NewString(), service.VM2APIEffectiveDesiredState(state, connection))
-			if err != nil {
-				return err
-			}
-			return tx.Commit()
+		if err = demoteVM2APIAccountState(ctx, tx, id, "pending"); err != nil {
+			return err
 		}
-		if b.DesiredState != desired || force {
-			_, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET desired_state=$2,observed_state='pending',generation=generation+1,next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id, desired)
-		}
+		return tx.Commit()
 	}
-	if err != nil {
-		return err
+	if conn != b.ConnectionID {
+		desired = "deleted"
+	}
+	if b.ObservedState == "deleted" && service.VM2APIDesiredState(state) != "deleted" && conn != "" && hasVM2APIImportCredentials(state.Account) {
+		_, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET connection_id=$2,vm_id=$3,
+                key_id='',key_ciphertext='',handoff_ciphertext='',credential_digest='',imported_digest='',
+				identity_digest='',desired_state=$4,observed_state='pending',generation=generation+1,
+				attempts=0,last_error='',next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id, conn, "sub2api-"+uuid.NewString(), desiredForConnection)
+		if err != nil {
+			return err
+		}
+		if err = demoteVM2APIAccountState(ctx, tx, id, "pending"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if force && b.DesiredState == desired && vm2apiSettledObservedState(b.ObservedState) {
+		// 手动重新同步对已就绪/已停止的绑定只提前下一次检查，不先打回 pending：
+		// 由检查结果决定是否降级，避免管理接口限流时把正常接单的账号拉下线。
+		if _, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if b.DesiredState != desired || force {
+		_, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET desired_state=$2,observed_state='pending',generation=generation+1,next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id, desired)
+		if err != nil {
+			return err
+		}
+		if err = demoteVM2APIAccountState(ctx, tx, id, "pending"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+func vm2apiSettledObservedState(state string) bool {
+	return state == "ready" || state == "stopped" || state == "deleted"
 }
 
 func hasVM2APIImportCredentials(a *service.Account) bool {
@@ -215,13 +248,17 @@ func hasVM2APIImportCredentials(a *service.Account) bool {
 	return false
 }
 
-func (r *vm2apiRepository) ClaimWork(ctx context.Context, worker string, ttl time.Duration) (*service.VM2APIWork, error) {
+func (r *vm2apiRepository) ClaimWork(ctx context.Context, worker string, ttl time.Duration, excludedConnections []string) (*service.VM2APIWork, error) {
+	if excludedConnections == nil {
+		excludedConnections = []string{}
+	}
 	b, err := scanVM2APIBinding(r.db.QueryRowContext(ctx, `UPDATE vm2api_account_bindings SET lease_owner=$1,
         lease_until=NOW()+($2 * INTERVAL '1 second'),attempts=attempts+1
         WHERE account_id=(SELECT account_id FROM vm2api_account_bindings
             WHERE next_attempt_at<=NOW() AND (lease_until IS NULL OR lease_until<NOW()) AND observed_state<>'deleted'
+              AND NOT (connection_id = ANY($3::text[]))
             ORDER BY CASE desired_state WHEN 'deleted' THEN 0 WHEN 'stopped' THEN 1 ELSE 2 END,next_attempt_at
-            LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING `+vm2apiBindingColumns, worker, ttl.Seconds()))
+            LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING `+vm2apiBindingColumns, worker, ttl.Seconds(), pq.Array(excludedConnections)))
 	if err != nil || b == nil {
 		return nil, err
 	}

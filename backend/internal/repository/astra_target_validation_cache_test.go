@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -34,9 +35,11 @@ func TestAstraValidatedTargetBypassesBusyProbe(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "route", cookie.Value)
 	require.Equal(t, 2, probes)
-	_, _, _, release, err = wrapper.targetRouteOnce(pinRequest(t), "changed-egress", 300, 1, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, _, _, release, err = wrapper.targetRouteOnce(pinRequest(t).WithContext(ctx), "changed-egress", 300, 1, nil)
 	release()
-	require.EqualError(t, err, "target_validation_in_progress", "different route identity must not reuse cached evidence")
-	err = wrapper.VerifyAstraGatewayTarget(t.Context(), pinRequest(t), "", 300, 1)
-	require.EqualError(t, err, "target_validation_in_progress", "manual verification must remain forced")
+	require.ErrorIs(t, err, context.DeadlineExceeded, "different route identity must wait instead of reusing cached evidence")
+	err = wrapper.VerifyAstraGatewayTarget(ctx, pinRequest(t), "", 300, 1)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "manual verification must remain forced")
 }

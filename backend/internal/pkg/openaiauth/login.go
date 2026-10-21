@@ -159,6 +159,12 @@ func login(tr *transport, email, password, totpSecret, workspaceID, state, verif
 			if selected {
 				return nil, loginErr("workspace_not_advanced")
 			}
+			if workspaceID == "" {
+				workspaceID, err = firstLoginWorkspace(data, authSessionCookie(tr))
+				if err != nil {
+					return nil, err
+				}
+			}
 			data, err = post("/api/accounts/workspace/select", map[string]any{"workspace_id": workspaceID}, "")
 			if err != nil {
 				return nil, err
@@ -463,6 +469,19 @@ func cookieValue(tr *transport, name string) string {
 			if c.Name == name && c.Value != "" {
 				return c.Value
 			}
+		}
+	}
+	return ""
+}
+
+func authSessionCookie(tr *transport) string {
+	if tr.client.Jar == nil {
+		return ""
+	}
+	u, _ := url.Parse(authOrigin + "/api/accounts/workspace/select")
+	for _, cookie := range tr.client.Jar.Cookies(u) {
+		if cookie.Name == "oai-client-auth-session" {
+			return cookie.Value
 		}
 	}
 	return ""

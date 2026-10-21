@@ -105,6 +105,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		BalanceLowNotifyRechargeURL:         settings.BalanceLowNotifyRechargeURL,
 
 		ChannelMonitorEnabled:                settings.ChannelMonitorEnabled,
+		ExcelBPSEnabled:                      settings.ExcelBPSEnabled,
+		PrismBrowserEnabled:                  settings.PrismBrowserEnabled,
 		ChannelMonitorMode:                   settings.ChannelMonitorMode,
 		ChannelMonitorDefaultIntervalSeconds: settings.ChannelMonitorDefaultIntervalSeconds,
 		ChannelMonitorHideThroughput:         settings.ChannelMonitorHideThroughput,
@@ -126,6 +128,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 
 		AllowUserViewErrorRequests: settings.AllowUserViewErrorRequests,
 		UsageShowLongContextBadge:  settings.UsageShowLongContextBadge,
+		UsageShowCacheRate:         settings.UsageShowCacheRate,
+		UsageShowCacheRateToUsers:  settings.UsageShowCacheRateToUsers,
 	})
 }
 

@@ -68,6 +68,9 @@ func (s *SharedPoolService) accountViews(ctx context.Context, ownerID int64, rec
 		if err := s.sharedVM2APIStatus(ctx, a, &v); err != nil {
 			return nil, err
 		}
+		if value, ok := a.Extra[openAIRequestTimezoneExtraKey].(string); ok && value != "" {
+			v.OpenAIRequestTimezone = &value
+		}
 		if ExclusiveAccountSelected(a) {
 			reader, ok := s.accounts.(ExclusiveAccessRepository)
 			if !ok {
@@ -96,13 +99,14 @@ func sharedAccountView(a *Account, r SharedPoolAccountRecord, p, q int, admin bo
 		Enabled:          r.Enabled, AdminDisabled: r.AdminDisabled, Status: a.Status, ProxyMode: "custom", HasCustomProxy: a.ProxyID != nil,
 		ProtectionEnabled: a.AntiDegradationEnabled(), DailyCooldown: sharedDailyCooldownView(a.Extra), GroupIDs: []int64{}, Groups: []SharedPoolGroupView{},
 		PlatformRateBPS: p, ProxyRateBPS: q, LastUsedAt: a.LastUsedAt, CreatedAt: a.CreatedAt}
-	v.DispatchConsent = SharedPoolDispatchConsented(a)
+	v.IdentityRequired, v.IdentitySource = r.IdentityRequired, r.IdentitySource
 	v.ExecutionMode = a.ExecutionMode()
 	v.VM2APIConnectionID = a.GetExtraString(VM2APIConnectionIDExtraKey)
 	v.VM2APIState, v.VM2APIVMID = a.GetExtraString("vm2api_state"), a.GetExtraString("vm2api_vm_id")
+	v.DispatchConsent = SharedPoolDispatchConsented(a)
 	sharedPrismBrowserView(a, &v)
 	if excelBPSEligible(a.Platform, a.Type, a.Credentials) && !a.IsShadow() {
-		enabled := a.IsExcelBPSEnabled()
+		enabled, _ := a.Extra[excelBPSExtraKey].(bool)
 		v.ExcelBPSEnabled = &enabled
 		v.ExcelBPSOptions = ExcelBPSOptionsFromAccount(a)
 	}

@@ -200,6 +200,9 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	for i, warning := range entry.warnings {
 		entry.warnings[i] = fmt.Sprintf("第 %d 个账号：%s", index, warning)
 	}
+	if err := applySharedImportTimezone(&entry.input, defaults, object); err != nil {
+		entry.item.Message = "文件中的请求时区配置无效"
+	}
 	if objectValue {
 		extra, _ := object["extra"].(map[string]any)
 		for key, target := range map[string]**string{"execution_mode": &entry.input.ExecutionMode, "vm2api_connection_id": &entry.input.VM2APIConnectionID} {

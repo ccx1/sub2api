@@ -21,7 +21,7 @@
       <p v-if="account.platform === 'gemini'" class="text-[9px] text-gray-400">{{ t('admin.accounts.gemini.quotaPolicy.simulatedNote') }}</p>
     </div>
     <p v-else-if="!loading && !unavailable" class="text-xs text-gray-400">{{ t('sharedPool.usageEmpty') }}</p>
-    <OpenAIQuotaResetCell v-if="isOpenAI" :account="quotaAccount" :query-quota="sharedPoolAPI.refreshQuota" :reset-quota="sharedPoolAPI.resetQuota" :disabled="busy || loading" @busy-change="quotaBusy = $event" @quota-reset="quotaReset">
+    <OpenAIQuotaResetCell v-if="isOpenAI" :key="quotaExecutionKey" :account="quotaAccount" :query-quota="sharedPoolAPI.refreshQuota" :reset-quota="sharedPoolAPI.resetQuota" :disabled="busy || loading" @busy-change="quotaBusy = $event" @quota-reset="quotaReset">
       <template #pre-actions>
         <button type="button" class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30" :disabled="busy || loading || quotaBusy" :title="t('sharedPool.refreshUsage')" @click="queryUsage">
           <Icon name="refresh" size="xs" :class="{ 'animate-spin': loading }" />
@@ -49,6 +49,7 @@ const loading = ref(false)
 const quotaBusy = ref(false)
 const failed = ref(false)
 const isOpenAI = computed(() => props.account.platform === 'openai' && props.account.type === 'oauth')
+const quotaExecutionKey = computed(() => `${props.account.id}:${props.account.execution_mode || 'local'}:${props.account.vm2api_connection_id || ''}`)
 const tickets = computed(() => isOpenAI.value && props.account.codex_ticket_enabled !== false ? usage.value?.codex_turn_tickets ?? [] : [])
 const quotaAccount = computed(() => ({
   id: props.account.id, platform: props.account.platform, type: props.account.type,
@@ -90,11 +91,12 @@ async function loadUsage(source: 'passive' | 'active', force = false) {
   }
 }
 
-watch(() => [props.account.id, props.account.platform, props.account.type, props.account.last_used_at, props.account.codex_ticket_enabled], () => {
+watch(() => [props.account.id, props.account.platform, props.account.type, props.account.last_used_at, props.account.codex_ticket_enabled, props.account.execution_mode, props.account.vm2api_connection_id], () => {
   request?.abort()
   usage.value = null
   failed.value = false
   loading.value = false
+  quotaBusy.value = false
   void loadUsage(props.account.platform === 'anthropic' ? 'passive' : 'active')
 }, { immediate: true })
 watch(() => loading.value || quotaBusy.value, value => emit('busy-change', value), { immediate: true })

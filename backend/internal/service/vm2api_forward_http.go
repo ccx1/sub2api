@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,9 +17,11 @@ import (
 var ErrVM2APIDirectExecution = errors.New("VM 托管账号不允许本地 OAuth、票据或直连执行")
 
 // 内部传输不使用账号的官方出口代理、TLS 指纹，也不允许重定向泄漏专属 Key。
+// 建连单独限时，vm2api 宕机或网络不通时尽快失败并触发短冷却，而不是等系统 TCP 超时。
 var vm2apiInferenceHTTPClient = &http.Client{
 	Timeout: 10 * time.Minute,
 	Transport: &http.Transport{
+		DialContext:  (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns: 128, MaxIdleConnsPerHost: 32,
 		IdleConnTimeout: 90 * time.Second, ResponseHeaderTimeout: 120 * time.Second,
 	},
@@ -42,8 +45,8 @@ func (s *VM2APIService) forwardInference(ctx context.Context, account *Account, 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		// 不携带地址、响应体或凭证向用户传播 transport error。
-		return nil, errors.New("VM 托管服务连接失败")
+		// 不携带地址、响应体或凭证向用户传播 transport error，只保留是否连不上的判断。
+		return nil, newVM2APIInferenceTransportError(err)
 	}
 	return response, nil
 }

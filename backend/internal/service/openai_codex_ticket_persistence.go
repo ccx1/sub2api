@@ -327,6 +327,7 @@ func (s *OpenAIGatewayService) codexTicketSchedulingAccount(ctx context.Context,
 	if ctx.Err() != nil {
 		return nil
 	}
+	account = openAICPSAccountForContext(ctx, account)
 	if s.schedulerSnapshot == nil || !account.CreatedAt.IsZero() || !account.UpdatedAt.IsZero() ||
 		account.GetCredential("access_token") != "" || account.GetCredential("refresh_token") != "" || account.GetChatGPTAccountID() != "" {
 		return account
@@ -338,5 +339,5 @@ func (s *OpenAIGatewayService) codexTicketSchedulingAccount(ctx context.Context,
 	if err != nil || full == nil || full.ID != account.ID {
 		return nil
 	}
-	return full
+	return openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(account, full))
 }

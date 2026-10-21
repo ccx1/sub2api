@@ -246,7 +246,7 @@ func (s *OpenAIGatewayService) forwardExcelBPSImages(ctx context.Context, c *gin
 	if err != nil {
 		return nil, false, err
 	}
-	token, _, err := s.GetAccessToken(ctx, account)
+	token, err := s.getExcelBPSAccessToken(ctx, account)
 	if err != nil {
 		return nil, false, err
 	}
@@ -295,7 +295,7 @@ func (s *OpenAIGatewayService) forwardExcelBPSImages(ctx context.Context, c *gin
 			UpstreamURL: upstreamURL, Kind: "http_error",
 			Message: upstreamMessage, Detail: upstreamDetail, UpstreamResponseBody: upstreamDetail,
 		}
-		if excelBPSImagesFallbackStatus(resp.StatusCode) {
+		if excelBPSImagesFallbackStatus(resp.StatusCode) && !account.IsExcelOAuth() {
 			event.Kind = "retry"
 			appendOpsUpstreamError(c, event)
 			logger.LegacyPrintf("service.openai_excel_bps", "images rejected by BPS, using Codex: account_id=%d status=%d", account.ID, resp.StatusCode)
@@ -317,9 +317,15 @@ func (s *OpenAIGatewayService) forwardExcelBPSImages(ctx context.Context, c *gin
 		appendOpsUpstreamError(c, event)
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
-			s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw)
+			s.handleExcelBPSUnauthorized(ctx, account, resp.StatusCode, resp.Header, raw, token)
 			return fail(resp.StatusCode, "basispoints_upstream_error", "Excel BPS authentication failed; request was not replayed")
 		case http.StatusForbidden:
+			if isExcelBPSModelPermissionError(resp.StatusCode, gjson.GetBytes(raw, "error.code").String()) {
+				if !isQualityObservation(ctx) {
+					s.coolDownExcelBPSModel(account, upstreamModel)
+				}
+				return fail(resp.StatusCode, "basispoints_model_access_changed", "This model is not available on the account's Excel BPS endpoint")
+			}
 			message := "Excel BPS rejected this request; request was not replayed"
 			moved := s.moveExcelBPSOn403(ctx, account)
 			disabled := s.disableExcelBPSOn403(ctx, account)

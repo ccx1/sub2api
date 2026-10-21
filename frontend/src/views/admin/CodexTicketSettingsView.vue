@@ -11,6 +11,7 @@
           <RouterLink to="/admin/settings#gateway" class="btn btn-secondary">{{ t('codexTicketSettings.proxySettings') }}</RouterLink>
         </div>
       </header>
+      <CodexTicketCoveragePanel />
       <p v-if="loading" role="status" class="py-12 text-center text-sm text-gray-500">{{ t('codexTicketSettings.loading') }}</p>
       <div v-else-if="loadError" role="alert" class="card flex flex-wrap items-center justify-between gap-3 p-5">
         <p class="text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
@@ -58,6 +59,10 @@
             <label class="flex items-start gap-3">
               <input v-model="form.verify_business" type="checkbox" data-testid="verify-business" aria-describedby="ticket-verify-business-hint" class="mt-1 h-4 w-4" />
               <span class="text-sm text-gray-900 dark:text-white">{{ t('codexTicketSettings.verifyBusiness') }}<span id="ticket-verify-business-hint" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">{{ t('codexTicketSettings.verifyBusinessHint') }}</span></span>
+            </label>
+            <label class="flex items-start gap-3">
+              <input v-model="form.accept_ticket_on_response_failure" type="checkbox" data-testid="accept-ticket-on-response-failure" aria-describedby="ticket-accept-ticket-on-response-failure-hint" class="mt-1 h-4 w-4" />
+              <span class="text-sm text-gray-900 dark:text-white">{{ t('codexTicketSettings.acceptTicketOnResponseFailure') }}<span id="ticket-accept-ticket-on-response-failure-hint" class="mt-1 block text-xs text-amber-600 dark:text-amber-300">{{ t('codexTicketSettings.acceptTicketOnResponseFailureHint') }}</span></span>
             </label>
             <label for="ticket-business-verification-rounds" class="block space-y-1">
               <span class="input-label">{{ t('codexTicketSettings.businessVerificationRounds') }}</span>
@@ -261,6 +266,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import CodexTicketCoveragePanel from '@/components/admin/CodexTicketCoveragePanel.vue'
 import CodexTicketTagSelect from '@/components/admin/CodexTicketTagSelect.vue'
 import CodexTicketIPProtection from '@/components/admin/CodexTicketIPProtection.vue'
 import { getCodexTicketSettings, saveCodexTicketSettings, type CodexTicketSettings } from '@/api/admin/codexTicketSettings'
@@ -344,6 +350,7 @@ function setForm(settings: CodexTicketSettings) {
     refresh_strategy: settings.refresh_strategy === undefined ? 'revalidate' : settings.refresh_strategy,
     pool_capacity: settings.pool_capacity ?? 5,
     verify_business: settings.verify_business === undefined ? true : settings.verify_business,
+    accept_ticket_on_response_failure: settings.accept_ticket_on_response_failure ?? false,
     business_verification_rounds: settings.business_verification_rounds === undefined || settings.business_verification_rounds === 0 ? 1 : settings.business_verification_rounds,
     session_mode: settings.session_mode === undefined ? 'random' : settings.session_mode,
     proxy_failure_threshold: settings.proxy_failure_threshold === undefined || settings.proxy_failure_threshold === 0 ? 3 : settings.proxy_failure_threshold,

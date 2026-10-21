@@ -4,6 +4,7 @@
       <template #filters>
         <div class="flex flex-wrap-reverse items-start justify-between gap-3">
           <AccountTableFilters
+            class="lg:w-auto lg:flex-1"
             v-model:searchQuery="params.search"
             :filters="params"
             :groups="groups"
@@ -292,6 +293,9 @@
               </div>
             </div>
           </template>
+          <template #cell-openai_cps="{ row }">
+            <AccountCPSCell :account="row" :busy="updatingCPS.has(row.id)" @update="handleUpdateCPS(row, $event)" />
+          </template>
           <template #cell-capacity="{ row }">
             <AccountCapacityCell :account="row" />
           </template>
@@ -437,10 +441,12 @@
           <template #cell-upstream_billing_rate="{ row }">
             <UpstreamBillingRateCell
               :account="row"
+              :can-configure="authStore.isAdmin"
               :global-probe-enabled="upstreamBillingProbeGloballyEnabled"
               :now="upstreamBillingNow"
               :probing="probingUpstreamBilling.has(row.id)"
               @probe="handleProbeUpstreamBilling(row)"
+              @configure="handleConfigureNewAPIUpstream(row)"
             />
           </template>
           <template #cell-priority="{ row }">
@@ -519,6 +525,7 @@
       </template>
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
+    <NewAPIUpstreamConfigDialog v-if="authStore.isAdmin" :show="newAPIConfigAccount !== null" :account="newAPIConfigAccount" @close="newAPIConfigAccount = null" @saved="reload" />
     <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="reload" />
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
@@ -606,7 +613,10 @@ import AccountCapacityCell from '@/components/account/AccountCapacityCell.vue'
 import ProtectionToggle from '@/components/account/ProtectionToggle.vue'
 import ExcelBPS403Badge from '@/components/account/ExcelBPS403Badge.vue'
 import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
+import NewAPIUpstreamConfigDialog from '@/components/account/NewAPIUpstreamConfigDialog.vue'
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
+import AccountCPSCell from '@/components/account/AccountCPSCell.vue'
+import { supportsOpenAICPS, type OpenAICPSPatch } from '@/utils/openaiCPS'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
@@ -703,6 +713,7 @@ type AccountBulkEditTarget =
       selectedPlanTypes: string[]
       selectedExcelBPSEligible: boolean
       selectedPrismEligible: boolean
+      selectedCPSEligible: boolean
     }
   | {
       mode: 'filtered'
@@ -722,6 +733,7 @@ type AccountBulkEditTarget =
       selectedPlanTypes: string[]
       selectedExcelBPSEligible: boolean
       selectedPrismEligible: boolean
+      selectedCPSEligible: boolean
     }
 const selPlatforms = computed<AccountPlatform[]>(() => {
   const platforms = new Set(
@@ -739,6 +751,10 @@ const selTypes = computed<AccountType[]>(() => {
   )
   return [...types]
 })
+const newAPIConfigAccount = ref<Account | null>(null)
+const handleConfigureNewAPIUpstream = (account: Account) => {
+  if (authStore.isAdmin && account.type === 'apikey') newAPIConfigAccount.value = account
+}
 const showCreate = ref(false)
 const showEdit = ref(false)
 const showSync = ref(false)
@@ -782,6 +798,7 @@ const scheduleAcc = ref<Account | null>(null)
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = ref<number | null>(null)
 const togglingCodexTicket = ref<number | null>(null)
+const updatingCPS = ref(new Set<number>())
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
@@ -1575,6 +1592,7 @@ watch(accounts, (rows) => {
 
 const isAnyModalOpen = computed(() => {
   return (
+    newAPIConfigAccount.value !== null ||
     showCreate.value ||
     showEdit.value ||
     showSync.value ||
@@ -2022,6 +2040,7 @@ const allColumns = computed(() => {
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
+    { key: 'openai_cps', label: t('admin.accounts.columns.openaiCPS'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
     { key: 'schedulable', label: t('admin.accounts.columns.schedulable'), sortable: true },
@@ -2353,7 +2372,8 @@ const collectSelectionMetadata = (rows: Account[]) => {
   const selectedPrismEligible = rows.length > 0 && rows.every(account =>
     account.platform === 'openai' && account.type === 'oauth' && account.parent_account_id == null
   )
-  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedPrismEligible }
+  const selectedCPSEligible = rows.length > 0 && rows.every(supportsOpenAICPS)
+  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedPrismEligible, selectedCPSEligible }
 }
 
 const selectionMetadataLoading = ref(false)
@@ -2896,6 +2916,21 @@ const handleToggleCodexTicket = async (a: AccountListItem) => {
     appStore.showError((error as { message?: string })?.message || t('admin.accounts.failedToToggleCodexTicket'))
   } finally {
     togglingCodexTicket.value = null
+  }
+}
+const handleUpdateCPS = async (account: AccountListItem, patch: OpenAICPSPatch) => {
+  if (!supportsOpenAICPS(account) || updatingCPS.value.has(account.id)) return
+  updatingCPS.value.add(account.id)
+  try {
+    const result = await adminAPI.accounts.bulkUpdate([account.id], { extra: patch })
+    if (result.failed > 0 || result.success !== 1) throw new Error(result.results.find(item => !item.success)?.error || t('admin.accounts.openai.cpsSaveFailed'))
+    const current = accounts.value.find(item => item.id === account.id)
+    if (current) patchAccountInList({ ...current, extra: { ...current.extra, ...patch } })
+    enterAutoRefreshSilentWindow()
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.openai.cpsSaveFailed')))
+  } finally {
+    updatingCPS.value.delete(account.id)
   }
 }
 const handleShowTempUnsched = (a: Account) => { tempUnschedAcc.value = a; showTempUnsched.value = true }

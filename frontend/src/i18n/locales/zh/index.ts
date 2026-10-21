@@ -14,6 +14,7 @@ import misc from './misc'
 import sharedPool from './sharedPool'
 import accountProtection from './accountProtection'
 import codexTicketSettings from './codexTicketSettings'
+import codexTicketCoverage from './codexTicketCoverage'
 import codexModelQuality from './codexModelQuality'
 import codexRequestStrategy from './codexRequestStrategy'
 import proxyGroups from './proxyGroups'
@@ -39,6 +40,7 @@ export default {
   sharedPool,
   accountProtection,
   codexTicketSettings,
+  codexTicketCoverage,
   codexModelQuality,
   codexRequestStrategy,
   proxyGroups,

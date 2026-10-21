@@ -92,6 +92,9 @@ func TestAdminServiceBulkUpdateAccounts_ExcelBPSSettings(t *testing.T) {
 			require.Equal(t, 2, result.Success)
 			require.Equal(t, 1, repo.bulkUpdateCalls)
 			require.Equal(t, []int64{1, 2}, repo.bulkUpdateIDs)
+			if enabled, changed := tt.extra[excelBPSExtraKey].(bool); changed {
+				tt.want[ExcelBPSAuthorizationPendingKey] = enabled
+			}
 			require.Equal(t, tt.want, repo.lastBulkUpdate.Extra)
 			require.Empty(t, repo.lastBulkUpdate.Credentials)
 		})

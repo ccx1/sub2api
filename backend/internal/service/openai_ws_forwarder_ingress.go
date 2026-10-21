@@ -576,6 +576,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if account == nil {
 		return errors.New("account is nil")
 	}
+	ctx = WithOpenAICPSRequestScope(ctx, firstClientMessage)
+	account = openAICPSAccountForContext(ctx, account)
 	latest, admissionErr := s.latestOpenAITurnAccount(ctx, c, account)
 	if admissionErr != nil {
 		s.invalidateOpenAIWSTurnStateAfterAdmissionFailureForRequest(
@@ -650,6 +652,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	forceHTTPBridge := account.IsVM2APIExecution() || account.Platform == PlatformGrok ||
 		(s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account))
 	modeRouterV2Enabled := s != nil && s.cfg != nil && s.cfg.Gateway.OpenAIWS.ModeRouterV2Enabled
+	if account.IsOpenAICPSModeEnabled() {
+		if wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 {
+			return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation,
+				"CPS native websocket requires the existing account and global WSv2 gates to be enabled", nil)
+		}
+		return s.proxyResponsesWebSocketCPS(ctx, c, clientConn, account, token, firstClientMessage, hooks)
+	}
 	ingressMode := OpenAIWSIngressModeCtxPool
 	if modeRouterV2Enabled && !forceHTTPBridge {
 		ingressMode = account.ResolveOpenAIResponsesWebSocketV2Mode(s.cfg.Gateway.OpenAIWS.IngressModeDefault)
@@ -860,7 +869,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if account.IsVM2APIExecution() {
 				return normalizeVM2APIWSPayload(body)
 			}
-			return normalizeOpenAIResponsesWebSocketCompatibilityBody(body, account, responsesLite)
+			return normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(s.cfg, body, account, responsesLite)
 		}
 		if compatibilityBody, compatibilityChanged, compatibilityErr := normalizeCompatibility(normalized); compatibilityErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", compatibilityErr)
@@ -1778,7 +1787,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if err := validateMode1StagedRequest(c, account, payload); err != nil {
 			return nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
-		wirePayload, rewriteErr := s.rewriteOpenAIRequestTimezonePayload(ctx, payload)
+		wirePayload, rewriteErr := s.rewriteOpenAIRequestTimezonePayload(ctx, payload, account)
 		if rewriteErr != nil {
 			return nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, rewriteErr.Error(), rewriteErr)
 		}

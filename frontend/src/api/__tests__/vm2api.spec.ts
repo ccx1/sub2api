@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { vm2apiAPI } from '../admin/vm2api'
-const { get, put, post } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
-vi.mock('../client', () => ({ apiClient: { get, put, post } }))
+const { get, put, post, del } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), del: vi.fn() }))
+vi.mock('../client', () => ({ apiClient: { get, put, post, delete: del } }))
 describe('vm2api management and public contracts', () => {
   beforeEach(() => { vi.clearAllMocks(); get.mockResolvedValue({ data: [] }); put.mockResolvedValue({ data: {} }); post.mockResolvedValue({ data: {} }) })
   it('saves one connection with a string tenant ID and preserves an omitted management secret', async () => {
@@ -18,5 +18,10 @@ describe('vm2api management and public contracts', () => {
   it('loads shared connection choices through the public directory', async () => {
     await vm2apiAPI.sharedConnections()
     expect(get).toHaveBeenCalledWith('/shared-pool/vm2api/connections')
+  })
+  it('encodes a connection ID for deletion and returns the deletion result', async () => {
+    del.mockResolvedValue({ data: { deleted: true } })
+    await expect(vm2apiAPI.deleteConnection('conn/path')).resolves.toEqual({ deleted: true })
+    expect(del).toHaveBeenCalledWith('/admin/settings/vm2api/connections/conn%2Fpath')
   })
 })

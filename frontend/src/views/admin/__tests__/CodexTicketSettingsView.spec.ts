@@ -12,10 +12,12 @@ vi.mock('vue-i18n', async () => ({
 }))
 vi.mock('@/api/admin/codexTicketSettings', () => ({ getCodexTicketSettings: mocks.load, saveCodexTicketSettings: mocks.save }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
+vi.mock('@/components/admin/CodexTicketCoveragePanel.vue', () => ({ default: { template: '<section />' } }))
 
 const settings = (): CodexTicketSettings => ({
   enabled: true, target_length: 292, ttl_seconds: 3600, refresh_before_seconds: 600,
   harvest_probe_interval_seconds: 6, harvest_attempt_timeout_seconds: 25, fail_closed: true,
+  accept_ticket_on_response_failure: false,
   models: ['gpt-6-astra', 'gpt-5.6-sol'],
   tier_rules: [
     { tier: 'team', aliases: ['business', 'chatgptteam', 'chatgptbusiness', 'business_standard'], target_length: 332 },
@@ -58,7 +60,7 @@ function expectSaved(expected: CodexTicketSettings) {
   const entries = (value: CodexTicketSettings) => value.tier_rules.flatMap(rule =>
     [rule.tier, ...rule.aliases].map(name => ({ name, length: rule.target_length }))
   ).sort((a, b) => a.name.localeCompare(b.name))
-  expect({ ...actual, tier_rules: [] }).toEqual({ ...expected, credential_mode: expected.credential_mode ?? 'state', cookie_ttl_seconds: expected.cookie_ttl_seconds ?? 20, cookie_refresh_before_seconds: expected.cookie_refresh_before_seconds ?? 5, cookie_refresh_mode: expected.cookie_refresh_mode ?? 'fresh_per_ticket', pool_capacity: expected.pool_capacity ?? 5, account_pool_capacity: expected.account_pool_capacity || undefined, verify_business: expected.verify_business ?? true, business_verification_rounds: expected.business_verification_rounds ?? 1, proxy_failure_threshold: expected.proxy_failure_threshold ?? 3, session_mode: expected.session_mode ?? 'random', refresh_strategy: expected.refresh_strategy ?? 'revalidate', usage_mode: expected.usage_mode ?? 'immediate', min_ticket_age_seconds: expected.min_ticket_age_seconds ?? 0, historical_ticket_validity_seconds: expected.historical_ticket_validity_seconds ?? 691200, historical_quality_enabled: expected.historical_quality_enabled ?? false, historical_quality_check_before_seconds: expected.historical_quality_check_before_seconds ?? 120, historical_quality_check_interval_seconds: expected.historical_quality_check_interval_seconds ?? 30, historical_quality_extend_seconds: expected.historical_quality_extend_seconds ?? 30, skip_same_route_host: expected.skip_same_route_host ?? false, same_route_cooldown_hours: expected.same_route_cooldown_hours ?? 1, consume_after_use: expected.consume_after_use ?? false, protection: expected.protection ?? defaultTicketProtection(), length_mode: expected.length_mode ?? 'strict', tier_rules: [] })
+  expect({ ...actual, tier_rules: [] }).toEqual({ ...expected, credential_mode: expected.credential_mode ?? 'state', cookie_ttl_seconds: expected.cookie_ttl_seconds ?? 20, cookie_refresh_before_seconds: expected.cookie_refresh_before_seconds ?? 5, cookie_refresh_mode: expected.cookie_refresh_mode ?? 'fresh_per_ticket', pool_capacity: expected.pool_capacity ?? 5, account_pool_capacity: expected.account_pool_capacity || undefined, verify_business: expected.verify_business ?? true, accept_ticket_on_response_failure: expected.accept_ticket_on_response_failure ?? false, business_verification_rounds: expected.business_verification_rounds ?? 1, proxy_failure_threshold: expected.proxy_failure_threshold ?? 3, session_mode: expected.session_mode ?? 'random', refresh_strategy: expected.refresh_strategy ?? 'revalidate', usage_mode: expected.usage_mode ?? 'immediate', min_ticket_age_seconds: expected.min_ticket_age_seconds ?? 0, historical_ticket_validity_seconds: expected.historical_ticket_validity_seconds ?? 691200, historical_quality_enabled: expected.historical_quality_enabled ?? false, historical_quality_check_before_seconds: expected.historical_quality_check_before_seconds ?? 120, historical_quality_check_interval_seconds: expected.historical_quality_check_interval_seconds ?? 30, historical_quality_extend_seconds: expected.historical_quality_extend_seconds ?? 30, skip_same_route_host: expected.skip_same_route_host ?? false, same_route_cooldown_hours: expected.same_route_cooldown_hours ?? 1, consume_after_use: expected.consume_after_use ?? false, protection: expected.protection ?? defaultTicketProtection(), length_mode: expected.length_mode ?? 'strict', tier_rules: [] })
   expect(entries(actual)).toEqual(entries(expected))
 }
 
@@ -467,6 +469,17 @@ describe('CodexTicketSettingsView', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.save.mock.calls.at(-1)![0].verify_business).toBe(verify_business ?? true)
+  })
+
+  it.each([undefined, false, true])('loads response-failure ticket acceptance %s and submits an explicit boolean', async accept_ticket_on_response_failure => {
+    mocks.load.mockResolvedValueOnce({ ...settings(), accept_ticket_on_response_failure })
+    const page = render()
+    await flushPromises()
+    const control = page.get<HTMLInputElement>('[data-testid="accept-ticket-on-response-failure"]')
+    expect(control.element.checked).toBe(accept_ticket_on_response_failure ?? false)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.save.mock.calls.at(-1)![0].accept_ticket_on_response_failure).toBe(accept_ticket_on_response_failure ?? false)
   })
 
   it('preserves disabled verification after a failed save and restores the returned value', async () => {

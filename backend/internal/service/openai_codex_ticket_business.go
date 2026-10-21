@@ -18,8 +18,16 @@ func (s *OpenAIGatewayService) verifyOpenAICodexTicketBusiness(ctx context.Conte
 	if !s.prepareCodexTicketBusiness(ctx, input, state) {
 		return false
 	}
+	if input != nil && input.Config != nil && !input.Revalidation && input.ResponseFailureAccepted != nil && *input.ResponseFailureAccepted {
+		return true
+	}
 	if input.Revalidation && input.Attempt != nil {
 		input.Attempt.BusinessVerificationRounds = 1
+	}
+	// 关闭业务复核时，采集出口返回的票据直接进入库存。仍保留上面的
+	// 配置、账号和调度租约检查，但不解析业务代理或发起业务探测。
+	if !input.Revalidation && !config.CodexTicketBusinessVerificationEnabled(*input.Config) {
+		return true
 	}
 	quality := codexTicketQualityEnabled(*input)
 	if quality && !s.verifyCodexTicketQuality(ctx, input) {
@@ -31,9 +39,6 @@ func (s *OpenAIGatewayService) verifyOpenAICodexTicketBusiness(ctx context.Conte
 	harvestURL := input.ProxyURL
 	if !s.resolveCodexTicketBusinessProxy(ctx, input) {
 		return false
-	}
-	if !input.Revalidation && !config.CodexTicketBusinessVerificationEnabled(*input.Config) {
-		return true
 	}
 	if quality && input.ProxyURL == harvestURL {
 		if input.Attempt != nil {

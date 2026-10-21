@@ -166,6 +166,11 @@ func (s *OpenAIGatewayService) AdmitOpenAITurn(
 
 func denyOpenAITurn(reason string) error { return &OpenAITurnAdmissionError{Reason: reason} }
 
+func IsOpenAIModelCapabilityRejection(err error) bool {
+	var denied *OpenAITurnAdmissionError
+	return errors.As(err, &denied) && denied.Reason == "model_not_supported"
+}
+
 func denyOpenAITicket() error {
 	return &OpenAITurnAdmissionError{Reason: "model_ticket_unavailable", cause: ErrOpenAICodexTicketUnavailable}
 }
@@ -188,7 +193,7 @@ func openAITurnRouteFingerprint(a *Account) [32]byte {
 	for _, key := range []string{
 		AccountExecutionModeExtraKey, VM2APIConnectionIDExtraKey, "vm2api_vm_id", "vm2api_state",
 		codexFingerprintSeedExtraKey, codexFingerprintModeExtraKey,
-		"openai_passthrough", "openai_oauth_passthrough", "openai_excel_bps", "openai_excel_bps_models", "openai_prism_browser", PrismBrowserModelsKey,
+		"openai_passthrough", "openai_oauth_passthrough", "openai_cps_enabled", "openai_cps_ticket_enabled", OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey, "openai_excel_bps", "openai_excel_bps_models", "openai_prism_browser", PrismBrowserModelsKey,
 		"openai_oauth_responses_websockets_v2_mode", "openai_apikey_responses_websockets_v2_mode",
 		"openai_oauth_responses_websockets_v2_enabled", "openai_apikey_responses_websockets_v2_enabled",
 		"responses_websockets_v2_enabled", "openai_ws_enabled", "openai_ws_force_http",
@@ -251,6 +256,7 @@ func (s *OpenAIGatewayService) latestOpenAITurnAccountForGroup(
 	if selected == nil {
 		return nil, denyOpenAITurn("account_unavailable")
 	}
+	selected = openAICPSAccountForContext(ctx, selected)
 	if !selected.IsOpenAI() {
 		// This patch changes OpenAI Responses admission only, not other
 		// providers which share the generic forwarding implementation.
@@ -290,6 +296,7 @@ func (s *OpenAIGatewayService) latestOpenAITurnAccountForGroup(
 	if latest.Platform != selected.Platform || latest.Type != selected.Type {
 		return nil, denyOpenAITurn("account_binding_changed")
 	}
+	latest = openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(selected, latest))
 	latest = carryOpenAITurnRuntimeProxy(selected, latest)
 	if authoritativeRead && !latest.IsSchedulable() {
 		return nil, denyOpenAITurn("account_ineligible")
@@ -399,6 +406,9 @@ func (s *OpenAIGatewayService) admitOpenAITurnWithGroup(
 	}
 	if openAITurnRouteFingerprint(latest) != openAITurnRouteFingerprint(selected) {
 		return nil, denyOpenAITurn("account_binding_changed")
+	}
+	if latest.modelCapabilityRejected(outboundModel) {
+		return nil, denyOpenAITurn("model_not_supported")
 	}
 	if s.getOpenAIAccountModelTransientState().isBlocked(latest.ID, openAIAccountModelTransientModel(outboundModel), time.Now()) {
 		return nil, denyOpenAITurn("model_runtime_blocked")

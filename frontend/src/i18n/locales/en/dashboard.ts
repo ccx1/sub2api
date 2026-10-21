@@ -66,6 +66,28 @@ export default {
 
   // API Keys
   keys: {
+    quickConfigure: 'Quick Configure',
+    quickConfigureModal: {
+      title: 'Configure Codex Automatically',
+      warning: 'This script contains the current API key. Run it only on your own computer and never share or commit it.',
+      description: 'Generate a Codex configuration by running the downloaded script. Existing configuration is preserved unless replacement is explicitly allowed; a backup is created first. The script contains a secret key.',
+      replaceExisting: 'Allow replacing existing configuration (back up first)',
+      macLinux: 'macOS / Linux',
+      windows: 'Windows',
+      importCatalog: 'Include the model catalog for this API key',
+      importCatalogHint: 'Off by default. When enabled, the script fetches available models and also writes codex-models.json.',
+      importCatalogLoading: 'Fetching the model catalog…',
+      importCatalogReady: 'Model catalog ready with {count} models.',
+      importCatalogError: 'Could not fetch the model catalog. Uncheck and retry, or verify the API key.',
+      copy: 'Copy Script',
+      copied: 'Copied',
+      download: 'Download Script',
+      copySuccessMessage: 'The script was copied. Paste it into a file and run it to finish configuring Codex.',
+      downloadSuccessMessage: 'The script was downloaded. Run it, wait for the success message, then restart Codex.',
+      errorMessage: 'The operation did not complete. Try again or check the browser clipboard and download permissions.',
+      runTitle: 'Run with',
+      windowsRun: 'Download the .cmd file and double-click it. No extra packages are needed. Check the system dialog or terminal result, then press any key to close the window. Fully quit and restart Codex after success.'
+    },
     title: 'API Keys',
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',
@@ -414,7 +436,17 @@ export default {
     latencyFirstToken: 'First',
     latencyDuration: 'Total',
     latencyTps: 'Avg TPS',
+    latencyCacheRate: 'Cache rate',
+    latencyCacheRateHint: 'Cache rate = cache read {read} ÷ (input {input} + cache read {read} + cache write {write}). Same definition as channel monitor and the usage trend.',
     latencyTpsHint: 'Average TPS = output tokens ÷ total duration (seconds). Includes waiting time and any reasoning tokens reported in output usage; not model generation speed.',
+    latencyTpsUnavailable: {
+      singleToken: 'Only 1 output token was recorded, so no speed can be computed. This is usually an interrupted stream (upstream error or client disconnect): the upstream never sent the final usage, so only the initial 1-token count was recorded.',
+      noOutput: 'No output tokens were recorded, so no speed can be computed.',
+      noDuration: 'No total duration was recorded, so no speed can be computed.',
+      media: 'TPS is not computed for image and video requests.'
+    },
+    outputTps: 'Output TPS',
+    outputTpsHint: 'Output tokens divided by total duration, including first-token wait, in tok/s. Output tokens may include reasoning tokens.',
     time: 'Time',
     ws: 'WS',
     stream: 'Stream',

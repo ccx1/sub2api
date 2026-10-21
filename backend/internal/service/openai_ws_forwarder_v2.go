@@ -78,6 +78,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	)
 
 	payload := s.buildOpenAIWSCreatePayload(reqBody, account)
+	accelerateHTTPSSE := decision.Reason == openAIOAuthWSSSEAccelerationReason
 	if codexRequestStrategyConnectionScope(ctx) == "" {
 		ctx = withCodexRequestStrategyConnectionScope(ctx, CodexRequestStrategyScopeDedicated)
 	}
@@ -315,7 +316,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	}
 	s.applyCodexRouteManagementPolicy(ctx, strategyScope, &acquireReq)
 	if anchor != nil && anchor.connID == "" {
-		if ticketReceipt != nil && ticketReceipt.ticket.usesCookies() {
+		replaceTicketCookie := true
+		if s.cfg != nil {
+			replaceTicketCookie = s.cfg.AstraRouting(ctx).CookiePool.ReplaceTicketCookieEnabled()
+		}
+		if ticketReceipt != nil && ticketReceipt.ticket.usesCookies() && replaceTicketCookie {
 			return nil, errors.New("astra_ticket_route_incompatible")
 		}
 		if pool, ok := s.httpUpstream.(interface {
@@ -400,7 +405,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 		return nil, wrapOpenAIWSFallback(classifyOpenAIWSAcquireError(err), err)
 	}
-	// cleanExit 标记正常终端事件退出，此时上游不会再发送帧，连接可安全归还复用。
+	// cleanExit 标记正常终态或尚未发送消息的本地拒绝，连接可安全归还复用。
 	// 所有异常路径（读写错误、error 事件等）已在各自分支中提前调用 MarkBroken，
 	// 因此 defer 中只需处理正常退出时不 MarkBroken 即可。
 	cleanExit := false
@@ -514,15 +519,25 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		stateStore,
 		groupID,
 	); err != nil {
+		if errors.Is(err, errOpenAIWSSSEPayloadTooLarge) {
+			cleanExit = true
+		}
 		return nil, err
 	}
 
 	if err := checkBeforeWrite(); err != nil {
 		return nil, err
 	}
-	wirePayload, rewriteErr := s.rewriteOpenAIRequestTimezonePayload(ctx, payloadAsJSONBytes(payload))
+	wirePayload, rewriteErr := s.rewriteOpenAIRequestTimezonePayload(ctx, payloadAsJSONBytes(payload), account)
 	if rewriteErr != nil {
 		return nil, wrapOpenAIWSFallback("rewrite_request_timezone", rewriteErr)
+	}
+	if accelerateHTTPSSE {
+		payloadBytes = len(wirePayload) + 1
+		if int64(payloadBytes) > s.openAIWSSSEMaxPayloadBytes() {
+			cleanExit = true
+			return nil, errOpenAIWSSSEPayloadTooLarge
+		}
 	}
 	if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(wirePayload), s.openAIWSWriteTimeout()); err != nil {
 		reportRandomProxyWSFailure(ctx, account, s.accountRepo, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
@@ -31,21 +32,54 @@ func (s *VM2APIService) ValidateAccount(ctx context.Context, a *Account) error {
 	return nil
 }
 
+// dropVM2APILocalProxy 在批量导入的账号最终交给 VM 托管时，清掉导入数据附带的本地代理配置；
+// 只对声明了 VM2APIIgnoreLocalProxy 的入口生效，单个创建仍按原样校验，让管理员自己决定。
+func dropVM2APILocalProxy(input *CreateAccountInput) {
+	if input == nil || !input.VM2APIIgnoreLocalProxy || !(&Account{Extra: input.Extra}).IsVM2APIExecution() {
+		return
+	}
+	input.ProxyID = nil
+	for key := range input.Extra {
+		if key == ProxyModeExtraKey || strings.HasPrefix(key, "random_proxy_") || strings.HasPrefix(key, "proxy_region_") {
+			delete(input.Extra, key)
+		}
+	}
+}
+
 func preserveVM2APIManagedExtra(incoming, current map[string]any) map[string]any {
 	out := maps.Clone(incoming)
 	if out == nil {
 		out = map[string]any{}
 	}
-	for _, key := range []string{"vm2api_state", "vm2api_vm_id", "vm2api_identity_digest"} {
+	for _, key := range []string{VM2APIStateExtraKey, "vm2api_vm_id", "vm2api_identity_digest"} {
 		delete(out, key)
 		if value, ok := current[key]; ok {
 			out[key] = value
 		}
 	}
+	// 局部 extra（例如重新授权只带身份字段）不能顺带改掉执行方式；只有显式提交 execution_mode 才算切换。
+	if _, explicit := incoming[AccountExecutionModeExtraKey]; !explicit {
+		for _, key := range []string{AccountExecutionModeExtraKey, VM2APIConnectionIDExtraKey} {
+			if _, present := out[key]; present {
+				continue
+			}
+			if value, ok := current[key]; ok {
+				out[key] = value
+			}
+		}
+	}
 	return out
 }
 
+// 退出 VM 模式时 OAuth 凭证已交给 VM 且无法取回，不再要求先停用账号、也不要求同一次提交带上新凭证：
+// 远端 VM 由后台停止并删除，本地执行由 vm2api_state 闸门挡到 VM 确认停止，
+// 没有本地凭证的账号由数据库触发器标记为“需要重新授权”。
 func validateVM2APIExecutionChange(ctx context.Context, runtime *VM2APIService, current, next *Account) error {
+	return validateVM2APIExecutionChangeWithPolicy(ctx, runtime, current, next, false)
+}
+
+// requireLocalCredentials 供没有重新授权入口的调用方（共享池）使用：退出 VM 时仍需同一次提交新的本地凭证。
+func validateVM2APIExecutionChangeWithPolicy(ctx context.Context, runtime *VM2APIService, current, next *Account, requireLocalCredentials bool) error {
 	if err := runtime.ValidateAccount(ctx, next); err != nil {
 		return err
 	}
@@ -56,18 +90,8 @@ func validateVM2APIExecutionChange(ctx context.Context, runtime *VM2APIService, 
 	if current == nil || !current.IsVM2APIExecution() || next.IsVM2APIExecution() {
 		return nil
 	}
-	if next.GetCredential("access_token") == "" && next.GetCredential("api_key") == "" {
-		return errors.New("退出 VM 模式必须重新授权本地凭证")
-	}
-	if runtime == nil || runtime.repo == nil {
-		return errors.New("VM 托管服务尚未配置")
-	}
-	b, err := runtime.repo.GetBinding(ctx, current.ID)
-	if err != nil {
-		return err
-	}
-	if b != nil && b.ObservedState != "stopped" && b.ObservedState != "deleted" {
-		return errors.New("请先停用账号并等待 VM 停止，再退出 VM 模式")
+	if requireLocalCredentials && !vm2apiHasLocalExecutionCredentials(next) {
+		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "退出 VM 模式需要同时提交新的本地授权凭证")
 	}
 	return nil
 }

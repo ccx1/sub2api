@@ -246,7 +246,10 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
-		return doWithOpenAIPreRequestRetry(client, next, proxyURL, profile)
+		lease := applyCPSCookieForExplicitEgress(next, proxyURL)
+		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, profile)
+		completeCPSCookieForExplicitEgress(next.Context(), lease, response)
+		return response, attemptErr
 	})
 	if err != nil {
 		s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
@@ -320,7 +323,10 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
-		return doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile)
+		lease := applyCPSCookieForExplicitEgress(next, proxyURL)
+		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile)
+		completeCPSCookieForExplicitEgress(next.Context(), lease, response)
+		return response, attemptErr
 	})
 	if err != nil {
 		atomic.AddInt64(&entry.inFlight, -1)

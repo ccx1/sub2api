@@ -241,8 +241,10 @@ type OpenAIForwardResult struct {
 	// UpstreamHeaders 是直接上游的响应头，用于按账户配置解析上游请求标识。
 	UpstreamHeaders http.Header
 	Usage           OpenAIUsage
-	// UsageUnavailable prevents a protocol without authoritative upstream usage
-	// from being recorded or billed as an apparent zero-token result.
+	// UsageUnavailable marks a response whose upstream protocol did not provide
+	// authoritative token totals. Non-CPS callers reject it before billing;
+	// CPS callers persist a usage row even when the upstream omits token totals;
+	// known partial totals are billed and unknown tokens remain zero.
 	UsageUnavailable bool
 	Model            string // 原始模型（用于响应和日志显示）
 	// BillingModel is the model used for cost calculation.
@@ -454,43 +456,50 @@ var ErrNoAvailableCompactAccounts = errors.New("no available accounts support /r
 
 // OpenAIGatewayService handles OpenAI API gateway operations
 type OpenAIGatewayService struct {
-	vm2api                *VM2APIService
-	stopAstraSetup        func()
-	codexWSAnchors        codexWSAnchorStore
-	excelBPSImagesMu      sync.Mutex
-	excelBPSImages        *basispoints.ImageRelay
-	excelBPSAttachments   basispoints.AttachmentCache
-	excelBPSCooldownUntil sync.Map // key: int64(accountID), value: time.Time
-	codexHarvestRunMu     sync.RWMutex
-	accountRepo           AccountRepository
-	proxyRepo             ProxyRepository
-	usageLogRepo          UsageLogRepository
-	usageBillingRepo      UsageBillingRepository
-	userRepo              UserRepository
-	userSubRepo           UserSubscriptionRepository
-	cache                 GatewayCache
-	cfg                   *config.Config
-	codexDetector         CodexClientRestrictionDetector
-	schedulerSnapshot     *SchedulerSnapshotService
-	concurrencyService    *ConcurrencyService
-	billingService        *BillingService
-	rateLimitService      *RateLimitService
-	billingCacheService   *BillingCacheService
-	userGroupRateResolver *userGroupRateResolver
-	httpUpstream          HTTPUpstream
-	pluginManager         *PluginManager
-	deferredService       *DeferredService
-	openAITokenProvider   *OpenAITokenProvider
-	grokTokenProvider     *GrokTokenProvider
-	toolCorrector         *CodexToolCorrector
-	openaiWSResolver      OpenAIWSProtocolResolver
-	resolver              *ModelPricingResolver
-	channelService        *ChannelService
-	balanceNotifyService  *BalanceNotifyService
-	settingService        *SettingService
-	userPlatformQuotaRepo UserPlatformQuotaRepository
-	liveAttestation       liveattestation.Provider
-	liveAttestationCipher SecretEncryptor
+	vm2api                    *VM2APIService
+	excelGrant                *OpenAIExcelOAuthService
+	excelBPSModelCooldowns    excelBPSModelCooldowns
+	excelBPSModelsCache       openAIModelsCache
+	openaiCPSRuntimeOnce      sync.Once
+	openaiCPSRuntime          *openAICPSRuntime
+	stopAstraSetup            func()
+	codexWSAnchors            codexWSAnchorStore
+	excelBPSImagesMu          sync.Mutex
+	excelBPSImages            *basispoints.ImageRelay
+	excelBPSImageAdmission    excelBPSImageAdmission
+	openaiCodexTicketCoverage codexTicketCoverageTracker
+	excelBPSAttachments       basispoints.AttachmentCache
+	excelBPSCooldownUntil     sync.Map // key: int64(accountID), value: time.Time
+	codexHarvestRunMu         sync.RWMutex
+	accountRepo               AccountRepository
+	proxyRepo                 ProxyRepository
+	usageLogRepo              UsageLogRepository
+	usageBillingRepo          UsageBillingRepository
+	userRepo                  UserRepository
+	userSubRepo               UserSubscriptionRepository
+	cache                     GatewayCache
+	cfg                       *config.Config
+	codexDetector             CodexClientRestrictionDetector
+	schedulerSnapshot         *SchedulerSnapshotService
+	concurrencyService        *ConcurrencyService
+	billingService            *BillingService
+	rateLimitService          *RateLimitService
+	billingCacheService       *BillingCacheService
+	userGroupRateResolver     *userGroupRateResolver
+	httpUpstream              HTTPUpstream
+	pluginManager             *PluginManager
+	deferredService           *DeferredService
+	openAITokenProvider       *OpenAITokenProvider
+	grokTokenProvider         *GrokTokenProvider
+	toolCorrector             *CodexToolCorrector
+	openaiWSResolver          OpenAIWSProtocolResolver
+	resolver                  *ModelPricingResolver
+	channelService            *ChannelService
+	balanceNotifyService      *BalanceNotifyService
+	settingService            *SettingService
+	userPlatformQuotaRepo     UserPlatformQuotaRepository
+	liveAttestation           liveattestation.Provider
+	liveAttestationCipher     SecretEncryptor
 
 	openaiWSPoolOnce               sync.Once
 	openaiWSStateStoreOnce         sync.Once
@@ -667,7 +676,14 @@ func (s *OpenAIGatewayService) ResolveChannelMappingAndRestrict(ctx context.Cont
 	return s.channelService.ResolveChannelMappingAndRestrict(ctx, groupID, model)
 }
 
+// isCodexImageGenerationBridgeEnabled 决定是否为 Codex 客户端自动注入 hosted
+// image_generation 工具。该工具是 OpenAI Responses 专属能力，Kimi / DeepSeek /
+// MiniMax 等经 OpenAI 网关转发的原生 Responses 上游不识别，注入后会被 400 拒绝，
+// 因此非 OpenAI 平台账号一律不桥接，后续再按账号 → 渠道 → 全局的优先级取开关。
 func (s *OpenAIGatewayService) isCodexImageGenerationBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
+	if account == nil || account.Platform != PlatformOpenAI {
+		return false
+	}
 	if override := account.CodexImageGenerationBridgeOverride(); override != nil {
 		return *override
 	}
@@ -1278,6 +1294,9 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 			return "", "", err
 		}
 		account = credAccount
+	}
+	if account.IsExcelOAuth() && ctx.Value(excelOAuthCredentialContextKey{}) != true {
+		return "", "", errExcelOAuthRouteUnavailable
 	}
 	switch account.Type {
 	case AccountTypeOAuth:

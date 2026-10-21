@@ -132,6 +132,11 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 	if err = enqueueSchedulerOutbox(ctx, tx, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 		return err
 	}
+	if in.OpenAIRequestTimezone != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::text) WHERE id=$1`, id, "openai_request_timezone", *in.OpenAIRequestTimezone); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

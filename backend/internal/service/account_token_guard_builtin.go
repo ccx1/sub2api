@@ -54,7 +54,7 @@ func accountCredentialStrings(account *Account) map[string]string {
 	if account == nil || account.Credentials == nil {
 		return out
 	}
-	for _, key := range []string{"access_token", "refresh_token", "id_token", "account_id", "workspace_id", "expires_at"} {
+	for _, key := range []string{"access_token", "refresh_token", "id_token", "chatgpt_account_id", "account_id", "workspace_id", "expires_at"} {
 		if v := account.GetCredential(key); v != "" {
 			out[key] = v
 		}
@@ -109,12 +109,13 @@ func (s *AccountTokenGuardService) reloginBuiltin(ctx context.Context, cfg Accou
 		workspaceID = strings.TrimSpace(account.GetCredential("workspace_id"))
 	}
 	creds, err := openaiauth.LoginContext(loginCtx, openaiauth.LoginInput{
-		Email:         entry.Email,
-		Password:      entry.Password,
-		TOTPSecret:    entry.MFASecret,
-		WorkspaceID:   workspaceID,
-		ExistingCreds: existing,
-		ProxyURL:      proxyURL,
+		Email:             entry.Email,
+		Password:          entry.Password,
+		TOTPSecret:        entry.MFASecret,
+		WorkspaceID:       workspaceID,
+		AllowNewWorkspace: account != nil && account.ID == 0,
+		ExistingCreds:     existing,
+		ProxyURL:          proxyURL,
 	})
 	if err != nil {
 		return nil, err

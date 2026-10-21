@@ -63,6 +63,16 @@ func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gi
 	// Transport attempt left local validation; count Ollama Cloud activity.
 	scheduleOllamaCloudUsageActivity(s.deferredService, account)
 
+	// 地区转发的出口由 transport 决定；未显式绕过时不能仅凭账号无 proxy_id 当直连。
+	regional := s != nil && s.cfg != nil && s.cfg.Gateway.UpstreamRouting.Enabled &&
+		!RegionalEgressBypassFromContext(WithRegionalEgressBypassForAccount(ctx, account))
+	if !regional && poolModeTreatsTransportErrorAs503(account) {
+		return &UpstreamFailoverError{
+			StatusCode: http.StatusServiceUnavailable, ResponseBody: gatewayTransportFailoverBody,
+			RetryableOnSameAccount: true, RequestScopedTransient: true,
+		}
+	}
+
 	if classifyUpstreamTransportError(err).Persistent {
 		s.tempUnscheduleTransportError(ctx, account, safeErr)
 	}
@@ -71,6 +81,15 @@ func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gi
 		StatusCode:   http.StatusBadGateway,
 		ResponseBody: gatewayTransportFailoverBody,
 	}
+}
+
+// 仅对已确认直连且显式启用 503 重试的池账号放宽停调度；未解析的随机代理仍受保护。
+func poolModeTreatsTransportErrorAs503(account *Account) bool {
+	if account == nil || !account.IsPoolMode() || account.ProxyID != nil || account.Proxy != nil ||
+		!account.IsPoolModeRetryableStatus(http.StatusServiceUnavailable) {
+		return false
+	}
+	return !account.IsRandomProxy() || account.randomProxyDirectResolved
 }
 
 // tempUnscheduleTransportError marks an account temporarily unschedulable

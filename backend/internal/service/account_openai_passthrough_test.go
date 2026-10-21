@@ -49,6 +49,29 @@ func TestAccount_IsOpenAIPassthroughEnabled(t *testing.T) {
 	})
 }
 
+func TestAccount_IsOpenAICPSModeEnabled(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		platform   string
+		typ        string
+		mode       any
+		ticket     any
+		wantMode   bool
+		wantTicket bool
+	}{
+		{name: "oauth mode and ticket", platform: PlatformOpenAI, typ: AccountTypeOAuth, mode: true, ticket: true, wantMode: true, wantTicket: true},
+		{name: "setup token mode without ticket", platform: PlatformOpenAI, typ: AccountTypeSetupToken, mode: true, wantMode: true},
+		{name: "api key rejected", platform: PlatformOpenAI, typ: AccountTypeAPIKey, mode: true},
+		{name: "other platform rejected", platform: PlatformAnthropic, typ: AccountTypeOAuth, mode: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			account := &Account{Platform: test.platform, Type: test.typ, Extra: map[string]any{"openai_cps_enabled": test.mode, "openai_cps_ticket_enabled": test.ticket}}
+			require.Equal(t, test.wantMode, account.IsOpenAICPSModeEnabled())
+			require.Equal(t, test.wantTicket, account.IsOpenAICPSCodexTicketEnabled())
+		})
+	}
+}
+
 func TestAccount_IsExcelBPSEnabled(t *testing.T) {
 	tests := []struct {
 		name    string

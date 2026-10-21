@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
-
-var openAIRequestTimezoneTagPattern = regexp.MustCompile(`(?s)(<environment_context\b[^>]*>.*?<timezone>).*?(</timezone>.*?</environment_context>)`)
 
 // NormalizeOpenAIRequestTimezone validates the optional timezone override used
 // for OpenAI request metadata. Empty disables the override; Local is rejected
@@ -65,7 +63,7 @@ func RewriteOpenAIRequestTimezone(body []byte, target string) ([]byte, bool, err
 	return rewritten, true, nil
 }
 
-func (s *OpenAIGatewayService) rewriteOpenAIRequestTimezonePayload(ctx context.Context, body []byte) ([]byte, error) {
+func (s *OpenAIGatewayService) rewriteOpenAIRequestTimezonePayload(ctx context.Context, body []byte, accounts ...*Account) ([]byte, error) {
 	if s == nil || s.settingService == nil {
 		return body, nil
 	}
@@ -74,6 +72,9 @@ func (s *OpenAIGatewayService) rewriteOpenAIRequestTimezonePayload(ctx context.C
 		return rewritten, err
 	}
 	target := s.settingService.GetOpenAIRequestTimezone(ctx)
+	if target == "" && len(accounts) > 0 && accounts[0] != nil && accounts[0].IsOpenAI() && s.settingService.IsOpenAIRequestTimezoneEnabled(ctx) {
+		target = accounts[0].OpenAIRequestTimezone()
+	}
 	if target == "" {
 		return body, nil
 	}
@@ -90,7 +91,7 @@ func rewriteOpenAIRequestTimezoneValue(value *any, path []string, target string)
 		if !isOpenAIRequestTimezoneTextPath(path) {
 			return false
 		}
-		rewritten := openAIRequestTimezoneTagPattern.ReplaceAllString(typed, "${1}"+target+"${2}")
+		rewritten, _, _ := rewriteOpenAIRequestEnvironment(typed, target)
 		if rewritten == typed {
 			return false
 		}

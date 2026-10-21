@@ -38,6 +38,9 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 		}
 	}()
 	var zero [32]byte
+	if err := req.Context().Err(); err != nil {
+		return nil, zero, proxy, release, err
+	}
 	pool := s.current(req.Context())
 	if pool == nil {
 		return nil, zero, proxy, release, nil
@@ -103,20 +106,26 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 	if cached, err := pool.targetValidationCached(id, key, force); cached {
 		return cookie, key, proxy, release, err
 	}
-	if !pool.targetProbeMu.TryLock() {
-		// 前一个探针可能刚完成；有效结果不应被另一个目标的新探针阻塞。
-		if cached, err := pool.targetValidationCached(id, key, force); cached {
-			return cookie, key, proxy, release, err
-		}
-		return nil, key, proxy, release, errors.New("target_validation_in_progress")
+	ctx, cancel := context.WithTimeout(req.Context(), 90*time.Second)
+	defer cancel()
+	if err := pool.targetProbeMu.LockContext(ctx); err != nil {
+		return nil, key, proxy, release, err
 	}
 	defer pool.targetProbeMu.Unlock()
+	// 排队期间配置、来源或出口可能已改变，不能用旧路由发探针或返回旧缓存。
+	if err := s.targetRouteCurrent(ctx, pool, req.URL.Path, sourceID, route); err != nil {
+		return nil, key, proxy, release, err
+	}
+	if pool.config.RotateNodes && (s.proxyResolver == nil || s.proxyResolver.ValidateAstraSourceProxy(ctx, &route.node, id) != nil) {
+		return nil, key, proxy, release, service.ErrAstraProxyLeaseChanged
+	}
+	if pool.config.RotateNodes && pool.nodeCooling(route.node, astraRoutingHost(cookie.Value), id, time.Now()) {
+		return nil, key, proxy, release, service.ErrAstraProxyLeaseChanged
+	}
 	if cached, err := pool.targetValidationCached(id, key, force); cached {
 		return cookie, key, proxy, release, err
 	}
 
-	ctx, cancel := context.WithTimeout(req.Context(), 90*time.Second)
-	defer cancel()
 	probe := req.Clone(service.WithHTTPUpstreamRedirectsDisabled(ctx))
 	replaceCodexGatewayCookie(probe, cookie)
 	result := service.ProbeOpenAICodexStateRoute(ctx, s.delegate, probe, proxy, id, n, profile)
@@ -173,6 +182,24 @@ func (s *astraRoutingUpstream) targetRouteOnce(req *http.Request, proxy string, 
 		return nil, key, proxy, release, errors.New(reason)
 	}
 	return cookie, key, proxy, release, nil
+}
+
+func (s *astraRoutingUpstream) targetRouteCurrent(ctx context.Context, pool *codexGatewayPinUpstream, path string, sourceID int64, route codexGatewayRoute) error {
+	if s.current(ctx) != pool {
+		return errors.New("configuration_changed")
+	}
+	if err := pool.validateDonor(ctx, sourceID); err != nil {
+		return err
+	}
+	cookie, currentID := pool.currentCookie(path, time.Now())
+	pool.mu.Lock()
+	currentRoute := pool.routes[sourceID]
+	pool.mu.Unlock()
+	if cookie == nil || cookie.Value != route.cookie.Value || currentID != sourceID ||
+		(pool.config.IPAffinity && !pool.config.RotateNodes && currentRoute.proxy != route.proxy) || currentRoute.node.Identity != route.node.Identity {
+		return errors.New("configuration_changed")
+	}
+	return nil
 }
 
 // Manual verification always refreshes the evidence instead of accepting a cached pass.

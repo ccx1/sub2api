@@ -252,6 +252,9 @@ func codexTicketProbeCandidateAccepted(in openAICodexTicketProbeInput, state str
 	if in.Config == nil {
 		return false
 	}
+	if in.ResponseFailureAccepted != nil && *in.ResponseFailureAccepted && !config.CodexTicketUsesCookies(*in.Config) {
+		return codexTicketAutoStateShape(state)
+	}
 	if !config.CodexTicketUsesCookies(*in.Config) {
 		return codexTicketCandidateAccepted(state, in.Account, *in.Config)
 	}

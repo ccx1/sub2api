@@ -1,13 +1,12 @@
 package service
 
 import (
-	"encoding/json"
 	"unicode/utf16"
 )
 
 // Turn metadata is also used as an HTTP header, including when carried in WS JSON.
 func marshalCodexTurnMetadata(metadata map[string]any) ([]byte, error) {
-	raw, err := json.Marshal(metadata)
+	raw, err := encodeCodexMetadataValue(metadata, "root", codexMetadataWireOrder)
 	if err != nil {
 		return nil, err
 	}

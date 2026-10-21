@@ -8,6 +8,7 @@ import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import { excelBPSImageLimits } from "@/utils/excelBPSImageLimits";
 import SettingsView from "../SettingsView.vue";
+vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }), saveVM2APIFeatureSettings: vi.fn() }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ hash: '', query: {} }),
   useRouter: () => ({ replace: vi.fn() }),

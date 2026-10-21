@@ -28,7 +28,7 @@ type ExcelBPSOptions struct {
 	TargetGroupID          *int64    `json:"target_group_id"`
 }
 
-var excelBPSExtraKeys = []string{excelBPSExtraKey, excelBPSModelsExtraKey, excelBPSCacheCreationAsInputExtraKey, excelBPSAutoDisableOn403ExtraKey, ExcelBPSIgnoreImagesKey, ExcelBPSIgnoreEncryptedContentKey, ExcelBPSOmitUnsupportedToolsKey, ExcelBPSAutoMoveOn403Key, ExcelBPS403TargetGroupIDKey}
+var excelBPSExtraKeys = []string{excelBPSExtraKey, excelBPSModelsExtraKey, excelBPSCacheCreationAsInputExtraKey, excelBPSAutoDisableOn403ExtraKey, ExcelBPSIgnoreImagesKey, ExcelBPSIgnoreEncryptedContentKey, ExcelBPSOmitUnsupportedToolsKey, ExcelBPSAutoMoveOn403Key, ExcelBPS403TargetGroupIDKey, ExcelBPSAuthorizationPendingKey}
 
 // ExcelBPSExtraKeys 返回 BPS 配置族的全部 extra 键。
 func ExcelBPSExtraKeys() []string { return append([]string{}, excelBPSExtraKeys...) }
@@ -130,6 +130,12 @@ func disableCodexTicketForExcelBPS(account *Account, extra map[string]any) {
 
 // ExcelBPSOptionsFromAccount 读取已保存的 BPS 配置；未开启时返回 nil。
 func ExcelBPSOptionsFromAccount(a *Account) *ExcelBPSOptions {
+	if a != nil && a.Extra[ExcelBPSAuthorizationPendingKey] == true {
+		requested := *a
+		requested.Extra = maps.Clone(a.Extra)
+		delete(requested.Extra, ExcelBPSAuthorizationPendingKey)
+		a = &requested
+	}
 	if !a.IsExcelBPSEnabled() {
 		return nil
 	}

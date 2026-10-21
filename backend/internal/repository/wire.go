@@ -157,6 +157,8 @@ var ProviderSet = wire.NewSet(
 
 	// Encryptors
 	NewAESEncryptor,
+	NewNewAPIAuthorizationRepository,
+	NewOpenAIExcelOAuthRepository,
 
 	// Backup infrastructure
 	NewPgDumper,

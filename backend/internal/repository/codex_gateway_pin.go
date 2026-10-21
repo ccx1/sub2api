@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
 )
 
@@ -29,7 +30,7 @@ type codexGatewayPinUpstream struct {
 	nodeCursor            int
 	rotationRetryAfter    time.Time
 	targetMu              sync.Mutex
-	targetProbeMu         sync.Mutex
+	targetProbeMu         astraContextMutex
 	targetChecks          map[int64]astraTargetValidation
 	delegate              service.HTTPUpstream
 	config                config.CodexGatewayPinConfig
@@ -201,7 +202,16 @@ func codexGatewayPinAstra(req *http.Request) bool {
 	}
 	defer func() { _ = r.Close() }()
 	const limit = 4 << 20
-	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	var reader io.Reader = r
+	if strings.EqualFold(req.Header.Get("Content-Encoding"), "zstd") {
+		decoder, err := zstd.NewReader(r, zstd.WithDecoderMaxMemory(64<<20))
+		if err != nil {
+			return false
+		}
+		defer decoder.Close()
+		reader = decoder
+	}
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	return err == nil && len(body) <= limit && gjson.ValidBytes(body) && gjson.GetBytes(body, "model").String() == "gpt-6-astra"
 }
 

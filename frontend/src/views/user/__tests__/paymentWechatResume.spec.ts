@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { parseWechatResumeRoute, stripWechatResumeQuery } from '../paymentWechatResume'
 
 describe('parseWechatResumeRoute', () => {
+  it('keeps legacy subscription redirects on extend unless restart is explicit', () => {
+    const query = { openid: 'legacy', order_type: 'subscription', plan_id: '7' }
+    expect(parseWechatResumeRoute(query, [], 88)?.renewalMode).toBe('extend')
+    expect(parseWechatResumeRoute({ ...query, renewal_mode: 'restart' }, [], 88)?.renewalMode).toBe('restart')
+  })
+
+  it('lets a signed resume token restore the renewal mode when the URL omits it', () => {
+    expect(parseWechatResumeRoute({ wechat_resume_token: 'opaque', order_type: 'subscription', plan_id: '7' }, [], 88)?.renewalMode).toBeUndefined()
+  })
   it('prefers the opaque resume token over legacy openid query params', () => {
     expect(parseWechatResumeRoute({
       wechat_resume: '1',
@@ -11,12 +20,14 @@ describe('parseWechatResumeRoute', () => {
       amount: '12.5',
       order_type: 'subscription',
       plan_id: '7',
+      renewal_mode: 'extend',
     }, [], 88)).toEqual({
       wechatResumeToken: 'resume-token-123',
       paymentType: 'wxpay',
       orderType: 'subscription',
       orderAmount: 0,
       planId: 7,
+      renewalMode: 'extend',
     })
   })
 
@@ -33,6 +44,7 @@ describe('parseWechatResumeRoute', () => {
       orderType: 'balance',
       orderAmount: 12.5,
       planId: undefined,
+      renewalMode: undefined,
     })
   })
 })
@@ -48,6 +60,7 @@ describe('stripWechatResumeQuery', () => {
       amount: '12.5',
       order_type: 'subscription',
       plan_id: '7',
+      renewal_mode: 'restart',
       state: 'state-123',
       scope: 'snsapi_base',
     })).toEqual({

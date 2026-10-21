@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -43,13 +44,17 @@ func (r *initialAdmissionRepo) GetOpenAITurnAdmission(ctx context.Context, id in
 	return a, nil, err
 }
 
-func newInitialAdmissionHandler(t *testing.T, repo *initialAdmissionRepo, upstream service.HTTPUpstream) *OpenAIGatewayHandler {
+func newInitialAdmissionHandler(t *testing.T, repo *initialAdmissionRepo, upstream service.HTTPUpstream, nativeChat ...bool) *OpenAIGatewayHandler {
 	t.Helper()
+	clientID := openai.ExcelClientID
+	if len(nativeChat) > 0 && nativeChat[0] {
+		clientID = openai.ClientID // Chat Completions 使用原生 Codex 协议入口。
+	}
 	for id := int64(1); id <= 2; id++ {
 		repo.accounts = append(repo.accounts, service.Account{
 			ID: id, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
 			Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{3131}, Priority: int(id), Concurrency: 1,
-			Credentials: map[string]any{"access_token": fmt.Sprintf("test-token-%d", id), "chatgpt_account_id": fmt.Sprintf("test-account-%d", id)},
+			Credentials: map[string]any{"client_id": clientID, "access_token": fmt.Sprintf("test-token-%d", id), "chatgpt_account_id": fmt.Sprintf("test-account-%d", id)},
 			Extra:       map[string]any{"openai_excel_bps": true},
 		})
 	}
@@ -80,7 +85,7 @@ func TestOpenAIInitialAdmissionReselectsBeforeSending(t *testing.T) {
 					resp.Body = io.NopCloser(strings.NewReader(delta + string(wire)))
 					return resp
 				}}
-				h := newInitialAdmissionHandler(t, repo, upstream)
+				h := newInitialAdmissionHandler(t, repo, upstream, chat)
 				c, rec := newExcelBPSFailoverTestContext(context.Background(), stream)
 				if chat {
 					// Exercise the same Chat Completions messages shape as model tests.
@@ -95,6 +100,11 @@ func TestOpenAIInitialAdmissionReselectsBeforeSending(t *testing.T) {
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 				require.Contains(t, rec.Body.String(), "done")
 				require.Equal(t, []int64{2}, upstream.calls(), "the stale route must never be sent")
+				if chat {
+					require.True(t, strings.HasSuffix(upstream.urls[0], "/backend-api/codex/responses"))
+				} else {
+					require.True(t, strings.HasSuffix(upstream.urls[0], "/basispoints/api/responses"))
+				}
 				require.Equal(t, int64(1), repo.initialReads[0])
 				repo.slots.mu.Lock()
 				acquired, released := repo.slots.accountAcquireCalls, repo.slots.accountReleaseCalls

@@ -8,6 +8,16 @@ type HTTPUpstreamProfile string
 
 type regionalEgressBypassContextKey struct{}
 type astraManagedTicketContextKey struct{}
+type astraTicketBorrowingDisabledKey struct{}
+
+// WithAstraTicketBorrowingDisabled 保留账号出口，禁止传输层再替换为借票出口。
+func WithAstraTicketBorrowingDisabled(ctx context.Context) context.Context {
+	return context.WithValue(ctx, astraTicketBorrowingDisabledKey{}, true)
+}
+
+func AstraTicketBorrowingDisabled(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(astraTicketBorrowingDisabledKey{}) == true
+}
 
 // WithRegionalEgressBypass preserves an account's explicit direct-egress
 // decision when the shared transport also has operator-managed regional rules.

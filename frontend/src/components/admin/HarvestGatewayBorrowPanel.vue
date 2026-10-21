@@ -73,6 +73,13 @@
             </div>
             <label class="mt-4 flex items-center gap-3 text-sm">{{ t(`${p}.cookieTTL`) }}<input v-model.number="draft.cookie_pool.ttl_seconds" class="input w-28" type="number" min="30" max="240" required /> s</label>
             <p class="mt-4 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.cookieHint`) }}</p>
+            <div class="mt-4 flex items-start justify-between gap-4 rounded-lg border border-gray-200 p-4 dark:border-dark-600">
+              <div>
+                <h3 class="text-sm font-medium">{{ t(`${p}.replaceTicketCookie`) }}</h3>
+                <p id="astra-replace-ticket-cookie-hint" class="mt-1 text-xs leading-6 text-gray-500 dark:text-gray-400">{{ t(`${p}.replaceTicketCookieHint`) }}</p>
+              </div>
+              <Toggle :model-value="draft.cookie_pool.replace_ticket_cookie ?? true" @update:model-value="draft.cookie_pool.replace_ticket_cookie = $event" data-testid="replace-ticket-cookie-toggle" :aria-label="t(`${p}.replaceTicketCookie`)" aria-describedby="astra-replace-ticket-cookie-hint" />
+            </div>
           </section>
           <section class="card p-5 sm:p-6">
             <div class="flex items-start justify-between gap-4">
@@ -92,6 +99,7 @@
               </label>
               <div v-if="draft.scheduling_mode === 'groups'" data-testid="scheduling-groups">
                 <p class="text-sm">{{ t(`${p}.schedulingGroups`) }}</p>
+                <p class="mt-1 text-xs leading-5 text-gray-500">{{ t(`${p}.schedulingGroupsHint`) }}</p>
                 <p v-if="groupsError" class="text-sm text-red-600">{{ groupsError }}</p>
                 <label v-for="group in groups" :key="group.id" class="mr-4 inline-flex items-center gap-2 text-sm">
                   <input v-model="draft.scheduling_group_ids" type="checkbox" :value="group.id" />{{ group.name }} (#{{ group.id }})

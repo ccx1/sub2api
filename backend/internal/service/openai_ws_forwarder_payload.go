@@ -199,6 +199,9 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		}
 	}
 	setOpenAICodexRoutingHint(headers, account, routingModel, routingServiceTier)
+	if account != nil && account.UsesOpenAICodexProtocol() {
+		projectCodexOutboundHeaders(headers, true)
+	}
 	logOpenAIRoutingDiagnostics(
 		ctx,
 		account,

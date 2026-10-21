@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { reactive } from 'vue'
 import SharedAccountUsage from '../SharedAccountUsage.vue'
 import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
 import OpenAIQuotaResetCell from '@/components/account/OpenAIQuotaResetCell.vue'
@@ -44,6 +45,78 @@ describe('shared OAuth usage windows', () => {
     await flushPromises()
     expect(getUsage).not.toHaveBeenCalled()
     expect(view.find('section').exists()).toBe(false)
+  })
+
+  it('retains VM OAuth windows, active query, quota query, and reset through owner APIs', async () => {
+    const vmAccount = { ...account, execution_mode: 'vm2api' as const, vm2api_connection_id: 'conn' }
+    refreshQuota.mockResolvedValue({ fetched_at: 1, rate_limit_reset_credits: { available_count: 1 }, cache_persisted: true })
+    resetQuota.mockResolvedValue({ code: 'ok', windows_reset: 2, cache_refreshed: true, account_state_recovered: true,
+      quota: { fetched_at: 2, rate_limit_reset_credits: { available_count: 0 } } })
+    const view = render(vmAccount)
+    await flushPromises()
+    const bars = view.findAllComponents(UsageProgressBar)
+    expect(bars.map(bar => bar.props('label'))).toEqual(['5h', '7d'])
+    expect(bars[0].props('resetsAt')).toBe(usage.five_hour!.resets_at)
+    expect(bars[1].props('resetsAt')).toBe(usage.seven_day!.resets_at)
+    const quota = view.getComponent(OpenAIQuotaResetCell)
+    await quota.findAll('button').find(button => button.text() === 'admin.accounts.usageWindow.activeQuery')!.trigger('click')
+    await flushPromises()
+    expect(getUsage).toHaveBeenLastCalledWith(7, 'active', expect.any(AbortSignal), true)
+    await quota.findAll('button').find(button => button.text().includes('openaiQuotaReset.count'))!.trigger('click')
+    await flushPromises()
+    expect(refreshQuota).toHaveBeenCalledWith(7)
+    await quota.findAll('button').find(button => button.text() === 'admin.accounts.openaiQuotaReset.reset')!.trigger('click')
+    expect(quota.getComponent(ConfirmDialog).props('show')).toBe(true)
+    quota.getComponent(ConfirmDialog).vm.$emit('confirm')
+    await flushPromises()
+    expect(resetQuota).toHaveBeenCalledWith(7)
+    expect(getUsage).toHaveBeenLastCalledWith(7, 'active', expect.any(AbortSignal), false)
+    expect(view.emitted('usage-updated')).toHaveLength(1)
+  })
+
+  it('reloads and discards in-flight usage when execution mode or VM connection changes', async () => {
+    let resolveOld!: (value: AccountUsageInfo) => void
+    getUsage.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    const accountState = reactive({ ...account, execution_mode: 'local' as const, vm2api_connection_id: '' })
+    const view = render(accountState)
+    const oldSignal = getUsage.mock.calls[0][2] as AbortSignal
+    Object.assign(accountState, { execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
+    await flushPromises()
+    expect(oldSignal.aborted).toBe(true)
+    expect(getUsage).toHaveBeenCalledTimes(2)
+    resolveOld({ ...usage, five_hour: { ...usage.five_hour!, utilization: 99 } })
+    await flushPromises()
+    expect(view.findAllComponents(UsageProgressBar)[0].props('utilization')).toBe(35)
+    accountState.vm2api_connection_id = 'other-conn'
+    await flushPromises()
+    expect(getUsage).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['completed', 'pending'])('discards %s quota queries when moving to a different VM connection', async (state) => {
+    let resolveOld!: (value: unknown) => void
+    const oldQuota = { fetched_at: 1, rate_limit_reset_credits: { available_count: 9 }, cache_persisted: true }
+    if (state === 'completed') refreshQuota.mockResolvedValueOnce(oldQuota)
+    else refreshQuota.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    const accountState = reactive({ ...account, execution_mode: 'local' as 'local' | 'vm2api', vm2api_connection_id: '' })
+    const view = render(accountState)
+    await flushPromises()
+    const oldCell = view.getComponent(OpenAIQuotaResetCell)
+    await oldCell.findAll('button').find(button => button.text().includes('openaiQuotaReset.count'))!.trigger('click')
+    await flushPromises()
+    Object.assign(accountState, { execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
+    await flushPromises()
+    if (state === 'pending') { resolveOld(oldQuota); await flushPromises() }
+    const cell = view.getComponent(OpenAIQuotaResetCell)
+    expect(cell.vm).not.toBe(oldCell.vm)
+    const count = cell.findAll('button').find(button => button.text().includes('openaiQuotaReset.count'))!
+    const reset = cell.findAll('button').find(button => button.text() === 'admin.accounts.openaiQuotaReset.reset')!
+    expect(count.text()).not.toContain('9')
+    expect(count.attributes('disabled')).toBeUndefined()
+    expect(reset.attributes('disabled')).toBeDefined()
+    expect(view.emitted('busy-change')?.at(-1)).toEqual([false])
+    accountState.vm2api_connection_id = 'other-conn'
+    await flushPromises()
+    expect(view.getComponent(OpenAIQuotaResetCell).vm).not.toBe(cell.vm)
   })
 
   it('loads Anthropic passive sampling first and forces an active query on demand', async () => {

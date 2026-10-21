@@ -255,6 +255,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		openCodeGoUsage = state
 	}
 	out := &Account{
+		ExcelBPSCredentialState: service.ExcelBPSCredentialStateFromAccount(a, time.Now()),
 		AntiDegradation:         a.AntiDegradationEnabled(),
 		ProtectionScope:         a.ProtectionScope(),
 		ProtectionMode:          a.ProtectionMode(),
@@ -440,6 +441,8 @@ func redactAccountManagedExtra(extra map[string]any) map[string]any {
 			key == service.OpenCodeGoUsageSnapshotExtraKey:
 			continue
 		case service.IsOpenAICodexTicketPrivateExtraKey(key):
+			continue
+		case service.IsOpenAICPSCookiePrivateExtraKey(key):
 			continue
 		default:
 			redacted[key] = value

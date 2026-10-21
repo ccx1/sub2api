@@ -203,6 +203,7 @@
 
         <!-- Tab: Gateway -->
         <div v-show="activeTab === 'gateway'" class="space-y-6">
+          <GatewayFeatureSwitches v-model:excel-bps="form.excel_bps_enabled" v-model:timezone="form.openai_request_timezone_enabled" v-model:grok-source-url="form.grok_video_source_url_enabled" />
           <section class="border-y border-[color:var(--border)] py-5" data-testid="prism-browser-settings">
             <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.settings.prismBrowser.title') }}</h2>
@@ -4081,7 +4082,7 @@
                       </tr>
                     </thead>
                     <tbody class="space-y-2">
-                      <tr v-for="p in (['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'typesafe'] as const)" :key="p" class="align-top">
+                      <tr v-for="p in platformQuotaRows(form.default_platform_quotas)" :key="p" class="align-top">
                         <td class="pr-4 py-1">
                           <span class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ p }}</span>
                         </td>
@@ -4416,7 +4417,7 @@
                             </tr>
                           </thead>
                           <tbody>
-                            <tr v-for="p in (['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'typesafe'] as const)" :key="`${authSource.source}-pq-${p}`" class="align-top">
+                            <tr v-for="p in platformQuotaRows(authSourceDefaults[authSource.source].platform_quotas)" :key="`${authSource.source}-pq-${p}`" class="align-top">
                               <td class="pr-4 py-1">
                                 <span class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ p }}</span>
                               </td>
@@ -6529,6 +6530,45 @@
                 <span class="toggle-slider"></span>
               </label>
             </div>
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.cache_rate.label') }}
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.cache_rate.description') }}
+                </p>
+              </div>
+              <label class="toggle">
+                <input
+                  v-model="form.usage_show_cache_rate"
+                  data-testid="usage-show-cache-rate"
+                  type="checkbox"
+                  @change="form.usage_show_cache_rate_to_users = form.usage_show_cache_rate && form.usage_show_cache_rate_to_users"
+                />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between" :class="form.usage_show_cache_rate ? '' : 'opacity-60'">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.cache_rate_to_users.label') }}
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.cache_rate_to_users.description') }}
+                </p>
+              </div>
+              <label class="toggle">
+                <input
+                  v-model="form.usage_show_cache_rate_to_users"
+                  data-testid="usage-show-cache-rate-to-users"
+                  type="checkbox"
+                  :disabled="!form.usage_show_cache_rate"
+                />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
           </div>
         </div>
         </div>
@@ -7727,6 +7767,8 @@
             </div>
           </div>
         </div>
+
+        <VM2APIFeatureSettings id="settings-section-features-vm2api" tabindex="-1" />
 
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -9303,6 +9345,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from "vue";
+import { listPlatformIds } from "@/constants/platformCatalog";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { useSettingsNavigation } from "@/composables/useSettingsNavigation";
@@ -9358,6 +9401,8 @@ import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vu
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import Toggle from "@/components/common/Toggle.vue";
+import GatewayFeatureSwitches from "@/components/admin/GatewayFeatureSwitches.vue";
+import VM2APIFeatureSettings from "@/components/admin/settings/VM2APIFeatureSettings.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import { isAvailableCodexTicketProxy } from "@/utils/codexTicketProxy";
 import ImageUpload from "@/components/common/ImageUpload.vue";
@@ -10048,6 +10093,9 @@ type SettingsForm = Omit<
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
   prism_browser_enabled: boolean;
+  excel_bps_enabled: boolean;
+  grok_video_source_url_enabled: boolean;
+  openai_request_timezone_enabled: boolean;
   prism_browser_base_url: string;
   prism_browser_api_key_configured: boolean;
   pelican_showcase_enabled: boolean;
@@ -10091,7 +10139,7 @@ type SettingsForm = Omit<
   payment_recharge_bonus_tiers: RechargeBonusTierDraft[];
   payment_recharge_bonus_mode: RechargeBonusMode;
   payment_recharge_bonus_notice: string;
-  // 系统全局平台限额 map；form 内始终归一化为全 4 平台对象（模板非空绑定依赖此不变量）
+  // 系统全局平台限额 map；form 内始终归一化为全部平台对象（模板非空绑定依赖此不变量）
   default_platform_quotas: DefaultPlatformQuotasMap;
   account_scheduling_thresholds: ReturnType<typeof normalizeAccountSchedulingThresholdsMap>;
   prism_browser_api_key: string;
@@ -10100,8 +10148,17 @@ type SettingsForm = Omit<
 const schedulingThresholdPlatforms = SCHEDULING_THRESHOLD_PLATFORMS;
 let loadedPrismBrowserSettings: { enabled: boolean; baseURL: string } | null = null;
 
+// 平台限额表格的行：平台清单顺序中、已在归一化 map 里的平台（清单晚于设置加载时
+// 不渲染尚未归一化的平台，保持模板非空绑定）。
+function platformQuotaRows(map: DefaultPlatformQuotasMap | undefined): string[] {
+  return listPlatformIds().filter((platform) => !!map?.[platform]);
+}
+
 const form = reactive<SettingsForm>({
   prism_browser_enabled: false,
+  excel_bps_enabled: true,
+  grok_video_source_url_enabled: false,
+  openai_request_timezone_enabled: false,
   prism_browser_base_url: "http://127.0.0.1:8319/v1",
   prism_browser_api_key_configured: false,
   prism_browser_api_key: "",
@@ -10414,6 +10471,8 @@ const form = reactive<SettingsForm>({
   allow_user_view_error_requests: false,
   // 使用详情中长上下文计费 x2 徽标展示（默认开启）
   usage_show_long_context_badge: true,
+  usage_show_cache_rate: true,
+  usage_show_cache_rate_to_users: false,
   request_capture_enabled: false,
   request_capture_quota_mib: 1024,
   request_capture_retention_days: 7,
@@ -11587,6 +11646,9 @@ async function loadSettings() {
     );
     form.oidc_connect_client_secret = "";
     form.prism_browser_enabled = Boolean(settings.prism_browser_enabled);
+    form.excel_bps_enabled = settings.excel_bps_enabled !== false;
+    form.grok_video_source_url_enabled = settings.grok_video_source_url_enabled === true;
+    form.openai_request_timezone_enabled = settings.openai_request_timezone_enabled === true;
     form.prism_browser_base_url = settings.prism_browser_base_url ?? "http://127.0.0.1:8319/v1";
     form.prism_browser_api_key_configured = Boolean(settings.prism_browser_api_key_configured);
     form.prism_browser_api_key = "";
@@ -11929,6 +11991,9 @@ async function saveSettings() {
 
     const payload: UpdateSettingsRequest = {
       prism_browser_enabled: form.prism_browser_enabled === loadedPrismBrowserSettings?.enabled ? undefined : form.prism_browser_enabled,
+      excel_bps_enabled: form.excel_bps_enabled,
+      grok_video_source_url_enabled: form.grok_video_source_url_enabled,
+      openai_request_timezone_enabled: form.openai_request_timezone_enabled,
       prism_browser_base_url: form.prism_browser_base_url === loadedPrismBrowserSettings?.baseURL ? undefined : form.prism_browser_base_url,
       ...(form.prism_browser_api_key.trim() ? { prism_browser_api_key: form.prism_browser_api_key.trim() } : {}),
       registration_enabled: form.registration_enabled,
@@ -12272,6 +12337,8 @@ async function saveSettings() {
       affiliate_enabled: form.affiliate_enabled,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
       usage_show_long_context_badge: form.usage_show_long_context_badge,
+      usage_show_cache_rate: form.usage_show_cache_rate,
+      usage_show_cache_rate_to_users: form.usage_show_cache_rate_to_users,
       request_capture_enabled: form.request_capture_enabled,
       request_capture_quota_mib: form.request_capture_quota_mib,
       request_capture_retention_days: form.request_capture_retention_days,
@@ -12360,6 +12427,9 @@ async function saveSettings() {
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
     form.prism_browser_enabled = Boolean(updated.prism_browser_enabled);
+    form.excel_bps_enabled = updated.excel_bps_enabled !== false;
+    form.grok_video_source_url_enabled = updated.grok_video_source_url_enabled === true;
+    form.openai_request_timezone_enabled = updated.openai_request_timezone_enabled === true;
     form.prism_browser_base_url = updated.prism_browser_base_url ?? form.prism_browser_base_url;
     form.prism_browser_api_key_configured = Boolean(updated.prism_browser_api_key_configured);
     form.prism_browser_api_key = "";

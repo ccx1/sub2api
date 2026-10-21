@@ -28,6 +28,8 @@ export interface ProtectionStrategy {
   apply_supported: boolean
   requires_openai_oauth: boolean
   diagnostic_only: boolean
+  overlay?: boolean
+  requires_cps?: boolean
 }
 
 export interface ProtectionPreview {

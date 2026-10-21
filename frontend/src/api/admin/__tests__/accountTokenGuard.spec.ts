@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cancelTokenGuardJob, getTokenGuardJob, getTokenGuardStatus, reloginTokenGuardAccount,
-  runTokenGuard, saveTokenGuardConfig, startTokenGuardRun, type TokenGuardConfig } from '../accountTokenGuard'
+  runTokenGuard, saveTokenGuardConfig, startTokenGuardRun, startTokenGuardLogin, getTokenGuardLoginJob,
+  cancelTokenGuardLoginJob, type TokenGuardConfig } from '../accountTokenGuard'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
 vi.mock('../../client', () => ({ apiClient: client }))
@@ -19,6 +20,17 @@ describe('token guard API contracts', () => {
   it('cancels only the specified job', async () => {
     await cancelTokenGuardJob('job/1')
     expect(client.post).toHaveBeenCalledWith('/admin/account-ops/token-guard/jobs/job%2F1/cancel')
+  })
+  it('logs in a saved credential by email without submitting credentials or groups', async () => {
+    expect(await startTokenGuardLogin('user@example.com')).toEqual({ id: 'job-1' })
+    expect(client.post).toHaveBeenCalledWith('/admin/account-ops/token-guard/login', { email: 'user@example.com' })
+  })
+  it('polls and cancels the specified login job with an encoded ID', async () => {
+    const signal = new AbortController().signal
+    expect(await getTokenGuardLoginJob('login/1?x', signal)).toEqual({ id: 'job-1' })
+    expect(client.get).toHaveBeenCalledWith('/admin/account-ops/token-guard/login-jobs/login%2F1%3Fx', { signal })
+    await cancelTokenGuardLoginJob('login/1')
+    expect(client.post).toHaveBeenCalledWith('/admin/account-ops/token-guard/login-jobs/login%2F1/cancel')
   })
   it('keeps configuration lifecycle fields and the existing endpoints', async () => {
     const config = { activation_mode: 'builtin', relogin_accounts: [{ email: 'user@example.com',

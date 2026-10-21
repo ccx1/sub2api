@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"strings"
 )
 
@@ -19,6 +21,28 @@ func (s *AccountTestService) GetAccountTestReasoning(ctx context.Context, accoun
 	target := strings.TrimSpace(modelID)
 	if !account.IsOpenAIPassthroughEnabled() {
 		target = account.GetMappedModel(target)
+	}
+	if account.IsExcelBPSEnabledForModel(modelID) && s != nil && s.openaiGatewayService != nil {
+		response, err := s.openaiGatewayService.FetchExcelBPSModelsList(ctx, account)
+		if err != nil || response == nil {
+			return result
+		}
+		var catalog struct {
+			Data []openai.Model `json:"data"`
+		}
+		if json.Unmarshal(response.Body, &catalog) != nil {
+			return result
+		}
+		for _, model := range catalog.Data {
+			if model.ID == target {
+				result.SupportedReasoningLevels = append([]string{}, model.ReasoningEfforts...)
+				if len(result.SupportedReasoningLevels) > 0 {
+					result.DefaultReasoningLevel = result.SupportedReasoningLevels[0]
+				}
+				return result
+			}
+		}
+		return result
 	}
 	if metadata, ok := account.GetUpstreamModelMetadata(target); ok {
 		if value, known := accountTestReasoningFromMetadata(metadata); known {

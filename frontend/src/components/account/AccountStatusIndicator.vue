@@ -1,5 +1,8 @@
 <template>
   <div class="flex flex-col items-start gap-1">
+    <span v-if="account.extra?.execution_mode === 'vm2api'" class="badge text-xs badge-info" data-testid="vm-execution-badge">{{ t('vm2api.vm') }}</span>
+    <span v-else-if="isVMCleanupPending" class="badge text-xs badge-warning" data-testid="vm-cleanup-badge" :title="t('vm2api.cleanupPendingHint')">{{ t('vm2api.cleanupPending') }}</span>
+    <ExcelBPSCredentialStatus :state="account.excel_bps_credential_state" />
     <span
       v-if="isExcelBPSEnabled"
       data-testid="bps-status-badge"
@@ -145,9 +148,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
+import ExcelBPSCredentialStatus from './ExcelBPSCredentialStatus.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { Account } from '@/types'
 import { formatCountdown, formatDateTime, formatDateTimeToMinute, formatCountdownWithSuffix, formatTime } from '@/utils/format'
+import { vmCleanupPending } from '@/utils/accountExecution'
 
 const { t } = useI18n()
 
@@ -158,6 +163,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'show-temp-unsched', account: Account): void
 }>()
+
+// 切回本地后残留 VM 未确认停止时，后端不会调度该账号，单独提示避免误以为账号可用。
+const isVMCleanupPending = computed(() => vmCleanupPending(props.account.extra as Record<string, unknown> | undefined))
 
 const isExcelBPSEnabled = computed(() => {
   const account = props.account

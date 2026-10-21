@@ -91,6 +91,15 @@ func (s *ClaudeResetCreditService) Redeem(ctx context.Context, id int64, key str
 	if err != nil {
 		return nil, err
 	}
+	if s.accounts != nil {
+		account, loadErr := s.accounts.GetByID(ctx, id)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if account != nil && account.IsVM2APIExecution() {
+			return s.vm2apiService.RedeemClaudeResetCredit(ctx, account, normalized)
+		}
+	}
 	if s.idempotency == nil || s.idempotency.repo == nil || s.locks == nil {
 		return nil, ErrIdempotencyStoreUnavail
 	}

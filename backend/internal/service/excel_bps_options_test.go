@@ -151,8 +151,13 @@ func TestAccountImportDefaultsExcelBPSKeepsExplicitUnsupportedTools(t *testing.T
 			require.NoError(t, err)
 			require.Same(t, account, repo.created)
 			require.Equal(t, tc.omitTools, account.Extra[ExcelBPSOmitUnsupportedToolsKey])
-			require.Equal(t, tc.enabledBPS, account.IsExcelBPSEnabled())
-			require.Equal(t, tc.enabledBPS && tc.omitTools, account.IsExcelBPSOmitUnsupportedToolsEnabled())
+			require.Equal(t, tc.enabledBPS, account.Extra[excelBPSExtraKey] == true)
+			require.Equal(t, tc.enabledBPS, account.Extra[ExcelBPSAuthorizationPendingKey] == true)
+			require.False(t, account.IsExcelBPSEnabled(), "已保存开关不代表独立授权已完成")
+			require.False(t, account.IsExcelBPSOmitUnsupportedToolsEnabled())
+			if tc.enabledBPS {
+				require.Equal(t, tc.omitTools, ExcelBPSOptionsFromAccount(account).OmitUnsupportedTools)
+			}
 			require.NotContains(t, account.Extra, ExcelBPSIgnoreEncryptedContentKey, "显式子选项应保留整族配置，不能混入默认开启的加密内容选项")
 			require.Equal(t, tc.omitTools, input.Extra[ExcelBPSOmitUnsupportedToolsKey])
 			require.NotContains(t, input.Extra, ExcelBPSIgnoreEncryptedContentKey)

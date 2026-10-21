@@ -29,6 +29,10 @@ func cloneCodexTicketSettings(cfg config.OpenAICodexTicketConfig) config.OpenAIC
 		enabled := *cfg.VerifyBusiness
 		cfg.VerifyBusiness = &enabled
 	}
+	if cfg.AcceptTicketOnResponseFailure != nil {
+		enabled := *cfg.AcceptTicketOnResponseFailure
+		cfg.AcceptTicketOnResponseFailure = &enabled
+	}
 	if cfg.Protection != nil {
 		protection := cfg.TicketProtection()
 		cfg.Protection = &protection

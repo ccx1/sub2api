@@ -8,7 +8,6 @@
         <template v-if="operation === 'editSpecs' && code">
           <label class="block"><span class="input-label">{{ t('sharedPool.exclusive.validityDays') }}</span><input v-model.number="days" type="number" min="1" required class="input" /></label>
           <label class="flex items-center gap-2"><input v-model="withProxy" type="checkbox" />{{ t('sharedPool.exclusive.withProxy') }}</label>
-          <p class="input-label">{{ t('sharedPool.exclusive.tiers') }}</p><p class="input-hint">{{ t('sharedPool.exclusive.allTiers') }}</p><div class="flex flex-wrap gap-3"><label v-for="tier in subscriptionTierOptions[code.platform]" :key="tier.value" class="flex items-center gap-2 text-sm"><input v-model="tiers" type="checkbox" :value="tier.value" />{{ tier.label }}</label></div>
         </template>
         <label class="block"><span class="input-label">{{ t('sharedPool.exclusive.reason') }}</span><textarea v-model="reason" required maxlength="500" class="input" rows="3" /></label>
       </fieldset>
@@ -22,12 +21,11 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { exclusiveAdminAPI, type ExclusiveCode, type ExclusiveCodeAdjustment } from '@/api/admin/exclusive'
-import { subscriptionTierOptions } from './settlementPolicy'
 const props = defineProps<{ ids: number[]; code?: ExclusiveCode }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { t } = useI18n()
 const operation = ref('setMax'), value = ref(props.code?.max_activations || 1), reason = ref(''), error = ref(''), busy = ref(false)
-const days = ref(props.code?.validity_days || 30), withProxy = ref(props.code?.with_proxy ?? true), tiers = ref([...(props.code?.tiers || [])])
+const days = ref(props.code?.validity_days || 30), withProxy = ref(props.code?.with_proxy ?? true)
 const pendingIds = ref([...props.ids])
 const operations = computed(() => ['setMax', 'addTimes', 'voidRemaining', 'clearBinding', 'disable', 'enable', ...(props.code?.status === 'unused' ? ['editSpecs'] : [])])
 async function submit() {
@@ -38,7 +36,7 @@ async function submit() {
   if (operation.value === 'voidRemaining') input.void_remaining = true
   if (operation.value === 'clearBinding') input.clear_binding = true
   if (['enable', 'disable'].includes(operation.value)) input.disabled = operation.value === 'disable'
-  if (operation.value === 'editSpecs') Object.assign(input, { tiers: tiers.value, validity_days: days.value, with_proxy: withProxy.value })
+  if (operation.value === 'editSpecs') Object.assign(input, { tiers: [], validity_days: days.value, with_proxy: withProxy.value })
   busy.value = true; error.value = ''
   try {
     if (props.code) await exclusiveAdminAPI.adjust(props.code.id, input)

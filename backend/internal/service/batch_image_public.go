@@ -76,9 +76,10 @@ type BatchImageReferenceInput struct {
 }
 
 type BatchImageOwner struct {
-	UserID   int64
-	APIKeyID int64
-	GroupID  *int64
+	UserID          int64
+	APIKeyID        int64
+	GroupID         *int64
+	UserConcurrency int
 }
 
 const (
@@ -107,6 +108,7 @@ type BatchImagePublicService struct {
 	APIKeyRepo        APIKeyRepository
 	AuthCache         APIKeyAuthCacheInvalidator
 	Config            *config.Config
+	Concurrency       *ConcurrencyService
 }
 
 type BatchImagePricingSnapshot struct {
@@ -221,6 +223,28 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	if err != nil {
 		return nil, err
 	}
+	var releaseUser, releaseKey func()
+	if s.Concurrency != nil {
+		limit := owner.UserConcurrency
+		userSlot, slotErr := s.Concurrency.AcquireUserSlot(ctx, owner.UserID, limit)
+		if slotErr != nil || userSlot == nil || !userSlot.Acquired {
+			return nil, ErrBatchImageExclusiveAuthorization
+		}
+		releaseUser = userSlot.ReleaseFunc
+		defer releaseUser()
+		key, keyErr := s.APIKeyRepo.GetByID(ctx, owner.APIKeyID)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		if key != nil && key.ConcurrencyLimit > 0 {
+			keySlot, acquireErr := s.Concurrency.AcquireAPIKeySlot(ctx, owner.APIKeyID, key.ConcurrencyLimit)
+			if acquireErr != nil || keySlot == nil || !keySlot.Acquired {
+				return nil, ErrBatchImageExclusiveAuthorization
+			}
+			releaseKey = keySlot.ReleaseFunc
+			defer releaseKey()
+		}
+	}
 	// 与 ListModels 使用同一鉴权谓词（AllowBatchImageGeneration + Platform==Gemini），
 	// 避免两个入口校验口径不一致留下防御纵深缺口。
 	if err := s.ensureGroupAllowsBatchImage(ctx, owner.GroupID); err != nil {
@@ -264,12 +288,14 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		pricingSnapshot.HoldAmount = 0
 	}
 	apiKeyRateLimitEnabled := false
+	apiKeyQuotaEnabled := false
 	if exclusiveSnapshot.BillingMode == BatchImageBillingModeExclusive {
 		key, keyErr := s.checkExclusiveKey(ctx, owner)
 		if keyErr != nil {
 			return nil, keyErr
 		}
 		apiKeyRateLimitEnabled = key != nil && key.HasRateLimits()
+		apiKeyQuotaEnabled = key != nil && key.Quota > 0
 	}
 	parentBatchID := batchImageOptionalStringPtr(normalized.ParentBatchID)
 	if parentBatchID != nil {
@@ -315,6 +341,7 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		ExclusiveGroupID:        exclusiveSnapshot.ExclusiveGroupID,
 		ExclusiveGrantVersion:   exclusiveSnapshot.ExclusiveGrantVersion,
 		APIKeyRateLimitEnabled:  apiKeyRateLimitEnabled,
+		APIKeyQuotaEnabled:      apiKeyQuotaEnabled,
 		ExclusiveWithProxy:      exclusiveSnapshot.ExclusiveWithProxy,
 		ExclusiveIdentity:       exclusiveSnapshot.ExclusiveIdentity,
 		Currency:                "USD",

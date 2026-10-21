@@ -74,7 +74,9 @@ func TestSharedImportDefaultsApplyOnlyRequestedFamilies(t *testing.T) {
 			a := repo.accounts[1]
 			require.False(t, a.AntiDegradationEnabled())
 			require.False(t, service.OpenAICodexTicketAccountEnabled(a))
-			require.True(t, a.IsExcelBPSEnabled())
+			require.Equal(t, true, a.Extra["openai_excel_bps"])
+			require.Equal(t, true, a.Extra[service.ExcelBPSAuthorizationPendingKey])
+			require.False(t, a.IsExcelBPSEnabled(), "默认配置保存后仍等待独立 Excel 授权")
 			options := service.ExcelBPSOptionsFromAccount(a)
 			require.NotNil(t, options)
 			require.Equal(t, []string{"gpt-6-sol"}, *options.Models)
@@ -101,11 +103,14 @@ func TestSharedImportDefaultsSkipFreeAndAdminGroupMove(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				account := repo.accounts[1]
 				require.NotNil(t, account)
-				require.Equal(t, plan != "free", account.IsExcelBPSEnabled())
+				require.Equal(t, plan != "free", account.Extra["openai_excel_bps"] == true)
+				require.Equal(t, plan != "free", account.Extra[service.ExcelBPSAuthorizationPendingKey] == true)
+				require.False(t, account.IsExcelBPSEnabled())
 				require.NotContains(t, account.Extra, service.ExcelBPSAutoMoveOn403Key)
 				require.NotContains(t, account.Extra, service.ExcelBPS403TargetGroupIDKey)
 				if plan != "free" {
-					require.True(t, account.IsExcelBPSIgnoreImagesEnabled())
+					require.True(t, service.ExcelBPSOptionsFromAccount(account).IgnoreImages)
+					require.False(t, account.IsExcelBPSIgnoreImagesEnabled())
 				}
 			})
 		}
@@ -124,9 +129,11 @@ func TestSharedImportDefaultsPreserveExplicitProtectionAndBPSFamily(t *testing.T
 				require.Len(t, repo.accounts, 1, w.Body.String())
 				a := repo.accounts[1]
 				require.False(t, a.AntiDegradationEnabled())
-				require.Equal(t, !bps, service.OpenAICodexTicketAccountEnabled(a))
+				require.True(t, service.OpenAICodexTicketAccountEnabled(a), "待授权不能停用原生票据路由")
 				require.Equal(t, true, a.Extra[service.OpenAICodexTicketEnabledExtraKey])
-				require.Equal(t, bps, a.IsExcelBPSEnabled())
+				require.Equal(t, bps, a.Extra["openai_excel_bps"] == true)
+				require.Equal(t, bps, a.Extra[service.ExcelBPSAuthorizationPendingKey] == true)
+				require.False(t, a.IsExcelBPSEnabled())
 				if bps {
 					require.Equal(t, &service.ExcelBPSOptions{}, service.ExcelBPSOptionsFromAccount(a))
 				}
@@ -154,8 +161,8 @@ func TestSharedImportDefaultsConfigIsAllowlistedAndHonorsMasterSwitch(t *testing
 		var defaults map[string]any
 		require.NoError(t, json.Unmarshal(response.Data["import_defaults"], &defaults))
 		require.Len(t, defaults, 7)
-		require.Equal(t, "local", defaults["execution_mode"])
-		require.NotContains(t, defaults, "vm2api_connection_id")
+		require.Equal(t,"local",defaults["execution_mode"])
+		require.NotContains(t,defaults,"vm2api_connection_id")
 		require.Equal(t, false, defaults["protection_enabled"])
 		require.Equal(t, false, defaults["codex_ticket_enabled"])
 		require.Equal(t, true, defaults["excel_bps_enabled"])

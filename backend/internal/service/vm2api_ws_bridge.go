@@ -135,7 +135,11 @@ func (s *OpenAIGatewayService) forwardVM2APIWSHTTP(ctx context.Context, c *gin.C
 			return nil, err
 		}
 	}
-	return s.vm2api.forwardInference(ctx, account, "/v1/responses", body, vm2apiClientHeaders(c))
+	resp, err := s.vm2api.forwardInference(ctx, account, "/v1/responses", body, vm2apiClientHeaders(c))
+	if err != nil && ctx.Err() == nil {
+		s.coolDownVM2APIUnreachable(ctx, account, err)
+	}
+	return resp, err
 }
 
 func inheritVM2APIWSSessionFields(c *gin.Context, body []byte) ([]byte, error) {

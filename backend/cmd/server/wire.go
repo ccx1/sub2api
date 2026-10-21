@@ -129,6 +129,7 @@ func provideCleanup(
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
+	channelMonitorV3Prober *service.ChannelMonitorV3Prober,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
 	ollamaCloudUsage *service.OllamaCloudUsageService,
@@ -155,6 +156,8 @@ func provideCleanup(
 
 		// 应用层清理步骤可并行执行，基础设施资源（Redis/Ent）最后按顺序关闭。
 		parallelSteps := []cleanupStep{
+			{"VM2APIService", func() error { if vm2apiService!=nil {vm2apiService.Stop()};return nil }},
+			{"ChannelMonitorV3Prober", func() error { channelMonitorV3Prober.Stop(); return nil }},
 			{"SharedPoolAutoTransferService", func() error {
 				if sharedPoolAutoTransfer != nil {
 					sharedPoolAutoTransfer.Stop()
@@ -167,12 +170,6 @@ func provideCleanup(
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()
-				}
-				return nil
-			}},
-			{"VM2APIService", func() error {
-				if vm2apiService != nil {
-					vm2apiService.Stop()
 				}
 				return nil
 			}},

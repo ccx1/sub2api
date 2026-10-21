@@ -155,7 +155,13 @@ func (s *OpenAIGatewayService) doOpenAIProxyAttempt(req *http.Request, account *
 	if err != nil {
 		return nil, err
 	}
-	if profile != nil && (s.cfg == nil || s.cfg.Gateway.TLSFingerprint.Enabled) {
+	cpsProfile := resolveOpenAICPSTLSProfile(account, "http")
+	if openAICPSBypassed(req.Context()) && cpsProfile != nil {
+		profile = cpsProfile
+	} else {
+		cpsProfile = nil
+	}
+	if profile != nil && (cpsProfile != nil || s.cfg == nil || s.cfg.Gateway.TLSFingerprint.Enabled) {
 		resp, err = s.httpUpstream.DoWithTLS(req, target.url, account.ID, account.Mode1EffectiveConcurrency(), profile)
 	} else {
 		resp, err = s.httpUpstream.Do(req, target.url, account.ID, account.Mode1EffectiveConcurrency())

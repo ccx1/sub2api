@@ -46,6 +46,9 @@ func TestExcelBPSSelectedModelForwarding(t *testing.T) {
 			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(wire))}}
 			svc := openAIClientToolsTestService(upstream)
 			a := excelAccount()
+			if model == "gpt-6-sol" {
+				delete(a.Credentials, "client_id") // 原生分支模拟带 Codex 主授权的双通道账号。
+			}
 			a.Extra["openai_excel_bps_models"] = []string{"gpt-6-astra"}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
@@ -66,6 +69,7 @@ func TestExcelBPSSelectedModelForwarding(t *testing.T) {
 
 func TestExcelBPSSelectedModelsPreserveCodexTransportAndTickets(t *testing.T) {
 	a := excelAccount()
+	delete(a.Credentials, "client_id")
 	a.Extra["openai_excel_bps_models"] = []string{"gpt-6-astra"}
 	a.Extra["openai_oauth_responses_websockets_v2_mode"] = OpenAIWSIngressModeCtxPool
 	a.Extra["openai_oauth_responses_websockets_v2_enabled"] = true

@@ -755,6 +755,7 @@ INSERT INTO batch_image_jobs (
 	pricing_snapshot_version,
 	billing_mode, exclusive_event_id, exclusive_group_id, exclusive_grant_version,
 	api_key_rate_limit_enabled,
+	api_key_quota_enabled,
 	exclusive_with_proxy, exclusive_identity,
 	currency, hold_id,
     idempotency_key, request_hash, manifest_hash, retry_count, session_id, output_expires_at
@@ -767,9 +768,9 @@ INSERT INTO batch_image_jobs (
     $25, $26, $27, $28,
     $29,
 	$30, $31, $32, $33,
-    $34, $35, $36,
-    $37, $38,
-    $39, $40, $41, $42, $43, $44
+	$34, $35, $36, $37,
+	$38, $39,
+	$40, $41, $42, $43, $44, $45
 )
 RETURNING `+batchImageJobColumns,
 		params.BatchID, params.UserID, params.APIKeyID, params.AccountID, params.Provider, params.Model, params.TaskName, params.ParentBatchID, params.Status,
@@ -780,7 +781,7 @@ RETURNING `+batchImageJobColumns,
 		params.BatchDiscountMultiplier, params.HoldMultiplier, params.BillableUnitPrice, params.HoldUnitPrice,
 		params.PricingSnapshotVersion,
 		params.BillingMode, nullableBatchImageInt64(params.ExclusiveEventID), nullableBatchImageInt64(params.ExclusiveGroupID), nullableBatchImageInt64(params.ExclusiveGrantVersion),
-		params.APIKeyRateLimitEnabled,
+		params.APIKeyRateLimitEnabled, params.APIKeyQuotaEnabled,
 		params.ExclusiveWithProxy, params.ExclusiveIdentity,
 		params.Currency, params.HoldID,
 		params.IdempotencyKey, params.RequestHash, params.ManifestHash, params.RetryCount, params.SessionID, params.OutputExpiresAt,
@@ -844,6 +845,7 @@ batch_discount_multiplier, hold_multiplier, billable_unit_price, hold_unit_price
 pricing_snapshot_version,
 billing_mode, exclusive_event_id, exclusive_group_id, exclusive_grant_version,
 api_key_rate_limit_enabled,
+api_key_quota_enabled,
 exclusive_with_proxy, exclusive_identity,
 currency, hold_id,
 idempotency_key, request_hash, manifest_hash,
@@ -862,7 +864,7 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 	var holdID, idempotencyKey, requestHash, manifestHash sql.NullString
 	var billingMode sql.NullString
 	var exclusiveEventID, exclusiveGroupID, exclusiveGrantVersion sql.NullInt64
-	var apiKeyRateLimitEnabled bool
+	var apiKeyRateLimitEnabled, apiKeyQuotaEnabled bool
 	var sessionID sql.NullString
 	var outputExpiresAt, inputDeletedAt, outputDeletedAt, downloadedAt, userDeletedAt sql.NullTime
 	var lastErrorCode, lastErrorMessage sql.NullString
@@ -877,7 +879,7 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 		&job.BatchDiscountMultiplier, &job.HoldMultiplier, &job.BillableUnitPrice, &job.HoldUnitPrice,
 		&job.PricingSnapshotVersion,
 		&billingMode, &exclusiveEventID, &exclusiveGroupID, &exclusiveGrantVersion,
-		&apiKeyRateLimitEnabled,
+		&apiKeyRateLimitEnabled, &apiKeyQuotaEnabled,
 		&job.ExclusiveWithProxy, &job.ExclusiveIdentity,
 		&job.Currency, &holdID,
 		&idempotencyKey, &requestHash, &manifestHash,
@@ -908,6 +910,7 @@ func scanBatchImageJob(row rowScanner) (*service.BatchImageJob, error) {
 	job.ExclusiveGroupID = exclusiveGroupID.Int64
 	job.ExclusiveGrantVersion = exclusiveGrantVersion.Int64
 	job.APIKeyRateLimitEnabled = apiKeyRateLimitEnabled
+	job.APIKeyQuotaEnabled = apiKeyQuotaEnabled
 	job.SessionID = batchImageNullStringPtr(sessionID)
 	job.OutputExpiresAt = batchImageNullTimePtr(outputExpiresAt)
 	job.InputDeletedAt = batchImageNullTimePtr(inputDeletedAt)
