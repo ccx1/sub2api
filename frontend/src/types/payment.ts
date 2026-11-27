@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'bepusdt' | `usdt.${string}` | `usdc.${string}` | 'tron.trx' | 'ethereum.eth' | 'bsc.bnb' | 'ton.gram'
 
 export type OrderType = 'balance' | 'subscription'
 export type SubscriptionRenewalMode = 'restart' | 'extend'
@@ -48,7 +48,16 @@ export interface PaymentConfig {
   stripe_publishable_key: string
 }
 
+export interface MethodFeeRates {
+  fee_rate: number
+  fee_rate_min: number
+  fee_rate_max: number
+}
+
 export interface MethodLimit {
+  fee_rate_min?: number
+  fee_rate_max?: number
+  sub_methods?: Record<string, MethodFeeRates>
   currency?: string
   display_name?: string
   daily_limit: number
@@ -167,6 +176,8 @@ export interface PaymentChannel {
 // ==================== Providers ====================
 
 export interface ProviderInstance {
+  fee_rate?: number | null
+  method_fee_rates?: Record<string, number>
   id: number
   provider_key: string
   name: string
@@ -183,6 +194,7 @@ export interface ProviderInstance {
 // ==================== Request / Response ====================
 
 export interface CreateOrderRequest {
+  payment_subtype?: string
   amount: number
   payment_type: string
   order_type: string
@@ -216,6 +228,7 @@ export interface WechatJSAPIPayload {
 }
 
 export interface CreateOrderResult {
+  payment_subtype?: string
   order_id: number
   amount: number
   pay_url?: string

@@ -11,10 +11,10 @@ import (
 
 func TestBulkPrismSettingsAndTargetEligibility(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
-		repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
-			{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-			{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-		}}
+		repo := newBulkOpenAISettingsRepo(
+			&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+			&Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+		)
 		result, err := (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(t.Context(), &BulkUpdateAccountsInput{AccountIDs: []int64{1, 2}, Extra: map[string]any{
 			PrismBrowserEnabledKey: enabled, PrismBrowserModelsKey: []string{"gpt-6-luna"},
 		}})
@@ -32,7 +32,7 @@ func TestBulkPrismSettingsAndTargetEligibility(t *testing.T) {
 		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
 		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, ParentAccountID: new(int64(1))},
 	} {
-		repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, target}}
+		repo := newBulkOpenAISettingsRepo(&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, target)
 		_, err := (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(t.Context(), &BulkUpdateAccountsInput{AccountIDs: []int64{1, 2}, Extra: map[string]any{PrismBrowserEnabledKey: true}})
 		require.Error(t, err)
 		require.Zero(t, repo.bulkUpdateCalls)
@@ -45,7 +45,9 @@ func TestBulkPrismFilteredTargetsRejectMissingAndIncompatibleAccounts(t *testing
 		if !compatible {
 			account.Type = AccountTypeAPIKey
 		}
-		repo := &accountRepoStubForBulkUpdate{listData: []Account{{ID: 7}}, listResult: &pagination.PaginationResult{Total: 1}, getByIDsAccounts: []*Account{account}}
+		repo := newBulkOpenAISettingsRepo(account)
+		repo.listData = []Account{{ID: 7}}
+		repo.listResult = &pagination.PaginationResult{Total: 1}
 		result, err := (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(t.Context(), &BulkUpdateAccountsInput{
 			Filters: &BulkUpdateAccountFilters{Platform: PlatformOpenAI}, Extra: map[string]any{PrismBrowserEnabledKey: true, PrismBrowserModelsKey: []string{}},
 		})
@@ -58,7 +60,11 @@ func TestBulkPrismFilteredTargetsRejectMissingAndIncompatibleAccounts(t *testing
 			require.Zero(t, repo.bulkUpdateCalls)
 		}
 	}
-	repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}}}
+	repo := newBulkOpenAISettingsRepo(
+		&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+		&Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+	)
+	repo.getByIDsAccounts = repo.getByIDsAccounts[:1]
 	_, err := (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(t.Context(), &BulkUpdateAccountsInput{
 		AccountIDs: []int64{1, 2}, Extra: map[string]any{PrismBrowserEnabledKey: true},
 	})

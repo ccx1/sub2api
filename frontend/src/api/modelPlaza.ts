@@ -15,6 +15,7 @@ export interface PlazaOfficialPricing {
   cache_write_price: number | null
   /** 1h 缓存写入（LiteLLM cache_creation_above_1hr），多数模型缺失。 */
   cache_write_1h_price?: number | null
+  cache_write_12h_price?: number | null
   cache_read_price: number | null
   /** 官方长上下文阶梯（多档模型才有），不受分组开关影响。 */
   intervals?: UserPricingInterval[]
@@ -81,7 +82,20 @@ export interface ModelPlazaGroup {
   models: PlazaModel[]
 }
 
+export interface PlazaCurrencySettings {
+  wallet_currency: 'CNY' | 'USD'
+  wallet_unit_value: number
+  customer_currency: 'CNY' | 'USD'
+  official_currency: 'CNY' | 'USD'
+  official_platform_currencies: Record<string, 'CNY' | 'USD'>
+  official_model_currencies: Record<string, 'CNY' | 'USD'>
+}
+
 export interface ModelPlazaResponse {
+  /** Display reference only: CNY per real USD, independent of wallet credits. */
+  usd_to_cny_rate?: number
+  /** Display-only wallet valuation and currency rules, independent of payments. */
+  currency?: PlazaCurrencySettings
   /** 管理员配置的全局价格说明（Markdown）。 */
   description: string
   groups: ModelPlazaGroup[]

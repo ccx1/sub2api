@@ -246,6 +246,7 @@ func (s *CNProviderBalanceCheckService) collectAccountProbeTargets() []accountPr
 	}{
 		{PlatformCommandCode, (*Account).commandCodeUsageSupported, s.checkCommandCode},
 		{PlatformCline, (*Account).clineAccountAPISupported, s.checkCline},
+		{PlatformMistral, (*Account).mistralUsageSupported, s.checkMistral},
 	} {
 		accounts, err := s.accountRepo.ListByPlatform(context.Background(), p.platform)
 		if err != nil {
@@ -289,6 +290,17 @@ func (s *CNProviderBalanceCheckService) checkCline(ctx context.Context, account 
 		log.Printf("[CNBalance] cline usage account %d error: %s", account.ID, result.Error)
 	}
 	return cnBalanceNoChange
+}
+
+func (s *CNProviderBalanceCheckService) checkMistral(ctx context.Context, account *Account, threshold float64) cnBalanceCheckOutcome {
+	result, err := s.quotaService.QueryUsage(ctx, account.ID)
+	if err != nil || result == nil || !result.Success || result.Balance == nil || !account.Schedulable {
+		return cnBalanceNoChange
+	}
+	if result.Source == mistralQuotaSourcePayg || !mistralWindowsBinding(account.Extra) {
+		threshold = 0
+	}
+	return s.applyBalanceResult(ctx, account, result.Balance, threshold)
 }
 
 // probeQuota 探测单个 coding plan 账号的滚动窗口用量并落 extra 快照。

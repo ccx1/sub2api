@@ -212,7 +212,12 @@ func (h *ScheduledTestHandler) ListPelicanHistory(c *gin.Context) {
 		response.BadRequest(c, "invalid before_id")
 		return
 	}
-	page, err := h.scheduledTestSvc.ListPelicanHistory(c.Request.Context(), beforeID, 100)
+	accountID, err := strconv.ParseInt(c.DefaultQuery("account_id", "0"), 10, 64)
+	if err != nil || accountID < 0 {
+		response.BadRequest(c, "invalid account_id")
+		return
+	}
+	page, err := h.scheduledTestSvc.ListPelicanHistory(c.Request.Context(), beforeID, 100, accountID)
 	if err != nil {
 		response.InternalError(c, "Failed to load pelican history")
 		return

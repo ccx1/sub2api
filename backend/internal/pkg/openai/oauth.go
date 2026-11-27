@@ -48,12 +48,17 @@ const (
 
 // OAuthSession stores OAuth flow state for OpenAI
 type OAuthSession struct {
-	State        string    `json:"state"`
-	CodeVerifier string    `json:"code_verifier"`
-	ClientID     string    `json:"client_id,omitempty"`
-	ProxyURL     string    `json:"proxy_url,omitempty"`
-	RedirectURI  string    `json:"redirect_uri"`
-	CreatedAt    time.Time `json:"created_at"`
+	SIWCAccountID           int64
+	SIWCNonce               string
+	SIWCHostID              string
+	SIWCPreviousGrant       string
+	SIWCExpectedCredentials map[string]any
+	State                   string    `json:"state"`
+	CodeVerifier            string    `json:"code_verifier"`
+	ClientID                string    `json:"client_id,omitempty"`
+	ProxyURL                string    `json:"proxy_url,omitempty"`
+	RedirectURI             string    `json:"redirect_uri"`
+	CreatedAt               time.Time `json:"created_at"`
 }
 
 // SessionStore manages OAuth sessions in memory
@@ -98,6 +103,17 @@ func (s *SessionStore) Get(sessionID string) (*OAuthSession, bool) {
 }
 
 // Delete removes a session
+func (s *SessionStore) Take(id string) (*OAuthSession, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[id]
+	delete(s.sessions, id)
+	if !ok || time.Since(session.CreatedAt) > SessionTTL {
+		return nil, false
+	}
+	return session, true
+}
+
 func (s *SessionStore) Delete(sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

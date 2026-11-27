@@ -40,6 +40,7 @@ func RunOpenAIQuotaResetPostProcess(
 	quota openAIQuotaResetWorkflowQuota,
 	recoverer openAIQuotaResetWorkflowRecoverer,
 	loadAccount func(context.Context, int64) (*Account, error),
+	snapshots ...*OpenAIQuotaResetResult,
 ) OpenAIQuotaResetPostProcessResult {
 	result := OpenAIQuotaResetPostProcessResult{}
 	if recoverer == nil {
@@ -54,7 +55,7 @@ func RunOpenAIQuotaResetPostProcess(
 	result.AccountStateRecovered = true
 
 	if quota != nil {
-		usage, usageErr := quota.QueryUsage(ctx, accountID)
+		usage, usageErr := openAIQuotaPostResetUsage(ctx, accountID, quota, snapshots)
 		switch {
 		case usageErr != nil || usage == nil:
 			slog.Warn("openai_quota_reset_cache_refresh_failed", "account_id", accountID, "error_code", infraerrors.Reason(usageErr))
@@ -83,4 +84,11 @@ func RunOpenAIQuotaResetPostProcess(
 	}
 	result.Account = account
 	return result
+}
+
+func openAIQuotaPostResetUsage(ctx context.Context, accountID int64, quota openAIQuotaResetWorkflowQuota, snapshots []*OpenAIQuotaResetResult) (*OpenAIQuotaUsage, error) {
+	if len(snapshots) > 0 && snapshots[0] != nil && snapshots[0].PostResetQuotaKnown {
+		return snapshots[0].PostResetQuota, nil
+	}
+	return quota.QueryUsage(ctx, accountID)
 }

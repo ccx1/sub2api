@@ -95,7 +95,7 @@ func TestUpstreamBillingProbeGrokAccountPersistsSnapshot(t *testing.T) {
 		},
 	}
 	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
-	upstream := &httpUpstreamRecorder{resp: &http.Response{
+	upstream := &upstreamBillingProbeHTTPStub{billingResponse: &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       upstreamBillingProbeValidBody(),
@@ -108,14 +108,54 @@ func TestUpstreamBillingProbeGrokAccountPersistsSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
 	require.Equal(t, 0.02, snapshot.Data["resolved_rate_multiplier"])
-	require.Equal(t, "https://relay.example/v1/sub2api/billing", upstream.lastReq.URL.String())
-	require.Equal(t, "Bearer sk-grok-relay", upstream.lastReq.Header.Get("Authorization"))
+	requireUpstreamProbeStageCalls(t, upstream, 1, 1)
+	require.NotNil(t, snapshot.Balance)
+	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Balance.Status)
+
+	require.Equal(t, "https://relay.example/v1/sub2api/billing", upstream.billingRequest.URL.String())
+	require.Equal(t, "Bearer sk-grok-relay", upstream.billingRequest.Header.Get("Authorization"))
 	// 非 OpenAI 平台探测使用默认传输画像。
-	require.Equal(t, HTTPUpstreamProfileDefault, HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
+	require.Equal(t, HTTPUpstreamProfileDefault, HTTPUpstreamProfileFromContext(upstream.billingRequest.Context()))
 
 	persisted := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	require.NotNil(t, persisted)
 	require.Equal(t, UpstreamBillingProbeStatusOK, persisted.Status)
+}
+
+func TestUpstreamBillingGroupPreview(t *testing.T) {
+	for _, tt := range []struct {
+		name, platform, accountType string
+		fields                      string
+		want                        BillingGroupInfo
+	}{
+		{
+			name: "group details", platform: PlatformGemini, accountType: AccountTypeAPIKey,
+			fields: `,"group_name":"标准组","group_description":"支持推理模型"`,
+			want:   BillingGroupInfo{Name: "标准组", Description: "支持推理模型"},
+		},
+		{
+			name: "existing relay account", platform: PlatformAntigravity, accountType: AccountTypeUpstream,
+			fields: `,"group_name":"Relay"`, want: BillingGroupInfo{Name: "Relay"},
+		},
+		{name: "older upstream", platform: PlatformOpenAI, accountType: AccountTypeAPIKey},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token"` + tt.fields + `}`)),
+			}}
+			// The create form has no persisted account or probe settings.
+			svc := newUpstreamBillingProbeTestService(nil, upstream, nil)
+			account := &Account{Platform: tt.platform, Type: tt.accountType, Credentials: map[string]any{
+				"api_key": "preview-key", "base_url": "https://relay.example/v1",
+			}}
+			got, err := svc.PreviewGroup(context.Background(), account)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, *got)
+			require.Equal(t, "https://relay.example/v1/sub2api/billing?include=group", upstream.lastReq.URL.String())
+			require.Equal(t, "Bearer preview-key", upstream.lastReq.Header.Get("Authorization"))
+		})
+	}
 }
 
 // 非 OpenAI 平台没有自定义 base_url 时，上游是各自官方 API，必无
@@ -247,7 +287,7 @@ func TestUpstreamBillingProbeOpenAIDefaultBaseURLPreserved(t *testing.T) {
 		Credentials: map[string]any{"api_key": "sk-openai"},
 	}
 	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
-	upstream := &httpUpstreamRecorder{resp: &http.Response{
+	upstream := &upstreamBillingProbeHTTPStub{billingResponse: &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       upstreamBillingProbeValidBody(),
@@ -256,8 +296,9 @@ func TestUpstreamBillingProbeOpenAIDefaultBaseURLPreserved(t *testing.T) {
 
 	_, err := svc.ProbeAccount(context.Background(), account.ID)
 	require.NoError(t, err)
-	require.Equal(t, "https://api.openai.com/v1/sub2api/billing", upstream.lastReq.URL.String())
-	require.Equal(t, HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
+	requireUpstreamProbeStageCalls(t, upstream, 1, 0)
+	require.Equal(t, "https://api.openai.com/v1/sub2api/billing", upstream.billingRequest.URL.String())
+	require.Equal(t, HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileFromContext(upstream.billingRequest.Context()))
 }
 
 func TestUpstreamBillingProbeSetAccountEnabledAcceptsGrokAPIKey(t *testing.T) {

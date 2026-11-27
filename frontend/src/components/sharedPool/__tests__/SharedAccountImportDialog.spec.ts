@@ -28,12 +28,25 @@ async function choose(wrapper: ReturnType<typeof render>, files: File[]) {
 }
 
 describe('shared account import', () => {
-  it('passes VM defaults for shared or exclusive imports with local execution cleared', async () => {
-    const wrapper = render({ exclusive: true, enabled: false, concurrency: 1, protection_enabled: true, excel_bps_enabled: true })
-    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+  it('passes an explicit OpenAI RPM default and preserves zero', async () => {
+    const wrapper = render()
+    await wrapper.get('textarea').setValue('{}')
+    await wrapper.get('[data-testid="openai-rpm-limit"]').setValue('0')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(importAccounts.mock.lastCall?.[0].defaults.openai_rpm_limit).toBe(0)
+    wrapper.unmount()
+  })
+  it('uses platform VM import rules and drops stale user execution overrides', async () => {
+    const wrapper = render({ exclusive: true, enabled: false, concurrency: 1, protection_enabled: true, excel_bps_enabled: true,
+      execution_mode: 'local', vm2api_connection_id: 'user-choice' })
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms],
+      import_defaults: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: true, codex_ticket_enabled: true, excel_bps_enabled: true, excel_bps_options: {} } } })
+    expect(wrapper.findComponent(AccountExecutionSettings).exists()).toBe(false)
     await wrapper.get('textarea').setValue('{}')
     await wrapper.get('form').trigger('submit'); await flushPromises()
-    expect(importAccounts).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining({ exclusive: true, execution_mode: 'vm2api', vm2api_connection_id: 'conn', codex_ticket_enabled: false, excel_bps_enabled: false, protection_enabled: false, proxy_url: '' }) }), expect.any(String))
+    expect(importAccounts).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining({ exclusive: true, excel_bps_enabled: true, protection_enabled: true, proxy_url: '' }) }), expect.any(String))
+    expect(importAccounts.mock.lastCall?.[0].defaults).not.toHaveProperty('execution_mode')
+    expect(importAccounts.mock.lastCall?.[0].defaults).not.toHaveProperty('vm2api_connection_id')
     wrapper.unmount()
   })
   it('passes an explicit timezone default and rejects invalid timezone input', async () => {

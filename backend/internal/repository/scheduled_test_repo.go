@@ -67,7 +67,7 @@ func (r *scheduledTestPlanRepository) Update(ctx context.Context, plan *service.
 	row := r.db.QueryRowContext(ctx, `
 		UPDATE scheduled_test_plans
 		SET model_id = $2, cron_expression = $3, enabled = $4, max_results = $5, auto_recover = $6, next_run_at = $7, updated_at = NOW(), pelican_config = $8
-		WHERE id = $1
+		WHERE id = $1 AND COALESCE(pelican_config->'quality'->>'action','') <> 'openai_two_fa_admission'
 		RETURNING id, account_id, model_id, cron_expression, enabled, max_results, auto_recover, last_run_at, next_run_at, created_at, updated_at, pelican_config, running_until
 	`, plan.ID, plan.ModelID, plan.CronExpression, plan.Enabled, plan.MaxResults, plan.AutoRecover, plan.NextRunAt, marshalPelicanConfig(plan.PelicanConfig))
 	return scanPlan(row)
@@ -270,7 +270,9 @@ func (r *scheduledTestPlanRepository) ClaimPelican(ctx context.Context, plan *se
 }
 
 func (r *scheduledTestPlanRepository) FinishPelican(ctx context.Context, id int64, until, finished time.Time) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE scheduled_test_plans SET running_until = NULL, last_run_at = $3
+	_, err := r.db.ExecContext(ctx, `UPDATE scheduled_test_plans SET running_until = NULL, last_run_at = $3,
+ next_run_at=CASE WHEN pelican_config->'quality'->>'action'='openai_two_fa_admission'
+ THEN $3::timestamptz+make_interval(secs => (pelican_config->'quality'->'admission'->>'wait_seconds')::int) ELSE next_run_at END
  WHERE id = $1 AND running_until = $2`, id, until, finished)
 	return err
 }
@@ -312,14 +314,28 @@ func (r *scheduledTestResultRepository) GetResult(ctx context.Context, planID, r
 // ListPelicanHistory lists every retained output, including failures and paused plans.
 // Cursor pagination is independent of account-table filters or pages. Bodies are lazy-loaded.
 func (r *scheduledTestResultRepository) ListPelicanHistory(ctx context.Context, beforeID int64, limit int) ([]*service.PelicanHistoryResult, error) {
+	return r.listPelicanHistory(ctx, beforeID, limit, 0)
+}
+
+func (r *scheduledTestResultRepository) ListPelicanHistoryForAccount(ctx context.Context, beforeID int64, limit int, accountID int64) ([]*service.PelicanHistoryResult, error) {
+	return r.listPelicanHistory(ctx, beforeID, limit, accountID)
+}
+
+func (r *scheduledTestResultRepository) listPelicanHistory(ctx context.Context, beforeID int64, limit int, accountID int64) ([]*service.PelicanHistoryResult, error) {
+	filter := ""
+	args := []any{beforeID, limit}
+	if accountID > 0 {
+		filter = " AND p.account_id=$3"
+		args = append(args, accountID)
+	}
 	rows, err := r.db.QueryContext(ctx, `SELECT r.id, r.plan_id, r.status, r.error_message,
  r.latency_ms, r.started_at, r.finished_at, r.created_at, r.pelican_config, a.id, a.name
  FROM scheduled_test_results r
  JOIN scheduled_test_plans p ON p.id = r.plan_id
  JOIN accounts a ON a.id = p.account_id
  WHERE p.pelican_config IS NOT NULL AND p.pelican_config->'quality' IS NULL AND a.deleted_at IS NULL
- AND ($1::bigint = 0 OR r.id < $1)
- ORDER BY r.id DESC LIMIT $2`, beforeID, limit)
+ AND ($1::bigint = 0 OR r.id < $1)`+filter+`
+ ORDER BY r.id DESC LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -46,6 +46,7 @@ export type SchedulingThresholdPlatformType =
   | "openai"
   | "anthropic"
   | "grok"
+    | "mistral"
   | "kimi"
   | "zhipu"
   | "minimax"
@@ -60,6 +61,7 @@ export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] =
   "openai",
   "anthropic",
   "grok",
+    "mistral",
   "kimi",
   "zhipu",
   "minimax",
@@ -696,6 +698,7 @@ export interface SystemSettings {
   cyber_session_block_enabled: boolean;
   cyber_session_block_ttl_seconds: number;
   cyber_session_identity_strict_enabled: boolean;
+  cyber_session_transcript_fallback_enabled: boolean;
 
   payment_min_amount: number;
   payment_max_amount: number;
@@ -788,6 +791,8 @@ export interface SystemSettings {
   model_plaza_enabled: boolean;
   model_plaza_require_auth: boolean;
   model_plaza_description: string;
+  model_plaza_usd_to_cny_rate: number;
+  model_plaza_currency: import('@/api/modelPlaza').PlazaCurrencySettings;
   plugin_management_enabled: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1059,6 +1064,7 @@ export interface UpdateSettingsRequest {
   cyber_session_block_enabled?: boolean;
   cyber_session_block_ttl_seconds?: number;
   cyber_session_identity_strict_enabled?: boolean;
+  cyber_session_transcript_fallback_enabled?: boolean;
 
   payment_min_amount?: number;
   payment_max_amount?: number;
@@ -1139,6 +1145,8 @@ export interface UpdateSettingsRequest {
   model_plaza_enabled?: boolean;
   model_plaza_require_auth?: boolean;
   model_plaza_description?: string;
+  model_plaza_usd_to_cny_rate?: number;
+  model_plaza_currency?: import('@/api/modelPlaza').PlazaCurrencySettings;
   plugin_management_enabled?: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1455,6 +1463,35 @@ export interface PanelRateLimitSettings {
   public_ip_rpm: number;
 }
 
+/** Exact registration email blacklist (matched by inbox identity). */
+export interface RegistrationEmailBlacklist {
+  emails: string[];
+  max: number;
+}
+
+export interface UpdateRegistrationEmailBlacklistResponse extends RegistrationEmailBlacklist {
+  /** Entries not present in the previously saved list. */
+  added: string[];
+}
+
+export async function getRegistrationEmailBlacklist(): Promise<RegistrationEmailBlacklist> {
+  const { data } = await apiClient.get<RegistrationEmailBlacklist>(
+    "/admin/settings/registration-email-blacklist",
+  );
+  return data;
+}
+
+/** Replace the whole exact email blacklist; an empty array clears it. */
+export async function updateRegistrationEmailBlacklist(
+  emails: string[],
+): Promise<UpdateRegistrationEmailBlacklistResponse> {
+  const { data } = await apiClient.put<UpdateRegistrationEmailBlacklistResponse>(
+    "/admin/settings/registration-email-blacklist",
+    { emails },
+  );
+  return data;
+}
+
 export async function getPanelRateLimitSettings(): Promise<PanelRateLimitSettings> {
   const { data } = await apiClient.get<PanelRateLimitSettings>(
     "/admin/settings/panel-rate-limit",
@@ -1625,7 +1662,7 @@ export async function updateBetaPolicySettings(
 // --- Web Search Emulation Config ---
 
 export interface WebSearchProviderConfig {
-  type: "brave" | "tavily";
+  type: "brave" | "tavily" | "exa";
   api_key: string;
   api_key_configured: boolean;
   quota_limit: number | null;
@@ -1699,6 +1736,8 @@ export const settingsAPI = {
   updateOverloadCooldownSettings,
   getRateLimit429CooldownSettings,
   updateRateLimit429CooldownSettings,
+  getRegistrationEmailBlacklist,
+  updateRegistrationEmailBlacklist,
   getPanelRateLimitSettings,
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,

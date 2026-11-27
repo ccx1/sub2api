@@ -23,10 +23,26 @@ function render(busy = false) {
 }
 
 describe('shared account card controls', () => {
+  it('shows generic hosting status without execution details or raw errors', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api', vm2api: { observed_state: 'pending' } } })
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingPending')
+    await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api',
+      vm2api: { observed_state: 'retrying', sync_status: 'retrying', last_error: '管理接口限流' } } })
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingSyncing')
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).not.toContain('vm2api.')
+    expect(wrapper.text()).not.toContain('管理接口限流')
+    await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api',
+      vm2api: { observed_state: 'ready', sync_status: 'ok', last_error: '管理接口限流' } } })
+    expect(wrapper.find('[data-testid="shared-vm-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingReady')
+    wrapper.unmount()
+  })
   it('shows VM state and retains owner usage while removing local protection and ticket controls', async () => {
     const wrapper = render()
     await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api', vm2api_connection_id: 'conn', vm2api_vm_id: 'slot', vm2api_state: 'ready' } })
-    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('ready')
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingReady')
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).not.toContain('vm-7')
     expect(wrapper.getComponent(SharedAccountUsage).props('account')).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
     expect(wrapper.findComponent(Toggle).exists()).toBe(false)
     expect(wrapper.find('[data-test="ticket-state"]').exists()).toBe(false)
@@ -46,11 +62,16 @@ describe('shared account card controls', () => {
     await wrapper.setProps({ exclusiveEnabled: true, account: { ...account, enabled: false, dispatch_consent: false, exclusive: { selected: true, active: true, with_proxy: true, borrow_ready: false, quality_status: 'failed', group_id: 9 } } })
     expect(wrapper.text()).toContain('sharedPool.exclusive.active')
     expect(wrapper.text()).toContain('sharedPool.exclusive.ownerAccess')
-    expect(wrapper.text()).toContain('sharedPool.exclusive.borrowNotReady')
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.borrowNotReady')
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.qualityStates')
+    expect(wrapper.text()).not.toContain('sharedPool.exclusive.qualityHint')
     expect(wrapper.find('a[href="/keys"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="authorize-dispatch"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="switch-exclusive"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="account-settlement"]').exists()).toBe(false)
+    await wrapper.setProps({ admin: true })
+    expect(wrapper.text()).toContain('sharedPool.exclusive.borrowNotReady')
+    wrapper.unmount()
   })
   it('hides assigned group names and assignment wording from the owner while preserving administrator access', async () => {
     const wrapper = render()

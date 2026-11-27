@@ -184,6 +184,8 @@
       </template>
       <template #table>
         <AccountBulkActionsBar
+          :can-export2fa="authStore.isAdmin"
+          @export-2fa="export2faIds = [...selIds]"
           :selected-ids="selIds"
           :total-results="pagination.total"
           :selecting-all="selectingAllResults"
@@ -199,12 +201,12 @@
           @select-all-results="handleSelectAllResults"
           @toggle-schedulable="handleBulkToggleSchedulable"
         />
-        <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="loading && accounts.length > 0">
         <DataTable
           ref="dataTableRef"
           :columns="cols"
           :data="accounts"
-          :loading="loading"
+          :loading="loading && accounts.length === 0"
           row-key="id"
           :server-side-sort="true"
           @sort="handleSort"
@@ -232,25 +234,40 @@
           </template>
           <template #cell-name="{ row, value }">
             <div class="flex flex-col">
-              <HelpTooltip
-                v-if="accountHomepageUrl(row)"
-                :content="accountHomepageUrl(row)"
-                width-class="w-max max-w-sm break-all"
-                class="-ml-1 self-start"
-              >
-                <template #trigger>
-                  <a
-                    :href="accountHomepageUrl(row)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
-                  >
-                    {{ value }}
-                  </a>
-                </template>
-              </HelpTooltip>
-              <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
-              <span v-if="row.extra?.shared_pool_owner_id" class="text-xs text-cyan-600 dark:text-cyan-400">{{ t('sharedPool.sharedBadge') }} · {{ t('sharedPool.owner') }} #{{ row.extra.shared_pool_owner_id }}</span>
+              <div class="flex items-center gap-1">
+                <HelpTooltip
+                  v-if="accountHomepageUrl(row)"
+                  :content="accountHomepageUrl(row)"
+                  width-class="w-max max-w-sm break-all"
+                  class="-ml-1 self-start"
+                >
+                  <template #trigger>
+                    <a
+                      :href="accountHomepageUrl(row)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
+                    >
+                      {{ value }}
+                    </a>
+                  </template>
+                </HelpTooltip>
+                <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <button
+                  v-if="!authStore.isObserver && row.extra?.execution_mode !== 'vm2api' && (row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream'))"
+                  type="button"
+                  class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+                  :title="t('admin.accounts.upstreamBilling.saveGroup')"
+                  :aria-label="t('admin.accounts.upstreamBilling.saveGroup')"
+                  :disabled="syncingUpstreamGroup.has(row.id)"
+                  @click.stop="syncUpstreamGroup(row)"
+                >
+                  <Icon name="refresh" size="xs" :class="{ 'animate-spin': syncingUpstreamGroup.has(row.id) }" />
+                </button>
+              </div>
+              <span v-if="getAccountSource(row.extra) === 'exclusive'" class="text-xs text-purple-600 dark:text-purple-400">{{ t('sharedPool.exclusiveBadge') }}</span>
+              <span v-else-if="getAccountSource(row.extra) === 'shared'" class="text-xs text-cyan-600 dark:text-cyan-400">{{ t('sharedPool.sharedBadge') }} · {{ t('sharedPool.owner') }} #{{ row.extra?.shared_pool_owner_id }}</span>
+              <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t('sharedPool.platformBadge') }}</span>
               <span
                 v-if="accountDisplayEmail(row)"
                 class="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]"
@@ -303,9 +320,11 @@
             <div class="flex flex-col items-start gap-1.5">
               <AccountStatusIndicator :account="row" @show-temp-unsched="handleShowTempUnsched" />
               <DailyCooldownBadge :value="row.extra?.daily_cooldown" :now="upstreamBillingNow" />
+              <TwoFAAdmissionStatus :value="row.extra?.openai_two_fa_admission" />
             </div>
           </template>
           <template #cell-schedulable="{ row }">
+            <SchedulableTimerControl v-if="authStore.isAdmin" :account-id="row.id" :refresh-key="timerRefreshKey" @executed="handleTimerExecuted" />
             <button @click="handleToggleSchedulable(row)" :disabled="togglingSchedulable === row.id" class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus:ring-offset-dark-800" :class="[row.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-200 hover:bg-gray-300 dark:bg-dark-600 dark:hover:bg-dark-500']" :title="row.schedulable ? t('admin.accounts.schedulableEnabled') : t('admin.accounts.schedulableDisabled')">
               <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out" :class="[row.schedulable ? 'translate-x-4' : 'translate-x-0']" />
             </button>
@@ -554,7 +573,13 @@
       @updated="handleBulkUpdated"
     />
     <TempUnschedStatusModal :show="showTempUnsched" :account="tempUnschedAcc" @close="showTempUnsched = false" @reset="handleTempUnschedReset" />
-    <ConfirmDialog :show="showDeleteDialog" :title="t('admin.accounts.deleteAccount')" :message="t('admin.accounts.deleteConfirm', { name: deletingAcc?.name })" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')" :danger="true" @confirm="confirmDelete" @cancel="showDeleteDialog = false" />
+    <DeleteAccountDialog
+      :show="showDeleteDialog"
+      :message="deletingAcc ? t('admin.accounts.deleteConfirm', { name: deletingAcc.name }) : t('admin.accounts.bulkActions.confirmDelete', { count: deletingAccountIds.length })"
+      :loading="deletingAccounts"
+      @confirm="confirmDelete"
+      @cancel="closeDeleteDialog"
+    />
     <ConfirmDialog :show="showCreateShadowDialog" :title="t('admin.accounts.createSparkShadow')" :message="t('admin.accounts.createSparkShadowConfirm', { name: creatingShadowAcc?.name })" @confirm="confirmCreateSparkShadow" @cancel="showCreateShadowDialog = false" />
     <ConfirmDialog :show="showExportDataDialog" :title="t('admin.accounts.dataExport')" :message="t('admin.accounts.dataExportConfirmMessage')" :confirm-text="t('admin.accounts.dataExportConfirm')" :cancel-text="t('common.cancel')" @confirm="handleExportData" @cancel="showExportDataDialog = false">
       <label v-if="authStore.isAdmin" class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -564,6 +589,7 @@
     </ConfirmDialog>
     <ErrorPassthroughRulesModal v-if="authStore.isAdmin" :show="showErrorPassthrough" @close="showErrorPassthrough = false" />
     <TLSFingerprintProfilesModal v-if="authStore.isAdmin" :show="showTLSFingerprintProfiles" @close="showTLSFingerprintProfiles = false" />
+    <BulkExport2FADialog v-if="authStore.isAdmin && export2faIds.length" :account-ids="export2faIds" @close="export2faIds = []" />
     <TotpStepUpDialog :controller="accountExportStepUp" />
   </AppLayout>
 </template>
@@ -575,6 +601,8 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
+import type { AccountProxyCleanupResult } from '@/api/admin/accounts'
+import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useSwipeSelect, type SwipeSelectVirtualContext } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
@@ -590,6 +618,8 @@ import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrs
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
+import DeleteAccountDialog from '@/components/admin/account/DeleteAccountDialog.vue'
+import BulkExport2FADialog from '@/components/admin/account/BulkExport2FADialog.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import AccountImportSettingsModal from '@/components/admin/account/AccountImportSettingsModal.vue'
@@ -609,6 +639,8 @@ import DailyCooldownBadge from '@/components/account/DailyCooldownBadge.vue'
 import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
 import AccountGroupsCell from '@/components/account/AccountGroupsCell.vue'
+import SchedulableTimerControl from '@/components/account/SchedulableTimerControl.vue'
+import TwoFAAdmissionStatus from '@/components/account/TwoFAAdmissionStatus.vue'
 import AccountCapacityCell from '@/components/account/AccountCapacityCell.vue'
 import ProtectionToggle from '@/components/account/ProtectionToggle.vue'
 import ExcelBPS403Badge from '@/components/account/ExcelBPS403Badge.vue'
@@ -617,12 +649,13 @@ import NewAPIUpstreamConfigDialog from '@/components/account/NewAPIUpstreamConfi
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import AccountCPSCell from '@/components/account/AccountCPSCell.vue'
 import { supportsOpenAICPS, type OpenAICPSPatch } from '@/utils/openaiCPS'
+import { supportsOpenAIRPM } from '@/utils/openaiRPM'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
-import { buildGrokUsageRefreshKey, buildOpenAIUsageRefreshKey } from '@/utils/accountUsageRefresh'
+import { buildGrokUsageRefreshKey, buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { proxyExpiryBadgeClass, proxyExpiryLabelKey } from '@/utils/proxyExpiry'
 import { normalizeRandomProxyPoolIds, normalizeRandomProxyGroupId, randomProxyAddress } from '@/utils/randomProxy'
@@ -631,6 +664,7 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import { sanitizeUrl } from '@/utils/url'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 import { formatMultiplier } from '@/utils/formatters'
+import { getAccountSource } from '@/utils/accountSource'
 import type { Account, AccountListItem, AccountPlatform, AccountSchedulerGroupScore, AccountType, AccountUsageInfo, Proxy as AccountProxy, ProxyGroup, AdminGroup, WindowStats, ClaudeModel, UpstreamBillingProbeSnapshot } from '@/types'
 
 const { t } = useI18n()
@@ -707,6 +741,7 @@ const dataTableRef = ref<InstanceType<typeof DataTable> | null>(null)
 type AccountBulkEditTarget =
   | {
       mode: 'selected'
+      previewCount?: number
       accountIds: number[]
       selectedPlatforms: AccountPlatform[]
       selectedTypes: AccountType[]
@@ -714,6 +749,8 @@ type AccountBulkEditTarget =
       selectedExcelBPSEligible: boolean
       selectedPrismEligible: boolean
       selectedCPSEligible: boolean
+      selectedOpenAIRPMEligible: boolean
+      selectedUpstreamGroupSyncEligible: boolean
     }
   | {
       mode: 'filtered'
@@ -734,6 +771,8 @@ type AccountBulkEditTarget =
       selectedExcelBPSEligible: boolean
       selectedPrismEligible: boolean
       selectedCPSEligible: boolean
+      selectedOpenAIRPMEligible: boolean
+      selectedUpstreamGroupSyncEligible: boolean
     }
 const selPlatforms = computed<AccountPlatform[]>(() => {
   const platforms = new Set(
@@ -761,6 +800,7 @@ const showSync = ref(false)
 const showImportData = ref(false)
 const showImportSettings = ref(false)
 const showExportDataDialog = ref(false)
+const export2faIds = ref<number[]>([])
 const includeProxyOnExport = ref(true)
 const showBulkEdit = ref(false)
 watch([showCreate, showEdit, showBulkEdit], async (opened) => {
@@ -770,6 +810,8 @@ watch([showCreate, showEdit, showBulkEdit], async (opened) => {
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
 const showDeleteDialog = ref(false)
+const deletingAccounts = ref(false)
+const deletingAccountIds = ref<number[]>([])
 const showCreateShadowDialog = ref(false)
 const showReAuth = ref(false)
 const showTest = ref(false)
@@ -802,6 +844,7 @@ const updatingCPS = ref(new Set<number>())
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
+const syncingUpstreamGroup = reactive(new Set<number>())
 const upstreamBillingProbeGloballyEnabled = ref<boolean | undefined>(undefined)
 const upstreamBillingNow = ref(Date.now())
 const upstreamBillingRateETag = ref<string | null>(null)
@@ -832,6 +875,31 @@ const HIDDEN_COLUMNS_KEY = 'account-hidden-columns'
 // One-time migration: hide scheduler score for existing admins too, because showing it opt-ins to heavy backend scoring.
 const HIDDEN_COLUMNS_VERSION_KEY = 'account-hidden-columns-version'
 const HIDDEN_COLUMNS_CURRENT_VERSION = 'scheduler-score-hidden-by-default'
+
+// Account filter settings
+const ACCOUNT_FILTER_STORAGE_KEY = 'account-filter-values'
+type AccountFilterValues = {
+  platform: string
+  status: string
+}
+const loadInitialAccountFilterValues = (): AccountFilterValues => {
+  const fallback: AccountFilterValues = { platform: '', status: '' }
+  try {
+    const raw = localStorage.getItem(ACCOUNT_FILTER_STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return fallback
+    const values = parsed as Record<string, unknown>
+    return {
+      platform: typeof values.platform === 'string' && CONCRETE_PLATFORM_OPTIONS.some(option => option.value === values.platform)
+        ? values.platform : '',
+      status: typeof values.status === 'string' && ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable'].includes(values.status)
+        ? values.status : ''
+    }
+  } catch {
+    return fallback
+  }
+}
 
 // Sorting settings
 const ACCOUNT_SORT_STORAGE_KEY = 'account-table-sort'
@@ -901,7 +969,7 @@ const usageBatchByAccountId = ref<Record<string, AccountUsageInfo | null>>({})
 const usageBatchErrorByAccountId = ref<Record<string, string | null>>({})
 const usageBatchLoadingByAccountId = ref<Record<string, boolean>>({})
 const usageBatchRequestTokenByAccountId = ref<Record<string, number>>({})
-const usageBatchCache = new Map<number, { data: AccountUsageInfo; ts: number }>()
+const usageBatchCache = new Map<number, { data: AccountUsageInfo; ts: number; refreshKey: string }>()
 const USAGE_BATCH_CACHE_TTL = 5 * 60 * 1000
 const pendingUsageBatchIds = new Set<number>()
 let usageBatchFlushTimer: ReturnType<typeof setTimeout> | null = null
@@ -990,6 +1058,7 @@ const flushQueuedUsageBatch = async () => {
   usageBatchFlushTimer = null
   const accountIDs = Array.from(pendingUsageBatchIds)
   const force = queuedUsageBatchForce
+  const refreshKeys = new Map(accounts.value.map(account => [account.id, buildAccountUsageRefreshKey(account)]))
   pendingUsageBatchIds.clear()
   queuedUsageBatchForce = false
 
@@ -1020,7 +1089,7 @@ const flushQueuedUsageBatch = async () => {
       nextErrors[key] = errorMap[key] ?? null
       nextLoading[key] = false
       if (usage) {
-        usageBatchCache.set(accountID, { data: usage, ts: now })
+        usageBatchCache.set(accountID, { data: usage, ts: now, refreshKey: refreshKeys.get(accountID) ?? '' })
       } else {
         usageBatchCache.delete(accountID)
       }
@@ -1058,7 +1127,7 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
     usageBatchCache.delete(cacheKey)
   } else {
     const cached = usageBatchCache.get(cacheKey)
-    if (cached && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
+    if (cached && cached.refreshKey === buildAccountUsageRefreshKey(account) && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
       setUsageBatchState(cacheKey, cached.data, null)
       setUsageBatchLoading(cacheKey, false)
       return
@@ -1300,9 +1369,8 @@ const {
   fetchFn: adminAPI.accounts.list,
   initialParams: {
     shared: 'all',
-    platform: '',
+    ...loadInitialAccountFilterValues(),
     type: '',
-    status: '',
     privacy_mode: '',
     group: '',
     search: '',
@@ -1523,7 +1591,19 @@ const refreshUpstreamBillingRates = async (force = false) => {
 
 useIntervalFn(() => { void refreshUpstreamBillingRates() }, 5 * 60_000, { immediate: false })
 
+const saveAccountFilterValues = () => {
+  try {
+    localStorage.setItem(ACCOUNT_FILTER_STORAGE_KEY, JSON.stringify({
+      platform: params.platform,
+      status: params.status
+    }))
+  } catch {
+    // Filtering must remain available when browser storage is unavailable.
+  }
+}
+
 const debouncedReload = () => {
+  saveAccountFilterValues()
   clearSelection()
   syncAccountListDerivedParams()
   hasPendingListSync.value = false
@@ -1637,7 +1717,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.overload_until !== next.overload_until ||
     current.temp_unschedulable_until !== next.temp_unschedulable_until ||
     JSON.stringify(current.codex_turn_tickets ?? []) !== JSON.stringify(next.codex_turn_tickets ?? []) ||
-    buildOpenAIUsageRefreshKey(current) !== buildOpenAIUsageRefreshKey(next) ||
+    buildAccountUsageRefreshKey(current) !== buildAccountUsageRefreshKey(next) ||
     buildGrokUsageRefreshKey(current) !== buildGrokUsageRefreshKey(next)
   )
 }
@@ -2117,11 +2197,16 @@ const toggleSelectAllVisible = (event: Event) => {
   selectionRequestVersion.value++
   toggleVisible(target.checked)
 }
-const handleBulkDelete = async () => {
-  const accountIds = [...selIds.value]
-  if (!confirm(t('admin.accounts.bulkActions.confirmDelete', { count: accountIds.length }))) return
+const handleBulkDelete = () => {
+  if (deletingAccounts.value || selIds.value.length === 0) return
+  deletingAcc.value = null
+  deletingAccountIds.value = [...selIds.value]
+  showDeleteDialog.value = true
+}
+const confirmBulkDelete = async (deleteProxy: boolean) => {
+  const accountIds = [...deletingAccountIds.value]
   try {
-    const result = await adminAPI.accounts.batchDelete(accountIds)
+    const result = await adminAPI.accounts.batchDelete(accountIds, deleteProxy)
     if (result.failed > 0) {
       appStore.showError(t('admin.accounts.bulkActions.partialSuccess', {
         success: result.success,
@@ -2132,6 +2217,9 @@ const handleBulkDelete = async () => {
       appStore.showSuccess(t('admin.accounts.bulkActions.deleteSuccess', { count: result.success }))
       clearSelection()
     }
+    showDeleteDialog.value = false
+    deletingAccountIds.value = []
+    reportDeletedProxies(result.proxy_cleanup)
     await reload()
   } catch (error) {
     console.error('Failed to bulk delete accounts:', error)
@@ -2272,10 +2360,20 @@ const normalizeBulkSchedulableResult = (
     hasCounts: hasExplicitCounts
   }
 }
+const timerRefreshKey = ref(0)
+let timerListRefresh: ReturnType<typeof setTimeout> | undefined
+const handleTimerExecuted = () => {
+  if (timerListRefresh !== undefined) return
+  timerListRefresh = setTimeout(() => {
+    timerListRefresh = undefined
+    void load({ refreshTodayStats: false })
+  }, 150)
+}
 const handleBulkToggleSchedulable = async (schedulable: boolean) => {
   const accountIds = [...selIds.value]
   try {
     const result = await adminAPI.accounts.bulkUpdate(accountIds, { schedulable })
+    timerRefreshKey.value++
     const { successIds, failedIds, successCount, failedCount, hasIds, hasCounts } = normalizeBulkSchedulableResult(result, accountIds)
     if (!hasIds && !hasCounts) {
       appStore.showError(t('admin.accounts.bulkSchedulableResultUnknown'))
@@ -2373,7 +2471,11 @@ const collectSelectionMetadata = (rows: Account[]) => {
     account.platform === 'openai' && account.type === 'oauth' && account.parent_account_id == null
   )
   const selectedCPSEligible = rows.length > 0 && rows.every(supportsOpenAICPS)
-  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedPrismEligible, selectedCPSEligible }
+  const selectedOpenAIRPMEligible = rows.length > 0 && rows.every(account => supportsOpenAIRPM(account.platform, account.type, account.extra, account.parent_account_id != null))
+  const selectedUpstreamGroupSyncEligible = rows.length > 0 && rows.every(account =>
+    account.type === 'apikey' && account.extra?.execution_mode !== 'vm2api'
+  )
+  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedPrismEligible, selectedCPSEligible, selectedOpenAIRPMEligible, selectedUpstreamGroupSyncEligible }
 }
 
 const selectionMetadataLoading = ref(false)
@@ -2437,6 +2539,7 @@ const openBulkEditSelected = async () => {
 }
 
 const openBulkEditFiltered = async () => {
+  if (selIds.value.length > 0) { await openBulkEditSelected(); return }
   if (selectionMetadataLoading.value) return
   const requestVersion = ++bulkMetadataRequest
   selectionMetadataLoading.value = true
@@ -2452,7 +2555,7 @@ const openBulkEditFiltered = async () => {
     if (requestVersion !== bulkMetadataRequest || ids.length === 0) return
     const rows = await loadAccountsForMetadata(ids, summaryRows)
     if (requestVersion !== bulkMetadataRequest) return
-    bulkEditTarget.value = { mode: 'filtered', filters, previewCount: ids.length, ...collectSelectionMetadata(rows) }
+    bulkEditTarget.value = { mode: 'selected', accountIds: ids, previewCount: ids.length, ...collectSelectionMetadata(rows) }
     showBulkEdit.value = true
   } catch (error) {
     if (requestVersion === bulkMetadataRequest) appStore.showError(extractApiErrorMessage(error, t('common.error')))
@@ -2517,8 +2620,7 @@ const buildAccountQueryFilters = () => ({
 })
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
-  if (filters.shared === 'shared' && !account.extra?.shared_pool_owner_id) return false
-  if (filters.shared === 'platform' && account.extra?.shared_pool_owner_id) return false
+  if (filters.shared !== 'all' && getAccountSource(account.extra) !== filters.shared) return false
   if (filters.platform && account.platform !== filters.platform) return false
   if (filters.type && account.type !== filters.type) return false
   if (filters.status) {
@@ -2570,6 +2672,10 @@ const accountMatchesCurrentFilters = (account: Account) => {
 }
 const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Account => ({
   ...updatedAccount,
+  // 额度重置等接口可能只返回账号详情，缺失的打票运行态继续沿用当前行。
+  codex_ticket_global_enabled: updatedAccount.codex_ticket_global_enabled ?? oldAccount.codex_ticket_global_enabled,
+  codex_ticket_enabled: updatedAccount.codex_ticket_enabled ?? oldAccount.codex_ticket_enabled,
+  codex_turn_tickets: updatedAccount.codex_turn_tickets ?? oldAccount.codex_turn_tickets,
   current_concurrency: updatedAccount.current_concurrency ?? oldAccount.current_concurrency,
   current_window_cost: updatedAccount.current_window_cost ?? oldAccount.current_window_cost,
   active_sessions: updatedAccount.active_sessions ?? oldAccount.active_sessions
@@ -2644,6 +2750,27 @@ const handleProbeUpstreamBilling = async (account: Account) => {
 const handleAccountUpdated = (updatedAccount: Account) => {
   patchAccountInList(updatedAccount)
   enterAutoRefreshSilentWindow()
+}
+const syncUpstreamGroup = async (account: AccountListItem) => {
+  if (syncingUpstreamGroup.has(account.id)) return
+  syncingUpstreamGroup.add(account.id)
+  try {
+    const fields = await adminAPI.accounts.previewUpstreamGroup({ account_id: account.id })
+    if (!fields.name && !fields.notes) {
+      appStore.showInfo(t('admin.accounts.upstreamBilling.groupUnavailable'))
+      return
+    }
+    if (fields.name === account.name) delete fields.name
+    if (fields.notes === account.notes) delete fields.notes
+    if (fields.name || fields.notes) {
+      handleAccountUpdated(await adminAPI.accounts.update(account.id, fields))
+    }
+    appStore.showSuccess(t('admin.accounts.upstreamBilling.groupSynced'))
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.upstreamBilling.groupFailed')))
+  } finally {
+    syncingUpstreamGroup.delete(account.id)
+  }
 }
 const formatExportTimestamp = () => {
   const now = new Date()
@@ -2786,7 +2913,16 @@ const handleDuplicateAccount = async (a: Account) => {
     duplicatingAccountIDs.delete(a.id)
   }
 }
+const lastManualRefreshAt = new Map<number, number>()
+const MANUAL_REFRESH_WARN_INTERVAL_MS = 60_000
+
 const handleRefresh = async (a: Account) => {
+  // 只提醒不阻拦：短时间内反复手动刷新可能与后台自动刷新竞争同一份轮换令牌
+  const lastAt = lastManualRefreshAt.get(a.id) ?? 0
+  if (Date.now() - lastAt < MANUAL_REFRESH_WARN_INTERVAL_MS) {
+    appStore.showWarning(t('admin.accounts.refreshTokenFrequentWarning'))
+  }
+  lastManualRefreshAt.set(a.id, Date.now())
   try {
     const result = await adminAPI.accounts.refreshCredentials(a.id)
     patchAccountInList(result.account)
@@ -2883,13 +3019,54 @@ const confirmCreateSparkShadow = async () => {
     appStore.showError(error?.response?.data?.message || t('admin.accounts.createSparkShadowFailed'))
   }
 }
-const handleDelete = (a: Account) => { deletingAcc.value = a; showDeleteDialog.value = true }
-const confirmDelete = async () => { if(!deletingAcc.value) return; try { await adminAPI.accounts.delete(deletingAcc.value.id); showDeleteDialog.value = false; deletingAcc.value = null; reload() } catch (error) { console.error('Failed to delete account:', error) } }
+const handleDelete = (a: Account) => {
+  if (deletingAccounts.value) return
+  deletingAcc.value = a
+  deletingAccountIds.value = []
+  showDeleteDialog.value = true
+}
+const closeDeleteDialog = () => {
+  if (deletingAccounts.value) return
+  showDeleteDialog.value = false
+  deletingAcc.value = null
+  deletingAccountIds.value = []
+}
+const reportDeletedProxies = (result?: AccountProxyCleanupResult) => {
+  if (!result) return
+  const deleted = result.deleted_ids?.length ?? 0
+  const skipped = result.skipped?.length ?? 0
+  const message = t('admin.accounts.deleteProxyResult', { deleted, skipped })
+  if (skipped > 0) appStore.showError(message)
+  else if (deleted > 0) appStore.showSuccess(message)
+  else appStore.showInfo(t('admin.accounts.deleteProxyNone'))
+  if (deleted > 0) void loadProxyDirectory(true)
+}
+const confirmDelete = async (deleteProxy: boolean) => {
+  if (deletingAccounts.value || !showDeleteDialog.value) return
+  deletingAccounts.value = true
+  try {
+    if (!deletingAcc.value) {
+      await confirmBulkDelete(deleteProxy)
+      return
+    }
+    const result = await adminAPI.accounts.delete(deletingAcc.value.id, deleteProxy)
+    showDeleteDialog.value = false
+    deletingAcc.value = null
+    reportDeletedProxies(result.proxy_cleanup)
+    await reload()
+  } catch (error) {
+    console.error('Failed to delete account:', error)
+    appStore.showError(extractApiErrorMessage(error, t('common.error')))
+  } finally {
+    deletingAccounts.value = false
+  }
+}
 const handleToggleSchedulable = async (a: Account) => {
   const nextSchedulable = !a.schedulable
   togglingSchedulable.value = a.id
   try {
     const updated = await adminAPI.accounts.setSchedulable(a.id, nextSchedulable)
+    timerRefreshKey.value++
     updateSchedulableInList([a.id], updated?.schedulable ?? nextSchedulable)
     enterAutoRefreshSilentWindow()
   } catch (error) {
@@ -3027,6 +3204,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearTimeout(timerListRefresh)
   bulkMetadataRequest++
   upstreamBillingRateAbortController?.abort()
   if (usageBatchFlushTimer !== null) {

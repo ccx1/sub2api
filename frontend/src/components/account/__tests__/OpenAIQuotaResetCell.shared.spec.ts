@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import OpenAIQuotaResetCell from '../OpenAIQuotaResetCell.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import { finishQuotaReset } from '@/utils/openaiQuotaReset'
 import type { Account } from '@/types'
 import {
   refreshOpenAIQuota, resetOpenAIQuota,
@@ -40,7 +41,7 @@ const buttons = (wrapper: ReturnType<typeof render>) => wrapper.findAll('button'
 const confirm = (wrapper: ReturnType<typeof render>) => wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
 const countText = (wrapper: ReturnType<typeof render>) => buttons(wrapper)[0].text()
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => { vi.clearAllMocks(); finishQuotaReset(1); finishQuotaReset(2) })
 
 describe('OpenAIQuotaResetCell 共享账号接入', () => {
   it('使用注入的查询接口并在请求期间上报忙碌状态', async () => {
@@ -131,7 +132,7 @@ describe('OpenAIQuotaResetCell 共享账号接入', () => {
     confirm(wrapper)
     await buttons(wrapper)[0].trigger('click')
     expect(resetQuota).toHaveBeenCalledTimes(1)
-    expect(resetQuota).toHaveBeenCalledWith(1)
+    expect(resetQuota).toHaveBeenCalledWith(1, expect.any(String))
     expect(resetOpenAIQuota).not.toHaveBeenCalled()
     expect(queryQuota).not.toHaveBeenCalled()
     const result = resetResult(partial)
@@ -208,15 +209,39 @@ describe('OpenAIQuotaResetCell 共享账号接入', () => {
     expect(onBusyChange.mock.calls).toEqual([[true], [false]])
   })
 
-  it('重置失败解除忙碌但不发成功事件，允许用户重新查询', async () => {
-    const wrapper = render({ account: account(1, 1), resetQuota: vi.fn().mockRejectedValue(new Error('reset failed')) })
+  it('结果不确定时禁用重置，查询后重试沿用原操作标识', async () => {
+    const resetQuota = vi.fn().mockRejectedValue(new Error('reset failed'))
+    const queryQuota = vi.fn().mockResolvedValue(quota(1))
+    const wrapper = render({ account: account(1, 1), resetQuota, queryQuota })
     await buttons(wrapper)[1].trigger('click')
     confirm(wrapper)
     await flushPromises()
-    expect(wrapper.text()).toContain('reset failed')
+    expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.resetUnconfirmed')
     expect(wrapper.emitted('quota-reset')).toBeUndefined()
     expect(wrapper.emitted('busy-change')).toEqual([[true], [false]])
     expect(buttons(wrapper)[0].attributes('disabled')).toBeUndefined()
+    expect(buttons(wrapper)[1].attributes('disabled')).toBeDefined()
+    const operationKey = resetQuota.mock.calls[0][1]
+    await buttons(wrapper)[0].trigger('click')
+    await flushPromises()
+    await buttons(wrapper)[1].trigger('click')
+    confirm(wrapper)
+    await flushPromises()
+    expect(resetQuota).toHaveBeenLastCalledWith(1, operationKey)
     wrapper.unmount()
+  })
+
+  it('结果不确定后重新挂载时不能用旧快照直接再次重置', async () => {
+    const resetQuota = vi.fn().mockRejectedValue(new Error('network'))
+    const first = render({ account: account(1, 1), resetQuota })
+    await buttons(first)[1].trigger('click')
+    confirm(first)
+    await flushPromises()
+    first.unmount()
+    const second = render({ account: account(1, 1), resetQuota })
+    expect(buttons(second)[1].attributes('disabled')).toBeDefined()
+    expect(second.text()).toContain('admin.accounts.openaiQuotaReset.resetUnconfirmed')
+    expect(resetQuota).toHaveBeenCalledTimes(1)
+    second.unmount()
   })
 })

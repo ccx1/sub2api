@@ -555,6 +555,29 @@ describe('PaymentView subscription confirmation amounts', () => {
     expect(text).toContain(total)
     expect(wrapper.findAll('button').some(button => button.text().includes(total))).toBe(true)
   })
+
+  it('keeps an explicit zero method quote free when the global fee is positive', async () => {
+    const wrapper = await mountSubscriptionConfirm({
+      checkout: { subscription_usd_to_cny_rate: 7.15, recharge_fee_rate: 2.5 },
+      method: { currency: 'CNY', fee_rate: 0, fee_rate_min: 0, fee_rate_max: 0 },
+      plan: { price: 9.99 },
+    })
+    expect(wrapper.text()).toContain(formatPaymentAmount(71.43, 'CNY'))
+    expect(wrapper.text()).not.toContain(formatPaymentAmount(1.79, 'CNY'))
+    expect(wrapper.text()).not.toContain(formatPaymentAmount(73.22, 'CNY'))
+    expect(wrapper.findAll('button').some(button => button.text().includes(formatPaymentAmount(71.43, 'CNY')))).toBe(true)
+  })
+
+  it('uses the method quote instead of the global rate after CNY conversion', async () => {
+    const wrapper = await mountSubscriptionConfirm({
+      checkout: { subscription_usd_to_cny_rate: 7.15, recharge_fee_rate: 2.5 },
+      method: { currency: 'CNY', fee_rate: 1, fee_rate_min: 1, fee_rate_max: 1 },
+      plan: { price: 9.99 },
+    })
+    expect(wrapper.text()).toContain(formatPaymentAmount(.72, 'CNY'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(72.15, 'CNY'))
+    expect(wrapper.text()).not.toContain(formatPaymentAmount(1.79, 'CNY'))
+  })
 })
 
 describe('PaymentView payment recovery', () => {

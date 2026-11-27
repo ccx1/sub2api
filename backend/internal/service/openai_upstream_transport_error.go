@@ -120,6 +120,23 @@ func isClientCanceledTransportError(ctx context.Context, err error) bool {
 //
 // passthrough tags the Ops error event for the OpenAI passthrough forward path.
 func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, passthrough bool) error {
+	if IsUpstreamModerationDenied(err) {
+		return err
+	}
+	if IsOpenAIRPMError(err) {
+		return err
+	}
+	var recovery *OpenAIAgentRecoveryError
+	if errors.As(err, &recovery) {
+		return err
+	}
+	if _, _, _, unsent := OpenAIWSUnsentTurnPayload(err); unsent {
+		return err
+	}
+	var phaseTimeout *openAIHTTPPhaseTimeout
+	if errors.As(err, &phaseTimeout) {
+		return handleOpenAIHTTPPhaseError(c, account, err)
+	}
 	if routeErr, ok := s.astraRouteFailover(ctx, account, err).(*UpstreamFailoverError); ok {
 		return routeErr
 	}
@@ -183,6 +200,9 @@ func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Co
 //     but returned an error.
 func (s *OpenAIGatewayService) tempUnscheduleOpenAITransportError(ctx context.Context, account *Account, safeErr string) {
 	if s == nil || account == nil {
+		return
+	}
+	if s.cfg != nil && s.cfg.Gateway.DisableOpenAITransportErrorCooldown {
 		return
 	}
 	until := time.Now().Add(openAITransportErrorTempUnschedDuration)

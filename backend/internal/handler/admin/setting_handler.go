@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/keyrisk"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -69,6 +70,8 @@ func (h *SettingHandler) codexTicketHarvestProxyView(ctx context.Context, settin
 
 // SettingHandler 系统设置处理器
 type SettingHandler struct {
+	keyRisk                  *keyrisk.Service
+	keyRiskKeys              keyRiskAPIKeys
 	settingService           *service.SettingService
 	emailService             *service.EmailService
 	turnstileService         *service.TurnstileService
@@ -295,6 +298,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		CyberPolicyUserAllowlist:                               settings.CyberPolicyUserAllowlist,
 		CyberSessionBlockTTLSeconds:                            settings.CyberSessionBlockTTLSeconds,
 		CyberSessionIdentityStrictEnabled:                      settings.CyberSessionIdentityStrictEnabled,
+		CyberSessionTranscriptFallbackEnabled:                  settings.CyberSessionTranscriptFallbackEnabled,
 		AffiliateRebateRate:                                    settings.AffiliateRebateRate,
 		AffiliateRebateFreezeHours:                             settings.AffiliateRebateFreezeHours,
 		AffiliateRebateDurationDays:                            settings.AffiliateRebateDurationDays,
@@ -441,6 +445,8 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ModelPlazaRequireAuth:   settings.ModelPlazaRequireAuth,
 		PluginManagementEnabled: settings.PluginManagementEnabled,
 		ModelPlazaDescription:   settings.ModelPlazaDescription,
+		ModelPlazaUSDToCNYRate:  settings.ModelPlazaUSDToCNYRate,
+		ModelPlazaCurrency:      settings.ModelPlazaCurrency,
 
 		AffiliateEnabled: settings.AffiliateEnabled,
 

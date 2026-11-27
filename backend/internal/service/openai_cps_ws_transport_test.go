@@ -32,6 +32,7 @@ func (d *cpsWSRecordingDialer) DialWithTLS(ctx context.Context, target string, h
 
 func TestOpenAICPSWSUsesExistingProxyTLSDialerAndAccountRouteContext(t *testing.T) {
 	a := cpsWSAccount()
+	a.Extra[OpenAICPSTLSStrategyExtraKey] = OpenAICPSTLSStrategyInherit
 	cfg := &config.Config{}
 	cfg.Gateway.TLSFingerprint.Enabled = true
 	protection := NewAntiDegradeService(nil, &protectionSettingsRepoStub{value: string(AntiDegradeModeLegacy)})

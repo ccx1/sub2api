@@ -39,6 +39,7 @@ type liveTransferCacheStub struct {
 	accountRelease   int
 	releaseLeaseCall int
 	releasedLeaseID  string
+	releasedOwnerID  int64
 }
 
 func (c *liveTransferCacheStub) AcquireLiveLease(context.Context, int64, int, int64, int, int64, int, string, bool) (bool, error) {
@@ -71,9 +72,10 @@ func (c *liveTransferCacheStub) AbortLiveLeaseTransfer(context.Context, LiveLeas
 func (c *liveTransferCacheStub) RefreshLiveLease(context.Context, int64, int64, int64, string) (bool, error) {
 	return true, nil
 }
-func (c *liveTransferCacheStub) ReleaseLiveLease(_ context.Context, _, _, _ int64, leaseID string) error {
+func (c *liveTransferCacheStub) ReleaseLiveLease(_ context.Context, accountID, _, _ int64, leaseID string) error {
 	c.releaseLeaseCall++
 	c.releasedLeaseID = leaseID
+	c.releasedOwnerID = accountID
 	return nil
 }
 
@@ -420,6 +422,7 @@ func TestCreateLiveCallExhaustedRetriesReleaseJointLease(t *testing.T) {
 	require.NotEmpty(t, cacheStub.releasedLeaseID)
 	require.Equal(t, cacheStub.lastTransfer.LeaseID, cacheStub.releasedLeaseID,
 		"the released lease is the retained joint lease")
+	require.Equal(t, cacheStub.migrateRequest.AccountID, cacheStub.releasedOwnerID, "joint release keeps the last transferred owner after its account member was released")
 	require.Zero(t, store.saves)
 }
 

@@ -5,11 +5,13 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"testing"
 	"time"
@@ -234,6 +236,10 @@ func TestAPIContracts(t *testing.T) {
 					"status": "active",
 					"ip_whitelist": null,
 					"ip_blacklist": null,
+					"model_mapping": null,
+					"reasoning_effort": "",
+					"allow_long_context": true,
+					"context_token_limit": 0,
 					"last_used_at": null,
 					"last_used_ip": null,
 					"current_concurrency": 0,
@@ -286,6 +292,10 @@ func TestAPIContracts(t *testing.T) {
 							"status": "active",
 							"ip_whitelist": null,
 							"ip_blacklist": null,
+							"model_mapping": null,
+							"reasoning_effort": "",
+							"allow_long_context": false,
+							"context_token_limit": 0,
 							"last_used_at": null,
 							"last_used_ip": null,
 							"current_concurrency": 0,
@@ -331,6 +341,8 @@ func TestAPIContracts(t *testing.T) {
 						Status:               service.StatusActive,
 						SubscriptionType:     service.SubscriptionTypeStandard,
 						ProfitControlEnabled: true,
+						ForceOpenAIFast:      true,
+						ForceOpenAIUltrafast: true,
 						ProfitMinMargin:      0.3,
 						ProfitSafetyBuffer:   0.05,
 						ModelRoutingEnabled:  true,
@@ -385,6 +397,7 @@ func TestAPIContracts(t *testing.T) {
 						"audio_realtime_price_per_min": null,
 						"allow_image_generation": false,
 						"allow_batch_image_generation": false,
+						"image_count_billing": false,
 						"batch_image_discount_multiplier": 0,
 						"batch_image_hold_multiplier": 0,
 						"image_rate_independent": false,
@@ -608,6 +621,8 @@ func TestAPIContracts(t *testing.T) {
 							"cache_read_tokens": 2,
 							"cache_creation_5m_tokens": 0,
 							"cache_creation_1h_tokens": 0,
+							"cache_creation_30m_tokens": 0,
+							"cache_creation_12h_tokens": 0,
 							"input_cost": 0,
 							"output_cost": 0,
 							"cache_creation_cost": 0,
@@ -870,7 +885,23 @@ func TestAPIContracts(t *testing.T) {
 					"force_email_on_third_party_signup": false,
 					"default_concurrency": 5,
 					"default_balance": 1.25,
-					"default_platform_quotas": {"anthropic":{"daily":null,"weekly":null,"monthly":null},"antigravity":{"daily":null,"weekly":null,"monthly":null},"cline":{"daily":null,"weekly":null,"monthly":null},"command_code":{"daily":null,"weekly":null,"monthly":null},"deepseek":{"daily":null,"weekly":null,"monthly":null},"gemini":{"daily":null,"weekly":null,"monthly":null},"grok":{"daily":null,"weekly":null,"monthly":null},"kimi":{"daily":null,"weekly":null,"monthly":null},"minimax":{"daily":null,"weekly":null,"monthly":null},"openai":{"daily":null,"weekly":null,"monthly":null},"opencode_go":{"daily":null,"weekly":null,"monthly":null},"typesafe":{"daily":null,"weekly":null,"monthly":null},"zhipu":{"daily":null,"weekly":null,"monthly":null}},
+					"default_platform_quotas": {
+						"anthropic":{"daily":null,"weekly":null,"monthly":null},
+						"antigravity":{"daily":null,"weekly":null,"monthly":null},
+						"cline":{"daily":null,"weekly":null,"monthly":null},
+						"command_code":{"daily":null,"weekly":null,"monthly":null},
+						"deepseek":{"daily":null,"weekly":null,"monthly":null},
+						"gemini":{"daily":null,"weekly":null,"monthly":null},
+						"grok":{"daily":null,"weekly":null,"monthly":null},
+						"kimi":{"daily":null,"weekly":null,"monthly":null},
+						"minimax":{"daily":null,"weekly":null,"monthly":null},
+						"mistral":{"daily":null,"weekly":null,"monthly":null},
+						"openai":{"daily":null,"weekly":null,"monthly":null},
+						"opencode_go":{"daily":null,"weekly":null,"monthly":null},
+						"qwen":{"daily":null,"weekly":null,"monthly":null},
+						"typesafe":{"daily":null,"weekly":null,"monthly":null},
+						"zhipu":{"daily":null,"weekly":null,"monthly":null}
+					},
 					"auth_source_default_email_platform_quotas": null,
 					"auth_source_default_github_platform_quotas": null,
 					"auth_source_default_google_platform_quotas": null,
@@ -1044,6 +1075,16 @@ func TestAPIContracts(t *testing.T) {
 					"cyber_session_block_enabled": false,
 					"cyber_session_block_ttl_seconds": 3600,
 					"cyber_session_identity_strict_enabled": false,
+					"cyber_session_transcript_fallback_enabled": false,
+					"excel_bps_enabled": true,
+					"grok_video_source_url_enabled": false,
+					"openai_request_timezone_enabled": false,
+					"prism_browser_api_key_configured": false,
+					"prism_browser_base_url": "http://127.0.0.1:8319/v1",
+					"prism_browser_enabled": false,
+					"upstream_error_retry": {"enabled": false, "errors": "", "max_retries": 3, "delay_ms": 1000},
+					"usage_show_cache_rate": true,
+					"usage_show_cache_rate_to_users": false,
 					"affiliate_enabled": false,
 					"wechat_connect_enabled": false,
 					"wechat_connect_app_id": "",
@@ -1224,7 +1265,23 @@ func TestAPIContracts(t *testing.T) {
 					"purchase_subscription_url": "",
 					"table_default_page_size": 20,
 					"table_page_size_options": [10, 20, 50],
-					"default_platform_quotas": {"anthropic":{"daily":null,"weekly":null,"monthly":null},"antigravity":{"daily":null,"weekly":null,"monthly":null},"cline":{"daily":null,"weekly":null,"monthly":null},"command_code":{"daily":null,"weekly":null,"monthly":null},"deepseek":{"daily":null,"weekly":null,"monthly":null},"gemini":{"daily":null,"weekly":null,"monthly":null},"grok":{"daily":null,"weekly":null,"monthly":null},"kimi":{"daily":null,"weekly":null,"monthly":null},"minimax":{"daily":null,"weekly":null,"monthly":null},"openai":{"daily":null,"weekly":null,"monthly":null},"opencode_go":{"daily":null,"weekly":null,"monthly":null},"typesafe":{"daily":null,"weekly":null,"monthly":null},"zhipu":{"daily":null,"weekly":null,"monthly":null}},
+					"default_platform_quotas": {
+						"anthropic":{"daily":null,"weekly":null,"monthly":null},
+						"antigravity":{"daily":null,"weekly":null,"monthly":null},
+						"cline":{"daily":null,"weekly":null,"monthly":null},
+						"command_code":{"daily":null,"weekly":null,"monthly":null},
+						"deepseek":{"daily":null,"weekly":null,"monthly":null},
+						"gemini":{"daily":null,"weekly":null,"monthly":null},
+						"grok":{"daily":null,"weekly":null,"monthly":null},
+						"kimi":{"daily":null,"weekly":null,"monthly":null},
+						"minimax":{"daily":null,"weekly":null,"monthly":null},
+						"mistral":{"daily":null,"weekly":null,"monthly":null},
+						"openai":{"daily":null,"weekly":null,"monthly":null},
+						"opencode_go":{"daily":null,"weekly":null,"monthly":null},
+						"qwen":{"daily":null,"weekly":null,"monthly":null},
+						"typesafe":{"daily":null,"weekly":null,"monthly":null},
+						"zhipu":{"daily":null,"weekly":null,"monthly":null}
+					},
 					"auth_source_default_email_platform_quotas": null,
 					"auth_source_default_github_platform_quotas": null,
 					"auth_source_default_google_platform_quotas": null,
@@ -1394,6 +1451,16 @@ func TestAPIContracts(t *testing.T) {
 					"cyber_session_block_enabled": false,
 					"cyber_session_block_ttl_seconds": 3600,
 					"cyber_session_identity_strict_enabled": false,
+					"cyber_session_transcript_fallback_enabled": false,
+					"excel_bps_enabled": true,
+					"grok_video_source_url_enabled": false,
+					"openai_request_timezone_enabled": false,
+					"prism_browser_api_key_configured": false,
+					"prism_browser_base_url": "http://127.0.0.1:8319/v1",
+					"prism_browser_enabled": false,
+					"upstream_error_retry": {"enabled": false, "errors": "", "max_retries": 3, "delay_ms": 1000},
+					"usage_show_cache_rate": true,
+					"usage_show_cache_rate_to_users": false,
 					"affiliate_enabled": false,
 					"wechat_connect_enabled": true,
 					"wechat_connect_app_id": "wx-open-config",
@@ -1490,6 +1557,41 @@ func TestAPIContracts(t *testing.T) {
 			require.JSONEq(t, tt.wantJSON, body)
 		})
 	}
+	testAdminGroupTierContracts(t)
+}
+
+func testAdminGroupTierContracts(t *testing.T) {
+	t.Helper()
+	golden, err := os.ReadFile("testdata/api_contract_admin_group.json")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name            string
+		fast, ultrafast bool
+	}{
+		{name: "default"},
+		{name: "fast", fast: true},
+		{name: "ultrafast", ultrafast: true},
+		{name: "both", fast: true, ultrafast: true},
+	} {
+		t.Run("GET /api/v1/admin/groups/:id tiers/"+tc.name, func(t *testing.T) {
+			deps := newContractDeps(t)
+			deps.groupRepo.SetActive([]service.Group{{
+				ID: 10, Name: "Default Group", Platform: service.PlatformOpenAI,
+				Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard,
+				RateMultiplier: 1, PeakRateMultiplier: 1, CreatedAt: deps.now, UpdatedAt: deps.now,
+				ForceOpenAIFast: tc.fast, ForceOpenAIUltrafast: tc.ultrafast,
+			}})
+			var expected map[string]any
+			require.NoError(t, json.Unmarshal(golden, &expected))
+			data := expected["data"].(map[string]any)
+			data["force_openai_fast"], data["force_openai_ultrafast"] = tc.fast, tc.ultrafast
+			want, err := json.Marshal(expected)
+			require.NoError(t, err)
+			status, body := doRequest(t, deps.router, http.MethodGet, "/api/v1/admin/groups/10", "", nil)
+			require.Equal(t, http.StatusOK, status)
+			require.JSONEq(t, string(want), body)
+		})
+	}
 }
 
 type contractDeps struct {
@@ -1557,12 +1659,13 @@ func newContractDeps(t *testing.T) *contractDeps {
 	settingRepo := newStubSettingRepo()
 	settingService := service.NewSettingService(settingRepo, cfg)
 
-	adminService := service.NewAdminService(nil, userRepo, groupRepo, &accountRepo, proxyRepo, apiKeyRepo, redeemRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	adminService := service.NewAdminService(nil, userRepo, groupRepo, &accountRepo, proxyRepo, apiKeyRepo, redeemRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	authHandler := handler.NewAuthHandler(cfg, nil, userService, settingService, nil, redeemService, nil, nil)
 	apiKeyHandler := handler.NewAPIKeyHandler(apiKeyService)
 	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, nil, nil)
 	adminSettingHandler := adminhandler.NewSettingHandler(settingService, nil, nil, nil, nil, nil, nil)
 	adminAccountHandler := adminhandler.NewAccountHandler(adminService, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	adminGroupHandler := adminhandler.NewGroupHandler(adminService, nil, nil)
 
 	jwtAuth := func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{
@@ -1611,6 +1714,7 @@ func newContractDeps(t *testing.T) *contractDeps {
 	v1Admin := v1.Group("/admin")
 	v1Admin.Use(adminAuth)
 	v1Admin.GET("/settings", adminSettingHandler.GetSettings)
+	v1Admin.GET("/groups/:id", adminGroupHandler.GetByID)
 	v1Admin.POST("/accounts/bulk-update", adminAccountHandler.BulkUpdate)
 
 	return &contractDeps{
@@ -1850,7 +1954,12 @@ func (stubGroupRepo) Create(ctx context.Context, group *service.Group) error {
 	return errors.New("not implemented")
 }
 
-func (stubGroupRepo) GetByID(ctx context.Context, id int64) (*service.Group, error) {
+func (r *stubGroupRepo) GetByID(ctx context.Context, id int64) (*service.Group, error) {
+	for _, group := range r.active {
+		if group.ID == id {
+			return &group, nil
+		}
+	}
 	return nil, service.ErrGroupNotFound
 }
 
@@ -1968,9 +2077,7 @@ func (s *stubAccountRepo) Update(ctx context.Context, account *service.Account) 
 func (s *stubAccountRepo) UpdateWithAccountBillingSettings(
 	ctx context.Context,
 	account *service.Account,
-	probeEnabled *bool,
-	rateSyncEnabled *bool,
-	rateMultiplier *float64,
+	settings service.AccountBillingSettingsUpdate,
 ) error {
 	return errors.New("not implemented")
 }
@@ -2108,6 +2215,10 @@ func (s *stubAccountRepo) ClearAntigravityQuotaScopes(ctx context.Context, id in
 }
 
 func (s *stubAccountRepo) ClearModelRateLimits(ctx context.Context, id int64) error {
+	return errors.New("not implemented")
+}
+
+func (s *stubAccountRepo) ClearModelRateLimit(ctx context.Context, id int64, scope string) error {
 	return errors.New("not implemented")
 }
 

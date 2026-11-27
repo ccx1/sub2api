@@ -14,7 +14,8 @@ func TestMarkOpenAIWSClientVisibleFailure_ResponseFailedNestedError(t *testing.T
 
 	got, ok := GetOpsStreamError(c)
 	require.True(t, ok)
-	require.True(t, got.CountTowardsSLA)
+	require.False(t, got.CountTowardsSLA)
+	require.True(t, got.RequestScoped)
 	require.Equal(t, http.StatusBadRequest, got.IntendedStatus)
 	require.Equal(t, "invalid_request_error", got.ErrType)
 	require.Equal(t, "context_length_exceeded", got.Code)

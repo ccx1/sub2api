@@ -288,8 +288,9 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	// (refresh_token) not handed out by ResolveOutboundIdentity. Groups/AccountGroups
 	// = relational graphs with back-references that would cycle under encoding/json.
 	// SharedPoolSettlement is a request-local billing snapshot excluded by json:"-".
+	// InitialAdmissionPlan is internal test-policy metadata excluded by json:"-".
 	stripped := map[string]struct{}{
-		"Credentials": {}, "Groups": {}, "AccountGroups": {}, "SharedPoolSettlement": {},
+		"Credentials": {}, "Groups": {}, "AccountGroups": {}, "SharedPoolSettlement": {}, "InitialAdmissionPlan": {},
 	}
 	// Fields intentionally exposed as readable metadata (incl. Extra and Proxy —
 	// the proxy password is already handed out via ResolveOutboundIdentity's URL).
@@ -327,6 +328,7 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 		Extra:                map[string]any{"opaque": "extra-released", "codex_turn_ticket:gpt-6-astra": map[string]any{"state": "private-ticket-state"}},
 		Proxy:                &Proxy{Host: "host", Port: 1, Username: "user", Password: "pw-released"},
 		SharedPoolSettlement: &SharedPoolSettlementTerms{Multiplier: 0.5, PlatformRateBPS: 500},
+		InitialAdmissionPlan: &ScheduledTestPlan{PelicanConfig: &PelicanTestConfig{Prompt: "private-admission-prompt"}},
 	}
 	snap := accountReadableSnapshotJSON(acct)
 	require.NotNil(t, snap)
@@ -334,6 +336,8 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	require.NoError(t, json.Unmarshal(snap, &m))
 	assert.NotContains(t, string(snap), "LEAK-REFRESH", "raw Credentials must never appear in metadata")
 	assert.NotContains(t, m, "SharedPoolSettlement", "request-local settlement must never appear in plugin metadata")
+	assert.NotContains(t, m, "InitialAdmissionPlan", "internal admission policy must never appear in plugin metadata")
+	assert.NotContains(t, string(snap), "private-admission-prompt")
 	assert.Contains(t, string(snap), "extra-released", "Extra is intentionally released")
 	assert.Contains(t, string(snap), "pw-released", "proxy is intentionally released (already exposed via 打票)")
 	assert.NotContains(t, string(snap), "private-ticket-state")

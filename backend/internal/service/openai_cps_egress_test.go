@@ -118,17 +118,30 @@ func TestOpenAICPSHTTPKeepsRandomProxyAndRegionalAttribution(t *testing.T) {
 func TestOpenAICPSHTTPUncertainSendIsNotAccountFailover(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.5","stream":true}`)
 	s, _, a, c, _ := cpsHTTPFixture(t, body, "")
-	s.httpUpstream = &cpsHTTPSentError{}
+	upstream := &cpsHTTPSentError{}
+	s.httpUpstream = upstream
 	_, err := s.Forward(context.Background(), c, a, body)
 	require.ErrorContains(t, err, "uncertain")
 	var failover *UpstreamFailoverError
 	require.NotErrorAs(t, err, &failover)
+	require.Equal(t, 1, upstream.calls, "uncertain requests must not be replayed")
+	require.NotNil(t, upstream.profile)
+	require.Equal(t, tlsfingerprint.CPSCompatibilityProfile("http").CacheKey(), upstream.profile.CacheKey())
 }
 
-type cpsHTTPSentError struct{ HTTPUpstream }
+type cpsHTTPSentError struct {
+	calls   int
+	profile *tlsfingerprint.Profile
+}
 
-func (*cpsHTTPSentError) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (u *cpsHTTPSentError) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	u.calls++
 	trace := httptrace.ContextClientTrace(req.Context())
 	trace.GotConn(httptrace.GotConnInfo{})
 	return nil, errors.New("connection reset after write")
+}
+
+func (u *cpsHTTPSentError) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	u.profile = profile
+	return u.Do(req, proxy, id, concurrency)
 }

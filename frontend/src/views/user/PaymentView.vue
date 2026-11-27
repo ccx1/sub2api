@@ -75,6 +75,10 @@
                 :selected="selectedMethod"
                 @select="selectedMethod = $event"
               />
+              <div v-if="Object.keys(stripeSubMethods).length" class="mt-3 flex flex-wrap gap-2">
+                <button v-for="(rate, method) in stripeSubMethods" :key="method" type="button" class="btn btn-secondary btn-sm" :class="{ 'ring-2 ring-primary-500': selectedStripeSubtype === method }" :aria-pressed="selectedStripeSubtype === method" @click="selectedStripeSubtype = String(method)">{{ method }} · {{ rate.fee_rate }}%</button>
+              </div>
+              <p v-if="selectedFeeRange?.fee_rate_min !== undefined && selectedFeeRange?.fee_rate_max !== undefined && selectedFeeRange.fee_rate_min !== selectedFeeRange.fee_rate_max" class="mt-2 text-xs text-gray-500">{{ t('admin.settings.payment.estimatedFeeRange', { min: selectedFeeRange.fee_rate_min, max: selectedFeeRange.fee_rate_max }) }}</p>
             </div>
             <div v-if="validAmount > 0" class="card p-6">
               <div class="space-y-2 text-sm">
@@ -103,7 +107,7 @@
                   <span :class="bonusQuote.percent > 0 ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white'">${{ creditedAmount.toFixed(2) }}</span>
                 </div>
                 <p v-if="balanceRechargeMultiplier !== 1" class="border-t border-gray-200 pt-2 text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400">
-                  {{ t('payment.rechargeRatePreview', { currency: selectedCurrency, usd: balanceRechargeMultiplier.toFixed(2) }) }}
+                  {{ t('payment.rechargeRatePreview', { currency: selectedCurrency, usd: formatBalanceRechargeMultiplier(balanceRechargeMultiplier) }) }}
                 </p>
               </div>
             </div>
@@ -223,6 +227,10 @@
                   :selected="selectedMethod"
                   @select="selectedMethod = $event"
                 />
+              <div v-if="Object.keys(stripeSubMethods).length" class="mt-3 flex flex-wrap gap-2">
+                <button v-for="(rate, method) in stripeSubMethods" :key="method" type="button" class="btn btn-secondary btn-sm" :class="{ 'ring-2 ring-primary-500': selectedStripeSubtype === method }" :aria-pressed="selectedStripeSubtype === method" @click="selectedStripeSubtype = String(method)">{{ method }} · {{ rate.fee_rate }}%</button>
+              </div>
+              <p v-if="selectedFeeRange?.fee_rate_min !== undefined && selectedFeeRange?.fee_rate_max !== undefined && selectedFeeRange.fee_rate_min !== selectedFeeRange.fee_rate_max" class="mt-2 text-xs text-gray-500">{{ t('admin.settings.payment.estimatedFeeRange', { min: selectedFeeRange.fee_rate_min, max: selectedFeeRange.fee_rate_max }) }}</p>
               </div>
               <div v-if="feeRate > 0 && selectedPlan.price > 0" class="card p-6">
                 <div class="space-y-2 text-sm">
@@ -340,7 +348,7 @@ import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiErro
 import { isMobileDevice } from '@/utils/device'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFields } from '@/utils/peak-rate'
 import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType, SubscriptionRenewalMode } from '@/types/payment'
-import { formatRechargeBonusNumber, normalizeRechargeBonusMode, normalizeRechargeBonusTiers, quoteRechargeBonus } from '@/utils/rechargeBonus'
+import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRechargeBonusMode, normalizeRechargeBonusTiers, quoteRechargeBonus } from '@/utils/rechargeBonus'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
@@ -399,6 +407,7 @@ const errorHintMessage = ref('')
 const activeTab = ref<'recharge' | 'subscription'>('recharge')
 const amount = ref<number | null>(null)
 const selectedMethod = ref('')
+const selectedStripeSubtype = ref('')
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 const renewalMode = ref<SubscriptionRenewalMode>('extend')
 const previewImage = ref('')
@@ -746,7 +755,18 @@ const methodOptions = computed<PaymentMethodOption[]>(() =>
   })
 )
 
-const feeRate = computed(() => checkout.value?.recharge_fee_rate ?? 0)
+const stripeSubMethods = computed(() => selectedMethod.value === 'stripe' ? (selectedLimit.value?.sub_methods ?? {}) : {})
+const selectedFeeRange = computed(() => selectedStripeSubtype.value && selectedMethod.value === 'stripe'
+  ? stripeSubMethods.value[selectedStripeSubtype.value] : selectedLimit.value)
+const feeRate = computed(() => {
+  const quote = selectedFeeRange.value
+  // 旧响应的方式 fee_rate=0 是未启用占位值；新版区间字段确认显式 0 的免手续费语义。
+  if (quote?.fee_rate_min !== undefined || quote?.fee_rate_max !== undefined) return quote.fee_rate ?? quote.fee_rate_min ?? 0
+  return checkout.value?.recharge_fee_rate ?? quote?.fee_rate ?? 0
+})
+watch(stripeSubMethods, methods => {
+  if (!Object.prototype.hasOwnProperty.call(methods, selectedStripeSubtype.value)) selectedStripeSubtype.value = Object.keys(methods)[0] ?? ''
+}, { immediate: true })
 const feeAmount = computed(() =>
   feeRate.value > 0 && payBaseAmount.value > 0
     ? Math.ceil(((payBaseAmount.value * feeRate.value) / 100) * 100) / 100
@@ -917,6 +937,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       forceQRCode: !!(checkout.value.alipay_force_qrcode && normalizeVisibleMethod(requestType) === 'alipay'),
       mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
     })
+    if (requestType === 'stripe' && selectedStripeSubtype.value) payload.payment_subtype = selectedStripeSubtype.value
     if (options.openid) {
       payload.openid = options.openid
     }

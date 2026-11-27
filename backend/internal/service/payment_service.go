@@ -71,6 +71,7 @@ func generateRandomString(n int) string {
 }
 
 type CreateOrderRequest struct {
+	PaymentSubtype  string `json:"payment_subtype"`
 	UserID          int64
 	Amount          float64
 	PaymentType     string
@@ -89,6 +90,7 @@ type CreateOrderRequest struct {
 }
 
 type CreateOrderResponse struct {
+	PaymentSubtype                string                          `json:"payment_subtype,omitempty"`
 	OrderID                       int64                           `json:"order_id"`
 	Amount                        float64                         `json:"amount"`
 	PayAmount                     float64                         `json:"pay_amount"`

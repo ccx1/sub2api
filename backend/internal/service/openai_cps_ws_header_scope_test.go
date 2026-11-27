@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"net/http"
 	"strings"
 	"testing"
@@ -16,6 +17,10 @@ import (
 type cpsWSHeaderScopeDialer struct {
 	conn    *stagedPassthroughConn
 	headers http.Header
+}
+
+func (d *cpsWSHeaderScopeDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, _ *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	return d.Dial(ctx, endpoint, headers, proxy)
 }
 
 func (d *cpsWSHeaderScopeDialer) Dial(_ context.Context, _ string, h http.Header, _ string) (openAIWSClientConn, int, http.Header, error) {

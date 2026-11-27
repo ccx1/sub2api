@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import VM2APIFeatureSettings from '../VM2APIFeatureSettings.vue'
 
@@ -9,6 +10,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const mountSettings = () => mount(VM2APIFeatureSettings, { global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.clearAllMocks()
   getSettings.mockResolvedValue({ enabled: true })
   saveSettings.mockImplementation(async settings => ({ ...settings }))

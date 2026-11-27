@@ -18,6 +18,20 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	if err := guardLocalAccountExecution(request.Context(), account, s.accountRepo); err != nil {
 		return nil, err
 	}
+	var phaseGuard *openAIHTTPPhaseGuard
+	request, phaseGuard = s.guardOpenAIHTTPRequest(request, account)
+	defer func() {
+		if response != nil && response.Request == nil {
+			response.Request = request
+		}
+		response, err = phaseGuard.finish(response, err)
+	}()
+	if phaseGuard != nil && phaseGuard.ctx.Err() != nil {
+		return nil, context.Cause(phaseGuard.ctx)
+	}
+	if account.IsSIWCEnabled() {
+		return s.doSIWCUpstream(request, proxyURL, account)
+	}
 	if request != nil {
 		request = request.WithContext(WithRegionalEgressBypassForAccount(request.Context(), account))
 	}
@@ -51,6 +65,12 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 			return nil, err
 		}
 	}
+	if nextProxy, applied, err := s.applyStoredAstraBusinessRequest(request, account); err != nil {
+		return nil, err
+	} else if applied {
+		proxyURL = nextProxy
+		request = request.WithContext(WithAstraTicketBorrowingDisabled(request.Context()))
+	}
 	pluginHandled := false
 	request = request.WithContext(context.WithValue(request.Context(), openAIPluginHandledKey{}, &pluginHandled))
 	defer func() {
@@ -68,6 +88,9 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	}()
 	// 每次出口尝试内部各自决定插件/原生传输与 TLS 指纹；票据观察与随机代理结果
 	// 统计包在最终响应外层，只执行一次。
+	if err := s.prepareOpenAIRecoveryAtSend(request, account); err != nil {
+		return nil, err
+	}
 	return s.doUpstreamWithProxyFallback(request.Context(), request, account, proxyURL)
 }
 

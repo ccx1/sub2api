@@ -89,6 +89,9 @@ func (s *OpenAIGatewayService) prepareCodexTicketBusiness(ctx context.Context, i
 }
 
 func (s *OpenAIGatewayService) resolveCodexTicketBusinessProxy(ctx context.Context, input *openAICodexTicketProbeInput) bool {
+	if input.AstraSelection != "" {
+		return s.astraCollectionCurrent(ctx, *input)
+	}
 	account := input.Account
 	if err := ResolveRandomProxyFromSource(ctx, account, s.accountRepo); err != nil {
 		var wait *CodexTicketWaitError

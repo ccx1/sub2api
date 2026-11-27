@@ -27,7 +27,7 @@ type moderationTextCollector struct {
 	filterReminders bool
 }
 
-func extractContentModerationInput(protocol string, body []byte, filterReminders bool) ContentModerationInput {
+func extractContentModerationInput(protocol string, body []byte, filterReminders bool, recovered ...bool) ContentModerationInput {
 	collector := moderationTextCollector{filterReminders: filterReminders}
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return ContentModerationInput{}
@@ -40,7 +40,12 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 	case ContentModerationProtocolOpenAIChat:
 		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, &images)
 	case ContentModerationProtocolOpenAIResponses:
-		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
+		if len(recovered) > 0 && recovered[0] {
+			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "instructions"), &parts, &images)
+			collector.collectRecoveredResponsesValue(gjson.GetBytes(body, "input"), &parts, &images)
+		} else {
+			collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
+		}
 	case ContentModerationProtocolGemini:
 		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, &images)
 	case ContentModerationProtocolOpenAIImages:
@@ -63,6 +68,32 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 		out.Normalize()
 	}
 	return out
+}
+
+// 仅服务器赋予恢复来源标记时遍历完整可读历史，客户端不能靠普通字段扩大范围。
+func (collector moderationTextCollector) collectRecoveredResponsesValue(value gjson.Result, parts *[]string, images *[]string) {
+	if value.IsArray() {
+		value.ForEach(func(_, item gjson.Result) bool {
+			collector.collectRecoveredResponsesValue(item, parts, images)
+			return true
+		})
+		return
+	}
+	if value.IsObject() {
+		switch value.Get("type").String() {
+		case "function_call_output", "custom_tool_call_output":
+			collector.collectRecoveredResponsesValue(value.Get("output"), parts, images)
+			return
+		case "output_text", "summary_text":
+			collector.addModerationText(parts, value.Get("text").String())
+			return
+		}
+		if content := value.Get("content"); content.Exists() {
+			collector.collectRecoveredResponsesValue(content, parts, images)
+			return
+		}
+	}
+	collector.collectContentValue(value, parts, images)
 }
 
 // collectSystemOneInput moderates every client-controlled text of a System One
@@ -220,20 +251,35 @@ func (collector moderationTextCollector) collectLastResponsesInput(input gjson.R
 		if len(array) == 0 {
 			return
 		}
-		last := array[len(array)-1]
-		if !collector.isResponsesUserTextItem(last) {
-			return
+		// Agent turns commonly end in a tool result or an assistant item.
+		// Keep the latest readable user input and the tool outputs that follow
+		// it, rather than treating a non-user tail as an empty request. Delta
+		// requests may contain only tool outputs, which still need auditing.
+		start := 0
+		for i := len(array) - 1; i >= 0; i-- {
+			if collector.isResponsesUserTextItem(array[i]) {
+				start = i
+				break
+			}
 		}
-		collector.collectContentValue(last.Get("content"), parts, images)
-		if last.Get("type").String() == "input_text" || last.Get("text").Exists() {
-			collector.collectContentValue(last, parts, images)
+		for _, item := range array[start:] {
+			collector.collectResponsesAuditItem(item, parts, images)
 		}
 	case input.IsObject():
-		if collector.isResponsesUserTextItem(input) {
-			collector.collectContentValue(input.Get("content"), parts, images)
-			if input.Get("type").String() == "input_text" || input.Get("text").Exists() {
-				collector.collectContentValue(input, parts, images)
-			}
+		collector.collectResponsesAuditItem(input, parts, images)
+	}
+}
+
+func (collector moderationTextCollector) collectResponsesAuditItem(item gjson.Result, parts *[]string, images *[]string) {
+	switch item.Get("type").String() {
+	case "function_call_output", "custom_tool_call_output":
+		collector.collectContentValue(item.Get("output"), parts, images)
+		return
+	}
+	if collector.isResponsesUserTextItem(item) {
+		collector.collectContentValue(item.Get("content"), parts, images)
+		if item.Get("type").String() == "input_text" || item.Get("text").Exists() {
+			collector.collectContentValue(item, parts, images)
 		}
 	}
 }

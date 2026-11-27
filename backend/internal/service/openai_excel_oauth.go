@@ -196,7 +196,33 @@ func (s *OpenAIGatewayService) getExcelBPSAccessToken(ctx context.Context, accou
 	return s.excelGrant.AccessToken(ctx, account)
 }
 
+// 白名单替换只能读取已保存授权，不能自动刷新、轮换或停用账号。
+func (s *OpenAIGatewayService) getExcelBPSAccessTokenReadOnly(ctx context.Context, account *Account) (string, error) {
+	if account == nil || account.IsOpenAIAgentIdentity() {
+		return "", errors.New("read-only BPS discovery requires a saved authorization")
+	}
+	grant := account.Credentials
+	if !account.IsExcelOAuth() {
+		if s.excelGrant == nil {
+			return "", infraerrors.ServiceUnavailable("OPENAI_EXCEL_AUTH_UNAVAILABLE", "Independent Excel authorization is unavailable")
+		}
+		_, stored, err := s.excelGrant.readGrant(ctx, account)
+		if err != nil {
+			return "", err
+		}
+		grant = stored
+	}
+	info, err := validateExcelGrant(account, grant, false)
+	if err != nil || grant[excelAccessTokenRejectedKey] == true || info.ExpiresAt <= time.Now().Add(openAITokenRefreshSkew).Unix() {
+		return "", infraerrors.ServiceUnavailable("OPENAI_EXCEL_AUTH_REQUIRED", "Saved Excel authorization requires refresh")
+	}
+	return info.AccessToken, nil
+}
+
 func IsExcelAuthorizationError(err error) bool {
+	if isReauthExcelAuthorizationError(err) {
+		return true
+	}
 	switch infraerrors.Reason(err) {
 	case "OPENAI_EXCEL_AUTH_REQUIRED", "OPENAI_EXCEL_AUTH_UNAVAILABLE", "OPENAI_EXCEL_AUTH_CHANGED", "OPENAI_EXCEL_AUTH_INVALID":
 		return true

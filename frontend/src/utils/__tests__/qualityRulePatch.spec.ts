@@ -17,6 +17,15 @@ const plan = (): ScheduledTestPlan => ({
 })
 
 describe('quality rule partial updates', () => {
+  it('keeps the random question generator and judge without saving generated references', () => {
+    const input = draft()
+    input.pelican_config.question_kind = 'random_reasoning'
+    input.pelican_config.prompt = 'stale generated question'
+    input.pelican_config.random_question = { id: 'old', family: 'paths', version: '1' }
+    const patch = buildQualityRulePatch(plan(), input, ['test'])
+    expect(patch.pelican_config).toMatchObject({ question_kind: 'random_reasoning', prompt: '', quality: { expected_answer: '', judge: input.pelican_config.quality.judge } })
+    expect(patch.pelican_config?.random_question).toBeUndefined()
+  })
   it('keeps multi-model selection and cooldown controls together without changing other rules', () => {
     const input = draft(), rule = plan()
     input.pelican_config.model_ids = ['new-model', 'another-model']

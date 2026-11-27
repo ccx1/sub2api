@@ -2,8 +2,7 @@
   <BaseDialog :show="show" :title="t(account ? 'sharedPool.edit' : 'sharedPool.create')" :width="account ? 'normal' : 'wide'" :close-on-escape="!saving" :show-close-button="!saving" @close="close">
     <form id="shared-account-form" @submit.prevent="submit">
       <fieldset :disabled="saving" class="min-w-0 space-y-5">
-        <AccountExecutionSettings v-if="supportsVMExecution(form.platform, form.type)" v-model="execution" :allow-inherit="!account" shared :disabled="saving" />
-        <p v-if="account?.execution_mode === 'vm2api'" class="input-hint">{{ t('vm2api.status') }}: {{ account.vm2api?.observed_state || account.vm2api_state || t('vm2api.noStatus') }} · {{ account.vm2api?.vm_id || account.vm2api_vm_id }}</p>
+        <SharedVM2APIStatus v-if="account" :account="account" />
         <div v-if="account" class="flex min-w-0 items-center gap-3 border-b border-gray-200 pb-4 dark:border-dark-700">
           <PlatformIcon :platform="account.platform" size="md" />
           <div class="min-w-0"><p class="break-words font-semibold text-gray-900 dark:text-white">{{ account.name }}</p><p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ platformNames[account.platform] }}</p></div>
@@ -81,6 +80,9 @@
           <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="saving" test-id-prefix="shared-prism" />
         </div>
         <label v-if="form.platform === 'openai'" class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="shared-request-timezone" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
+        <OpenAIImageSizeTiersField v-if="form.platform === 'openai'" v-model="imageSizeTiers" :disabled="saving" test-id-prefix="shared-image-size-tier" />
+        <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="saving" @update:model-value="openAIRPMTouched = true" />
+        <AccountGatewayOptionsFields v-if="form.type === 'apikey' && (form.platform === 'openai' || form.platform === 'anthropic')" v-model="gatewayOptions" :allow-cache="false" :disabled="saving" />
         <SharedCredentialsForm v-if="!account" :platform="form.platform" :type="form.type" :proxy-url="form.proxy_url" :editing="false" :disabled="saving" @change="credentials = $event" @valid="credentialsValid = $event" @busy="authorizing = $event" />
         <p v-if="error" role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       </fieldset>
@@ -96,8 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
-import { applyExecutionSelection, executionSelectionError, supportsVMExecution, type AccountExecutionSelection } from '@/utils/accountExecution'
+import { applyExecutionSelection, supportsVMExecution, type AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -105,6 +106,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import SharedCredentialsForm from './SharedCredentialsForm.vue'
+import SharedVM2APIStatus from './SharedVM2APIStatus.vue'
 import SharedRevenueSplit from './SharedRevenueSplit.vue'
 import SharedSettlementNotice from './SharedSettlementNotice.vue'
 import ExclusiveChoice from './ExclusiveChoice.vue'
@@ -113,6 +115,12 @@ import { resolveSharedAccountImportDefaults } from './sharedAccountImportDefault
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
+import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
+import { validOpenAIRPM } from '@/utils/openaiRPM'
+import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
+import type { AccountGatewayOptionsPatch } from '@/utils/accountGatewayOptions'
+import { readOpenAIImageSizeTiers, type OpenAIImageSizeTier } from '@/components/account/openaiImageSizeTiers'
 import { normalizePrismBrowserOptions } from '@/utils/prismBrowserOptions'
 import { defaultExcelBPSOptions, isKnownFreePlan, sharedExcelBPSOptions } from '@/utils/excelBPSOptions'
 import { dailyCooldownValidationError, normalizeDailyCooldown, withDailyCooldownExtra } from '@/utils/dailyCooldown'
@@ -121,7 +129,11 @@ import { sharedPoolAPI, type SharedAccount, type SharedAccountInput, type Shared
 const props = defineProps<{ show: boolean; account?: SharedAccount | null; config: SharedConfig }>()
 const emit = defineEmits<{ close: []; saved: []; import: [defaults: SharedImportDefaults] }>()
 const { t } = useI18n()
-const execution = ref<AccountExecutionSelection>({ mode: props.account?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.account?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
+const execution = computed<AccountExecutionSelection>(() => ({
+  mode: props.account ? props.account.execution_mode || 'local'
+    : supportsVMExecution(form.platform, form.type, credentials.value) ? props.config.import_defaults?.execution_mode || 'local' : 'local',
+  connectionId: props.account?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || ''
+}))
 const initialRequestTimezone = props.account?.openai_request_timezone || ''
 const openaiRequestTimezone = ref(initialRequestTimezone)
 function timezoneInput() {
@@ -135,6 +147,17 @@ const platformColors: Record<SharedPlatform, string> = {
   gemini: 'text-blue-600 dark:text-blue-400', antigravity: 'text-purple-600 dark:text-purple-400'
 }
 const importDefaults = resolveSharedAccountImportDefaults(props.account ? undefined : props.config.import_defaults)
+const initialRPMLimit = props.account?.openai_rpm_limit ?? importDefaults.openai_rpm_limit ?? null
+const openAIRPMLimit = ref<number | null>(initialRPMLimit)
+const openAIRPMTouched = ref(false)
+const openAIRPMEligible = computed(() => form.platform === 'openai' && form.type === 'oauth' && execution.value.mode !== 'vm2api' && !excelBPSEnabled.value && !prismEnabled.value && (!props.account || props.account.openai_rpm_limit !== undefined))
+const rpmInput = () => openAIRPMEligible.value && openAIRPMLimit.value !== null ? { openai_rpm_limit: openAIRPMLimit.value } : {}
+const initialImageSizeTiers = readOpenAIImageSizeTiers({ openai_image_size_tiers: props.account?.openai_image_size_tiers ?? importDefaults.openai_image_size_tiers })
+const imageSizeTiers = ref<OpenAIImageSizeTier[]>([...initialImageSizeTiers])
+const gatewayOptions = ref<AccountGatewayOptionsPatch>({ web_search_emulation: props.account?.web_search_emulation ?? importDefaults.web_search_emulation })
+const gatewayInput = () => form.type === 'apikey' && (form.platform === 'openai' || form.platform === 'anthropic') ? { web_search_emulation: gatewayOptions.value.web_search_emulation } : {}
+const imageSizeInput = () => form.platform === 'openai' && (imageSizeTiers.value.length !== 3 || props.account?.openai_image_size_tiers !== undefined || importDefaults.openai_image_size_tiers !== undefined)
+  ? { openai_image_size_tiers: [...imageSizeTiers.value] } : {}
 const exclusive = ref(props.account?.exclusive?.selected === true)
 const sharingInput = () => exclusive.value ? { exclusive: true, enabled: false, dispatch_consent: false } : { enabled: true, dispatch_consent: true }
 const form = reactive<SharedAccountInput>({
@@ -143,9 +166,6 @@ const form = reactive<SharedAccountInput>({
   enabled: props.account?.enabled ?? true, protection_enabled: props.account?.protection_enabled ?? importDefaults.protection_enabled
 })
 const accountTypes = computed<SharedAccountInput['type'][]>(() => form.platform === 'antigravity' ? ['oauth'] : ['oauth', 'apikey'])
-watch([() => form.platform, () => form.type], () => {
-  if (!supportsVMExecution(form.platform, form.type)) execution.value = { mode: 'inherit', connectionId: '' }
-}, { immediate: true })
 const isOpenAIOAuth = computed(() => form.platform === 'openai' && form.type === 'oauth')
 const canConsent = computed(() => hasSettlementPolicy(props.config))
 // 编辑时仅对后端标记为支持 BPS 的账号显示；只在开关或子选项变化时提交，避免覆盖 403 自动关闭等并行变化。
@@ -200,12 +220,19 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', applyExecutionSelection({ ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput() }, execution.value, true))
+  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput() })
+}
+function importInput<T extends SharedImportDefaults>(input: T): T {
+  const result = applyExecutionSelection(input, execution.value, true)
+  // 执行方式只由后端导入规则决定；这里只清理与 VM 互斥的表单值。
+  delete result.execution_mode
+  delete result.vm2api_connection_id
+  return result
 }
 function submit() {
   if (saving.value || authorizing.value) return
-  const executionError = executionSelectionError(execution.value)
-  if (executionError) { error.value = t(executionError); return }
+  if (!validOpenAIRPM(openAIRPMLimit.value)) { error.value = t('common.openaiRPM.invalid'); return }
+  if (openAIRPMTouched.value && openAIRPMLimit.value && !openAIRPMEligible.value) { error.value = t('common.openaiRPM.unsupported'); return }
   if (execution.value.mode === 'vm2api') { excelBPSEnabled.value = false; prismEnabled.value = false }
   error.value = ''
   if (props.account && !form.name.trim()) { error.value = t('admin.accounts.enterAccountName'); return }
@@ -221,16 +248,19 @@ async function save() {
   try {
     if (props.account) {
       const input: SharedAccountUpdateInput = {
+        ...(openAIRPMLimit.value !== initialRPMLimit ? { openai_rpm_limit: openAIRPMLimit.value ?? 0 } : {}),
+        ...gatewayInput(),
+        ...(JSON.stringify(imageSizeTiers.value) !== JSON.stringify(initialImageSizeTiers) ? imageSizeInput() : {}),
         name: form.name.trim(), platform: props.account.platform, type: props.account.type,
         enabled: props.account.enabled, protection_enabled: props.account.protection_enabled,
         concurrency: form.concurrency, ...(changeProxy.value ? { proxy_url: form.proxy_url } : {}), ...cooldownInput(),
         ...(supportsExcelBPS.value && excelBPSChanged.value ? excelBPSInput() : {}),
         ...(supportsPrism.value && prismChanged.value ? prismInput() : {}), ...timezoneInput()
       }
-      await sharedPoolAPI.update(props.account.id, applyExecutionSelection(input, execution.value, true))
+      await sharedPoolAPI.update(props.account.id, input)
     } else {
-      await sharedPoolAPI.create(applyExecutionSelection({ ...form, ...sharingInput(), ...cooldownInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
-        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...timezoneInput() }, execution.value, true))
+      await sharedPoolAPI.create(importInput({ ...form, ...sharingInput(), ...cooldownInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
+        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...timezoneInput() }))
     }
     emit('saved')
   } catch (e: unknown) { error.value = (e as Error).message || t('sharedPool.actionFailed') }

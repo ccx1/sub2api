@@ -5,10 +5,11 @@
       <header class="mb-4 flex flex-col items-start justify-between gap-4 sm:flex-row">
         <div class="min-w-0 [overflow-wrap:anywhere]">
           <h2 class="text-xl font-semibold">{{ t('admin.accounts.pelicanTest.history') }}</h2>
+          <p v-if="scopedAccount" class="font-semibold">{{ scopedAccount.name }} · #{{ scopedAccount.id }}</p>
           <p class="text-sm text-gray-500">{{ t('admin.accounts.pelicanTest.dashboardHint') }}</p>
           <p class="text-xs text-gray-500" data-testid="record-count">{{ t('admin.accounts.pelicanTest.recordCount', { count: cards.length }) }}</p>
         </div>
-        <div class="flex shrink-0 gap-2"><button type="button" class="btn btn-secondary" :disabled="refreshing" @click="refresh">{{ t('common.refresh') }}</button>
+        <div class="flex shrink-0 gap-2"><button v-if="scopedAccount" type="button" class="btn btn-secondary" data-testid="all-records" @click="emit('showAll')">{{ t('admin.accounts.pelicanTest.allRecords') }}</button><button type="button" class="btn btn-secondary" :disabled="refreshing" @click="refresh">{{ t('common.refresh') }}</button>
         <button type="button" class="btn btn-secondary" data-testid="close-pelican-dashboard" @click="emit('close')">{{ t('common.close') }}</button></div>
       </header>
       <p v-if="loadError" role="alert" class="mb-4 text-sm text-red-600">{{ loadError }}</p>
@@ -66,6 +67,7 @@ import { scheduledTestsAPI } from '@/api/admin/scheduledTests'
 import type { PelicanHistoryResult } from '@/api/admin/scheduledTests'
 import { extractPelicanHtml } from '@/utils/pelicanHtml'
 import type { Account, AccountListItem, ScheduledTestResult } from '@/types'
+import { isTextAnswerKind } from '@/utils/intelligenceTest'
 
 interface ManualRun {
   id?: string
@@ -107,8 +109,9 @@ interface Card {
   loaded: boolean
   loadError?: string
 }
-const props = defineProps<{ accounts: AccountListItem[]; account: Account | null; manualRecord: ManualRecord | null }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{ accounts: AccountListItem[]; account: Account | null; manualRecord: ManualRecord | null; accountOnly?: boolean }>()
+const emit = defineEmits<{ close: []; showAll: [] }>()
+const scopedAccount = computed(() => props.accountOnly ? props.account : null)
 const { t } = useI18n()
 const loading = ref(true)
 const refreshing = ref(false)
@@ -144,7 +147,7 @@ function manualCards(server: PelicanHistoryResult[]): Card[] {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
       const match = key?.match(/^sub2api-pelican-test:(\d+)$/)
-      if (!match || !key) continue
+      if (!match || !key || (scopedAccount.value && Number(match[1]) !== scopedAccount.value.id)) continue
       try {
         const records = JSON.parse(localStorage.getItem(key) || '[]')
         if (Array.isArray(records)) saved.set(Number(match[1]), records)
@@ -164,7 +167,7 @@ function manualCards(server: PelicanHistoryResult[]): Card[] {
         const key = `manual:${id}:${record.id || record.createdAt}:${run.id || index}`
         if (results.has(key)) return
         const output = run.output || run.html || ''
-        const html = (run.questionKind || record.questionKind) === 'candy' ? '' : extractPelicanHtml(output)
+        const html = isTextAnswerKind(run.questionKind || record.questionKind) ? '' : extractPelicanHtml(output)
         results.set(key, { key, account, loaded: true, record: {
           source: 'manual', startedAt: run.startedAt || record.createdAt, durationMs: run.durationMs,
           modelId: run.modelId || record.modelId, reasoningEffort: run.reasoningEffort || record.reasoningEffort,
@@ -178,7 +181,7 @@ function manualCards(server: PelicanHistoryResult[]): Card[] {
 function serverRecord(result: ScheduledTestResult): DisplayRecord {
   return { source: 'scheduled', startedAt: result.started_at, durationMs: result.latency_ms,
     modelId: result.pelican_config?.model_id, reasoningEffort: result.pelican_config?.reasoning_effort,
-    status: result.status, output: result.response_text || '', html: result.pelican_config?.question_kind === 'candy' ? '' : extractPelicanHtml(result.response_text || ''), error: result.error_message }
+    status: result.status, output: result.response_text || '', html: isTextAnswerKind(result.pelican_config?.question_kind) ? '' : extractPelicanHtml(result.response_text || ''), error: result.error_message }
 }
 async function loadBody(card: Card) {
   if (card.loaded || !card.planId || !card.resultId || !alive) return
@@ -241,7 +244,7 @@ async function refresh() {
     const server: PelicanHistoryResult[] = []
     let cursor = 0
     do {
-      const page = await scheduledTestsAPI.listPelicanHistory(cursor)
+      const page = await (scopedAccount.value ? scheduledTestsAPI.listPelicanHistory(cursor, scopedAccount.value.id) : scheduledTestsAPI.listPelicanHistory(cursor))
       if (!alive) return
       server.push(...page.items)
       if (page.next_cursor && cursor && page.next_cursor >= cursor) throw new Error('Invalid history cursor')

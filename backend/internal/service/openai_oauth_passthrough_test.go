@@ -223,6 +223,7 @@ func TestOpenAIGatewayService_NativeResponsesBodyModificationPreservesHTMLChars(
 }
 
 func TestOpenAIGatewayService_OAuthMessagesBridgeDoesNotInjectDefaultInstructions(t *testing.T) {
+	useCodexWireProjectionForTest(t, false)
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -783,6 +784,7 @@ func TestOpenAIGatewayService_OAuthPassthrough_FlattenEnabledNamespaceCollisionR
 }
 
 func TestOpenAIGatewayService_OAuthPassthrough_CompactUsesJSONAndKeepsNonStreaming(t *testing.T) {
+	useCodexWireProjectionForTest(t, false)
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -1169,7 +1171,7 @@ func TestOpenAIGatewayService_OAuthLegacy_CompositeCodexUAUsesCodexOriginator(t 
 	_, err := svc.Forward(context.Background(), c, account, inputBody)
 	require.NoError(t, err)
 	require.NotNil(t, upstream.lastReq)
-	// 浏览器型复合 UA 被替换为默认 Codex TUI UA，
+	// 浏览器型复合 UA 被替换为默认 Codex CLI UA，
 	// originator 随最终 UA 配套（issue #3901）。
 	require.Equal(t, DefaultOpenAICodexUserAgent, upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, openai.CodexDefaultOriginator, upstream.lastReq.Header.Get("originator"))
@@ -1635,10 +1637,13 @@ func TestOpenAIGatewayService_OpenAIPassthrough_RetryableStatusesTriggerFailover
 				return fmt.Sprintf(`{"error":{"message":"The usage limit has been reached","type":"usage_limit_reached","resets_at":%d}}`, resetAt)
 			}(),
 			expectFailover: true,
-			assertRepo: func(t *testing.T, repo *openAIPassthroughFailoverRepo, _ time.Time) {
+			assertRepo: func(t *testing.T, repo *openAIPassthroughFailoverRepo, start time.Time) {
 				require.Len(t, repo.rateLimitCalls, 1)
 				require.Empty(t, repo.overloadCalls)
-				require.True(t, time.Until(repo.rateLimitCalls[0]) > 24*time.Hour)
+				// API Key 中转的ChatGPT窗口不属于该Key，遵循已有秒级兜底设置。
+				cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
+				require.False(t, repo.rateLimitCalls[0].Before(start.Add(cooldown)))
+				require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
 			},
 		},
 		{
@@ -2123,6 +2128,7 @@ func TestOpenAIGatewayService_OAuthPassthrough_CodexTuiIdentityUnified(t *testin
 }
 
 func TestOpenAIGatewayService_CodexFingerprintHTTPTransformedHeaderBodyParityAndDefaultCacheKey(t *testing.T) {
+	useCodexWireProjectionForTest(t, false)
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -2182,7 +2188,187 @@ func TestOpenAIGatewayService_CodexFingerprintHTTPTransformedHeaderBodyParityAnd
 	require.Equal(t, gjson.Get(bodyTurnMetadata, "turn_id").String(), gjson.Get(headerTurnMetadata, "turn_id").String())
 }
 
+// 保留旧 wire 字段的兼容用例显式选择旧策略，并恢复调用前开关，避免污染全套测试。
+func useCodexWireProjectionForTest(t *testing.T, enabled bool) {
+	t.Helper()
+	previous := codexIdentityEnforcement.Load()
+	SetCodexIdentityEnforcementEnabled(enabled)
+	t.Cleanup(func() { SetCodexIdentityEnforcementEnabled(previous) })
+}
+
+func TestOpenAIGatewayService_CodexFingerprintWireProjectionHTTPModes(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		for _, raw := range []bool{false, true} {
+			t.Run(fmt.Sprintf("enforcement=%t/raw=%t", enabled, raw), func(t *testing.T) {
+				useCodexWireProjectionForTest(t, enabled)
+				gin.SetMode(gin.TestMode)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				c.Request.Header.Set("session-id", "header-session")
+				c.Request.Header.Set("x-codex-turn-metadata", `{"installation_id":"client-install","session_id":"header-session"}`)
+				upstream := &httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+				}}
+				svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream, toolCorrector: NewCodexToolCorrector()}
+				account := newTestOAuthAccount(4499, map[string]any{codexFingerprintModeExtraKey: "session", "openai_oauth_passthrough": raw})
+				account.Status, account.Schedulable, account.Concurrency = StatusActive, true, 1
+				account.Credentials = map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"}
+				body := []byte(`{"model":"gpt-5.2","stream":false,"prompt_cache_key":"body-session","client_metadata":{"session_id":"body-session"},"input":[{"type":"message","role":"user","content":"hi"}]}`)
+				_, err := svc.Forward(context.Background(), c, account, body)
+				require.NoError(t, err)
+				require.NotNil(t, upstream.lastReq)
+				header := upstream.lastReq.Header
+				seed, ok := codexFingerprintSeed(account.Extra)
+				require.True(t, ok)
+				wantSession := resolveConvergedSessionID(seed)
+				wantInstall := resolveConvergedInstallationID(account, seed)
+				wantThread := resolveConvergedThreadID(seed, "header-session")
+				t.Logf("get/raw installation=%q/%q legacy-session=%q/%q canonical-session=%q", header.Get("x-codex-installation-id"), getHeaderRaw(header, "x-codex-installation-id"), header.Get("Session_Id"), getHeaderRaw(header, "session_id"), getHeaderRaw(header, "session-id"))
+				require.Equal(t, wantSession, getHeaderRaw(header, "session-id"))
+				require.Equal(t, wantThread, getHeaderRaw(header, "thread-id"))
+				require.Equal(t, wantInstall, gjson.GetBytes(upstream.lastBody, "client_metadata.x-codex-installation-id").String())
+				require.Equal(t, wantSession, gjson.GetBytes(upstream.lastBody, "client_metadata.session_id").String())
+				require.Equal(t, wantSession, gjson.Get(getHeaderRaw(header, "x-codex-turn-metadata"), "session_id").String())
+				require.Equal(t, wantInstall, gjson.Get(getHeaderRaw(header, "x-codex-turn-metadata"), "installation_id").String())
+				require.Equal(t, wantThread, gjson.Get(getHeaderRaw(header, "x-codex-turn-metadata"), "thread_id").String())
+				originator, pairedUA, paired := openai.PairCodexClientIdentity(getHeaderRaw(header, "user-agent"))
+				require.True(t, paired)
+				require.Equal(t, pairedUA, getHeaderRaw(header, "user-agent"))
+				require.Equal(t, originator, getHeaderRaw(header, "originator"))
+				require.Equal(t, openai.CodexUserAgentVersion(pairedUA), getHeaderRaw(header, "version"))
+				if enabled {
+					require.Empty(t, getHeaderRaw(header, "x-codex-installation-id"))
+					require.Empty(t, getHeaderRaw(header, "session_id"))
+				} else {
+					require.Equal(t, wantInstall, getHeaderRaw(header, "x-codex-installation-id"))
+					require.Equal(t, wantSession, getHeaderRaw(header, "session_id"))
+				}
+			})
+		}
+	}
+}
+
+func TestOpenAIGatewayService_CodexFingerprintProjectedCompactAndBridge(t *testing.T) {
+	useCodexWireProjectionForTest(t, true)
+	for _, compact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("compact=%t", compact), func(t *testing.T) {
+			path, body := "/v1/responses/compact", `{"model":"gpt-5.4","prompt_cache_key":"body-session","client_metadata":{"session_id":"body-session"},"input":[{"type":"message","role":"user","content":"compress"}]}`
+			response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"cmp_1","usage":{"input_tokens":1,"output_tokens":1}}`))}
+			if !compact {
+				path = "/v1/responses"
+				body = `{"model":"gpt-5.5","stream":true,"prompt_cache_key":"anthropic-metadata-bridge-session","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"` + openAICompatClaudeCodeTodoGuardMarker + `"}]},{"type":"message","role":"user","content":"hi"}]}`
+				response.StatusCode = http.StatusBadRequest
+				response.Body = io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"bridge stop"}}`))
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			c.Request.Header.Set("session_id", "client-session")
+			c.Request.Header.Set(openAICodexTurnStateHeader, "continuation-state")
+			upstream := &httpUpstreamRecorder{resp: response}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream, toolCorrector: NewCodexToolCorrector()}
+			account := newTestOAuthAccount(4498, map[string]any{codexFingerprintModeExtraKey: "session", "openai_oauth_passthrough": compact})
+			account.Status, account.Schedulable = StatusActive, true
+			account.Credentials = map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"}
+			if compact {
+				stageCodexFingerprintIDs(c, &codexFingerprintIDs{accountID: account.ID, mode: codexFingerprintSession, sessionID: "stale-session", windowID: "stale-window"})
+			}
+			_, err := svc.Forward(t.Context(), c, account, []byte(body))
+			if compact {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			require.NotNil(t, upstream.lastReq)
+			h := upstream.lastReq.Header
+			t.Logf("get/raw legacy-session=%q/%q canonical-session=%q", h.Get("Session_Id"), getHeaderRaw(h, "session_id"), getHeaderRaw(h, "session-id"))
+			require.NotEmpty(t, getHeaderRaw(h, "session-id"))
+			require.NotEmpty(t, getHeaderRaw(h, "thread-id"))
+			require.Empty(t, getHeaderRaw(h, "session_id"))
+			require.Empty(t, getHeaderRaw(h, "x-codex-installation-id"))
+			require.Empty(t, getHeaderRaw(h, "OpenAI-Beta"))
+			require.Equal(t, "continuation-state", getHeaderRaw(h, openAICodexTurnStateHeader))
+			if compact {
+				require.Equal(t, "application/json", getHeaderRaw(h, "Accept"))
+				require.Empty(t, getHeaderRaw(h, "x-codex-window-id"))
+				require.Equal(t, "body-session", gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String())
+				require.Equal(t, "body-session", gjson.GetBytes(upstream.lastBody, "client_metadata.session_id").String())
+			} else {
+				require.Empty(t, getHeaderRaw(h, "originator"))
+				require.Empty(t, gjson.GetBytes(upstream.lastBody, "instructions").String())
+				require.False(t, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").Exists())
+			}
+		})
+	}
+}
+
+func TestOpenAIGatewayService_CodexFingerprintProjectionPreservesHarvestPin(t *testing.T) {
+	useCodexWireProjectionForTest(t, true)
+	svc, repo := astraStoredTicketFixture(t, func(*http.Request) (*http.Response, error) {
+		return astraStoredTicketResponse(fakeCodexTicketState(780)), nil
+	})
+	account := repo.accounts[1]
+	svc.harvestVerifiedOpenAICodexTicket(t.Context(), account, OpenAICodexStateProbeDefaultModel)
+	ticket := svc.lookupOpenAICodexTicket(account, OpenAICodexStateProbeDefaultModel)
+	require.NotNil(t, ticket)
+	require.NotEmpty(t, ticket.SessionID)
+	require.Equal(t, ticket.SessionID, svc.harvestPinnedSessionForModel(t.Context(), account, OpenAICodexStateProbeDefaultModel))
+	for _, raw := range []bool{false, true} {
+		t.Run(fmt.Sprintf("raw=%t", raw), func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			c.Request.Header.Set("session_id", "client-session")
+			stageCodexFingerprintIDs(c, &codexFingerprintIDs{accountID: account.ID, mode: codexFingerprintSession, sessionID: "must-not-replace-harvest-session", installationID: "must-not-replace-harvest-device"})
+			body := []byte(`{"model":"gpt-6-astra","input":"business","stream":true}`)
+			var req *http.Request
+			var err error
+			if raw {
+				req, err = svc.buildUpstreamRequestOpenAIPassthrough(t.Context(), c, account, body, "test-token")
+			} else {
+				req, err = svc.buildUpstreamRequest(t.Context(), c, account, body, "test-token", true, "client-cache", true)
+			}
+			require.NoError(t, err)
+			require.Equal(t, ticket.SessionID, getHeaderRaw(req.Header, "session-id"))
+			require.Empty(t, getHeaderRaw(req.Header, "session_id"))
+			require.Empty(t, getHeaderRaw(req.Header, "x-codex-installation-id"))
+			require.NotContains(t, getHeaderRaw(req.Header, "x-codex-turn-metadata"), "must-not-replace-harvest")
+		})
+	}
+}
+
+func TestOpenAIGatewayService_CodexFingerprintRawHarvestKeepsIssuingMetadata(t *testing.T) {
+	useCodexWireProjectionForTest(t, true)
+	svc, repo := astraStoredTicketFixture(t, func(*http.Request) (*http.Response, error) {
+		return astraStoredTicketResponse(fakeCodexTicketState(780)), nil
+	})
+	account := repo.accounts[1]
+	account.Extra[codexFingerprintModeExtraKey] = "session"
+	account.Extra[codexFingerprintSeedExtraKey] = testCodexFingerprintSeed
+	account.Extra["openai_oauth_passthrough"] = true
+	svc.harvestVerifiedOpenAICodexTicket(t.Context(), account, OpenAICodexStateProbeDefaultModel)
+	ticket := svc.lookupOpenAICodexTicket(account, OpenAICodexStateProbeDefaultModel)
+	require.NotNil(t, ticket)
+	require.Equal(t, ticket.SessionID, svc.harvestPinnedSessionForModel(t.Context(), account, OpenAICodexStateProbeDefaultModel))
+	upstream := &httpUpstreamRecorder{resp: codexTicketCompletedResponse(OpenAICodexStateProbeDefaultModel, "")}
+	upstream.resp.Header.Set("Content-Type", "text/event-stream")
+	upstream.resp.Body = io.NopCloser(strings.NewReader(`data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"business answer"}` + "\n\n" + `data: {"type":"response.completed","response":{"id":"resp_business","status":"completed","model":"gpt-6-astra","output":[],"usage":{"input_tokens":2,"output_tokens":1}}}` + "\n\n"))
+	svc.httpUpstream = upstream
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("session_id", "client-session")
+	body := []byte(`{"model":"gpt-6-astra","stream":true,"prompt_cache_key":"issuing-session","client_metadata":{"session_id":"issuing-session","custom":"keep"},"input":"business"}`)
+	_, err := svc.Forward(t.Context(), c, account, body)
+	require.NoError(t, err)
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, ticket.SessionID, getHeaderRaw(upstream.lastReq.Header, "session-id"))
+	require.Equal(t, "issuing-session", gjson.GetBytes(upstream.lastBody, "client_metadata.session_id").String())
+	require.Equal(t, "keep", gjson.GetBytes(upstream.lastBody, "client_metadata.custom").String())
+	require.False(t, gjson.GetBytes(upstream.lastBody, "client_metadata.x-codex-installation-id").Exists())
+	require.Nil(t, stagedCodexFingerprintIDs(c, account))
+}
+
 func TestOpenAIGatewayService_CodexFingerprintHTTPRawPassthroughHeaderBodyParityAndDefaultCacheKey(t *testing.T) {
+	useCodexWireProjectionForTest(t, false)
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -2289,6 +2475,7 @@ func TestOpenAIGatewayService_CodexFingerprintCompactDoesNotRewriteBodyCacheKeyO
 }
 
 func TestOpenAIGatewayService_CodexFingerprintMessagesBridgeDoesNotInjectBodyPromptCacheKey(t *testing.T) {
+	useCodexWireProjectionForTest(t, false)
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -2771,4 +2958,112 @@ func TestOpenAIGatewayService_OAuthPassthrough_AllowTimeoutHeadersWhenConfigured
 	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, "120000", upstream.lastReq.Header.Get("x-stainless-timeout"))
 	require.Empty(t, upstream.lastReq.Header.Get("X-Test"))
+}
+
+func TestOpenAIGatewayService_OAuthPassthrough_GroupForceOpenAIUltrafastOverridesClientTier(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+	c.Request.Header.Set("User-Agent", "codex_cli_rs/0.144.1")
+	body := []byte(`{"model":"gpt-6.1-sol","stream":true,"instructions":"test","input":"hi","service_tier":"priority"}`)
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+	}}
+	svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+	account := &Account{
+		ID: 123, Name: "oauth", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+		Credentials: map[string]any{"access_token": "oauth-token", "chatgpt_account_id": "chatgpt-acc"},
+		Extra:       map[string]any{"openai_passthrough": true}, Status: StatusActive, Schedulable: true,
+		RateMultiplier: f64p(1),
+	}
+	ctx := context.WithValue(context.Background(), ctxkey.Group, &Group{
+		ID: 7, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true,
+	})
+
+	result, err := svc.Forward(ctx, c, account, body)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, OpenAIFastTierUltrafast, gjson.GetBytes(upstream.lastBody, "service_tier").String())
+	require.NotNil(t, result.ServiceTier)
+	require.Equal(t, OpenAIFastTierUltrafast, *result.ServiceTier)
+}
+
+func TestOpenAIGatewayService_OAuthLegacy_GroupForceOpenAIUltrafast(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	account := &Account{
+		ID: 123, Name: "acc", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+		Credentials: map[string]any{"access_token": "oauth-token", "chatgpt_account_id": "chatgpt-acc"},
+		Extra:       map[string]any{"openai_passthrough": false, "openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeOff},
+		Status:      StatusActive, Schedulable: true, RateMultiplier: f64p(1),
+	}
+	ctx := context.WithValue(context.Background(), ctxkey.Group, &Group{
+		ID: 7, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIUltrafast: true,
+	})
+	forward := func(t *testing.T, settings *OpenAIFastPolicySettings, inputBody []byte) (*OpenAIForwardResult, *httpUpstreamRecorder, error) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(nil))
+		c.Request.Header.Set("User-Agent", "codex_cli_rs/0.1.0")
+		upstream := &httpUpstreamRecorder{resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "x-request-id": []string{"rid_group_ultrafast_legacy"}},
+			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+		}}
+		svc := newOpenAIGatewayServiceWithSettings(t, settings)
+		svc.cfg = &config.Config{Gateway: config.GatewayConfig{ForceCodexCLI: false}}
+		svc.httpUpstream = upstream
+		result, err := svc.Forward(ctx, c, account, inputBody)
+		return result, upstream, err
+	}
+
+	t.Run("injects missing tier", func(t *testing.T) {
+		result, upstream, err := forward(t, DefaultOpenAIFastPolicySettings(),
+			[]byte(`{"model":"gpt-6.1-sol","stream":false,"input":[{"type":"text","text":"hi"}]}`))
+		require.NoError(t, err)
+		require.Equal(t, OpenAIFastTierUltrafast, gjson.GetBytes(upstream.lastBody, "service_tier").String())
+		require.NotNil(t, result.ServiceTier)
+		require.Equal(t, OpenAIFastTierUltrafast, *result.ServiceTier)
+	})
+
+	t.Run("overrides client priority", func(t *testing.T) {
+		result, upstream, err := forward(t, DefaultOpenAIFastPolicySettings(),
+			[]byte(`{"model":"gpt-6.1-sol","stream":false,"service_tier":"fast","input":[{"type":"text","text":"hi"}]}`))
+		require.NoError(t, err)
+		require.Equal(t, OpenAIFastTierUltrafast, gjson.GetBytes(upstream.lastBody, "service_tier").String())
+		require.NotNil(t, result.ServiceTier)
+		require.Equal(t, OpenAIFastTierUltrafast, *result.ServiceTier)
+	})
+
+	t.Run("global ultrafast filter remains authoritative", func(t *testing.T) {
+		result, upstream, err := forward(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
+			ServiceTier: OpenAIFastTierUltrafast, Action: BetaPolicyActionFilter, Scope: BetaPolicyScopeAll,
+		}}}, []byte(`{"model":"gpt-6.1-sol","stream":false,"input":[{"type":"text","text":"hi"}]}`))
+		require.NoError(t, err)
+		require.False(t, gjson.GetBytes(upstream.lastBody, "service_tier").Exists())
+		require.Nil(t, result.ServiceTier)
+	})
+
+	t.Run("global force_priority downgrades the forced ultrafast", func(t *testing.T) {
+		result, upstream, err := forward(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
+			ServiceTier: OpenAIFastTierUltrafast, Action: OpenAIFastPolicyActionForcePriority, Scope: BetaPolicyScopeAll,
+		}}}, []byte(`{"model":"gpt-6.1-sol","stream":false,"input":[{"type":"text","text":"hi"}]}`))
+		require.NoError(t, err)
+		require.Equal(t, OpenAIFastTierPriority, gjson.GetBytes(upstream.lastBody, "service_tier").String())
+		require.NotNil(t, result.ServiceTier)
+		require.Equal(t, OpenAIFastTierPriority, *result.ServiceTier)
+	})
+
+	t.Run("global ultrafast block rejects with 403", func(t *testing.T) {
+		_, upstream, err := forward(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
+			ServiceTier: OpenAIFastTierUltrafast, Action: BetaPolicyActionBlock, Scope: BetaPolicyScopeAll,
+		}}}, []byte(`{"model":"gpt-6.1-sol","stream":false,"input":[{"type":"text","text":"hi"}]}`))
+		var blocked *OpenAIFastBlockedError
+		require.ErrorAs(t, err, &blocked)
+		require.Nil(t, upstream.lastReq)
+	})
 }

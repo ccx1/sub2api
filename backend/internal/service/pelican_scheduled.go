@@ -85,6 +85,7 @@ func (s *ScheduledTestRunnerService) runPelicanPlan(ctx context.Context, plan *S
 		return
 	}
 	snapshot := *plan.PelicanConfig
+	snapshot.QualityRestoreDiagnostic = nil
 	snapshot.TriggerSource = plan.TriggerSource
 	if snapshot.TriggerSource == "" {
 		snapshot.TriggerSource = "scheduled"
@@ -112,6 +113,7 @@ func (s *ScheduledTestRunnerService) runPelicanPlan(ctx context.Context, plan *S
 		if plan.PelicanConfig.Quality != nil {
 			result.QualityRoundID = until.Format(time.RFC3339Nano)
 			cfg := *result.PelicanConfig
+			cfg.QualityRestoreDiagnostic = plan.QualityRestoreDiagnostic
 			cfg.QualityModelOutcomes, cfg.QualityModelActions = plan.QualityModelOutcomes, plan.QualityModelActions
 			result.PelicanConfig = &cfg
 		}
@@ -146,7 +148,10 @@ func (s *ScheduledTestRunnerService) runPelicanSample(ctx context.Context, plan 
 		}
 	}()
 	var err error
-	result, err = s.runPelican(ctx, plan.AccountID, plan.ModelID, plan.PelicanConfig)
+	if plan.PelicanConfig.QuestionKind == QualityRandomQuestionKind && (plan.PelicanConfig.RandomQuestion == nil || plan.PelicanConfig.Prompt == "" || plan.PelicanConfig.Quality == nil || plan.PelicanConfig.Quality.ExpectedAnswer == "") {
+		return failure("random_question_not_prepared")
+	}
+	result, err = s.runPelicanAnswer(ctx, plan)
 	if err != nil {
 		return failure(fmt.Sprint(err))
 	}
@@ -154,6 +159,16 @@ func (s *ScheduledTestRunnerService) runPelicanSample(ctx context.Context, plan 
 		return failure("scheduled_test_empty_result: background sample returned no result")
 	}
 	if plan.PelicanConfig.Quality != nil && result.Status == "success" {
+		if plan.PelicanConfig.Quality.Action == QualityActionOpenAITwoFAAdmission {
+			verdict := "unknown"
+			if strings.TrimSpace(result.ResponseText) == "21" {
+				verdict = "correct"
+			} else if strings.TrimSpace(result.ResponseText) == "29" {
+				verdict = "incorrect"
+			}
+			applyQualityJudgment(result, &QualityJudgment{Verdict: verdict, Reason: "2FA admission exact answer"})
+			return result
+		}
 		var judgment *QualityJudgment
 		if s.judgeQuality != nil {
 			judgment = s.judgeQuality(ctx, plan.AccountID, plan.PelicanConfig, result.ResponseText)

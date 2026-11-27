@@ -145,7 +145,10 @@ func (s *openAIFirstOutputStage) prepareWrite(incoming int) error {
 	}
 	file, err := s.createTemp()
 	if err != nil {
-		return fmt.Errorf("create first-output spool: %w", err)
+		// Unavailable temporary storage must not fail an otherwise valid stream.
+		// Keep buffering in memory under the same stage limit.
+		s.memoryOnly = true
+		return nil
 	}
 	path := file.Name()
 	// Unlink before writing any request data. Unix keeps the file descriptor
@@ -279,6 +282,7 @@ func (s *OpenAIGatewayService) newOpenAIFirstOutputTimeoutError(
 		s.rateLimitService.HandleStreamTimeout(ctx, account, originalModel)
 	}
 	return &UpstreamFailoverError{
+		HeaderTimeout:   phase == "response_headers",
 		StatusCode:      http.StatusGatewayTimeout,
 		ResponseBody:    []byte(`{"error":{"type":"first_output_timeout","message":"Upstream produced no output before the deadline"}}`),
 		ResponseHeaders: responseHeaders.Clone(), SafeToFailoverAfterWrite: true,

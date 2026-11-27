@@ -21,6 +21,9 @@ import (
 
 func normalizeOpenAIWSLogValue(value string) string {
 	trimmed := strings.TrimSpace(value)
+	if trimmed != "invalid_encrypted_content" && trimmed != "thinking_signature_invalid" {
+		trimmed = redactOpenAIEncryptedDiagnostic(trimmed)
+	}
 	if trimmed == "" {
 		return "-"
 	}
@@ -172,7 +175,7 @@ func openAIWSEventShouldParseUsage(eventType string) bool {
 }
 
 func openAIWSMessageShouldParseUsage(eventType string, message []byte) bool {
-	return openAIWSEventShouldParseUsage(eventType) && bytes.Contains(message, []byte(`"usage"`))
+	return openAIWSEventShouldParseUsage(eventType) && (openAIStreamEventTypeIsTerminal(eventType) || bytes.Contains(message, []byte(`"usage"`)))
 }
 
 func parseOpenAIWSEventEnvelope(message []byte) (eventType string, responseID string, response gjson.Result) {
@@ -199,11 +202,23 @@ func openAIWSMessageLikelyContainsToolCalls(message []byte) bool {
 }
 
 func parseOpenAIWSResponseUsageFromCompletedEvent(message []byte, usage *OpenAIUsage) {
-	if usage == nil || len(message) == 0 || !bytes.Contains(message, []byte(`"usage"`)) {
+	if usage == nil || len(message) == 0 {
+		return
+	}
+	eventType := effectiveOpenAISSEEventType(message, "")
+	terminal := openAIStreamEventTypeIsTerminal(eventType)
+	if terminal {
+		usage.CacheReadKnown = false
+	}
+	if !bytes.Contains(message, []byte(`"usage"`)) {
 		return
 	}
 	if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(message); ok {
-		if openAIStreamEventTypeIsTerminal(effectiveOpenAISSEEventType(message, "")) {
+		if eventType != "response.completed" && eventType != "response.done" {
+			parsedUsage.CacheReadKnown = false
+		}
+		mergeOpenAIProtectionUsageEvidence(*usage, &parsedUsage)
+		if terminal {
 			if !openAIUsageHasTokens(&parsedUsage) && openAIUsageHasTokens(usage) {
 				return
 			}
@@ -225,6 +240,9 @@ func parseOpenAIWSErrorEventFields(message []byte) (code string, errType string,
 func summarizeOpenAIWSErrorEventFieldsFromRaw(codeRaw, errTypeRaw, errMessageRaw string) (code string, errType string, errMessage string) {
 	code = truncateOpenAIWSLogValue(codeRaw, openAIWSLogValueMaxLen)
 	errType = truncateOpenAIWSLogValue(errTypeRaw, openAIWSLogValueMaxLen)
+	if openAIEncryptedErrorCode(codeRaw) {
+		errMessageRaw = openAIEncryptedErrorRedacted
+	}
 	errMessage = truncateOpenAIWSLogValue(errMessageRaw, openAIWSLogValueMaxLen)
 	return code, errType, errMessage
 }
@@ -555,9 +573,11 @@ func summarizeOpenAIWSReadCloseError(err error) (status string, reason string) {
 	closeReason := "-"
 	var closeErr coderws.CloseError
 	if errors.As(err, &closeErr) {
+		closeReason = "upstream_websocket_closed"
+		const code = "encrypted_agent_recovery_owner_unavailable"
 		reasonText := strings.TrimSpace(closeErr.Reason)
-		if reasonText != "" {
-			closeReason = normalizeOpenAIWSLogValue(reasonText)
+		if reasonText == code || strings.HasPrefix(reasonText, code+":") {
+			closeReason = code
 		}
 	}
 	return normalizeOpenAIWSLogValue(closeStatus), closeReason

@@ -34,8 +34,12 @@ func (s *AccountUsageService) persistOpenAIUsageProbeSnapshot(ctx context.Contex
 	defer unlock()
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.accountRepo.UpdateExtra(writeCtx, account.ID, updates); err != nil {
+	written, err := persistCodexUsageUpdates(writeCtx, s.accountRepo, account.ID, updates)
+	if err != nil {
 		return fmt.Errorf("persist shared usage snapshot: %w", err)
+	}
+	if !written {
+		return nil
 	}
 	if len(observed) > 0 {
 		recoverOpenAIQuotaRateLimit(writeCtx, s.accountRepo, observed[0], updates)

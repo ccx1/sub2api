@@ -17,6 +17,9 @@ const openAICodexTicketProbeResponseLimit = 4 << 20
 var errOpenAICodexTicketControlsChanged = errors.New("codex ticket probe stopped by current controls")
 
 type openAICodexTicketProbeInput struct {
+	AstraSelection                string
+	AstraSeed                     *astraTicketSeed
+	AstraHeaders                  http.Header
 	Account                       *Account
 	Token, Model, ProxyURL, State string
 	Timeout                       time.Duration
@@ -240,11 +243,22 @@ func (s *OpenAIGatewayService) buildOpenAICodexTicketProbeRequest(ctx context.Co
 	} else {
 		applyOpenAICodexTicketCookies(in.CookieJar, req)
 	}
+	for name, values := range req.Header {
+		if in.AstraHeaders != nil {
+			in.AstraHeaders[name] = append([]string(nil), values...)
+		}
+	}
+	if in.AstraSelection != "" {
+		req = req.WithContext(WithAstraTicketBorrowingDisabled(req.Context()))
+	}
 	return req, nil
 }
 
 // 合成探测与业务复验均走现有专用传输；保留 TLS 配置，不经过插件路由。
 func (s *OpenAIGatewayService) doOpenAICodexTicketProbe(req *http.Request, in openAICodexTicketProbeInput) (*http.Response, error) {
+	if !s.astraCollectionCurrent(req.Context(), in) {
+		return nil, errOpenAICodexTicketControlsChanged
+	}
 	if err := guardLocalAccountExecution(req.Context(), in.Account, s.accountRepo); err != nil {
 		return nil, err
 	}

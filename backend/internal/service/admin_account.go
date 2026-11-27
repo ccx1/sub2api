@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/accounttimer"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -100,6 +101,8 @@ func cloneAccountJSONMap(value map[string]any) (map[string]any, error) {
 var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	// A retry identity belongs to the operation that created one copy, not to later copies.
 	duplicateAccountOperationIDExtraKey: {},
+	// Keep the copy's local name until its administrator opts into group sync.
+	UpstreamBillingGroupSyncEnabledExtraKey: {},
 	// External sync identity belongs to one local account only.
 	OpenAICPSCookieStateExtraKey: {},
 	"crs_account_id":             {},
@@ -338,6 +341,9 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
+	if err := ValidateHeaderOverrideVariableUsage(input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
 	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
@@ -391,6 +397,9 @@ func ValidateOpenAILongContextBillingExtra(platform string, extra map[string]any
 }
 
 func normalizeOpenAILongContextBillingExtra(platform string, extra map[string]any) (map[string]any, error) {
+	if err := ValidateOpenAIUploadTimeoutExtra(platform, extra); err != nil {
+		return nil, err
+	}
 	if platform != PlatformOpenAI {
 		return extra, nil
 	}
@@ -431,13 +440,22 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, input *Updat
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	delete(accountExtra, OpenAITwoFAAdmissionExtraKey)
+	if err := ValidateOpenAIUploadTimeoutExtra(input.Platform, accountExtra); err != nil {
+		return nil, err
+	}
 	accountExtra = preserveVM2APIManagedExtra(accountExtra, nil)
 	if err := ValidateOpenAIRequestTimezoneExtra(input.Platform, accountExtra); err != nil {
 		return nil, err
 	}
 	DropOpenAICPSCookieExtra(accountExtra)
-	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
-		return nil, errors.New("typesafe accounts only support apikey credentials")
+	if (input.Platform == PlatformTypeSafe || input.Platform == PlatformMistral || input.Platform == PlatformQwen) && input.Type != AccountTypeAPIKey {
+		return nil, fmt.Errorf("%s accounts only support apikey credentials", input.Platform)
+	}
+	if input.Platform == PlatformQwen {
+		if err := validateQwenCacheCredentials(input.Credentials); err != nil {
+			return nil, err
+		}
 	}
 	if err := NormalizeOpenAICPSExtra(accountExtra); err != nil {
 		return nil, err
@@ -463,6 +481,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	// Probe/session state is system-managed. New accounts always start with automatic refresh disabled.
 	delete(accountExtra, UpstreamBillingProbeEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingRateSyncEnabledExtraKey)
+	delete(accountExtra, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingProbeExtraKey)
 	delete(accountExtra, OllamaCloudUsageSessionExtraKey)
 	delete(accountExtra, OllamaCloudUsageAutoRefreshExtraKey)
@@ -489,7 +508,14 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	if err := ValidateOpenAICPSAccount(account); err != nil {
 		return nil, err
 	}
-	if input.ProbeEnabled != nil && *input.ProbeEnabled {
+	if err := validateOpenAIRPMExtra(account, account.Extra); err != nil {
+		return nil, err
+	}
+	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
+	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
+		return nil, ErrUpstreamBillingGroupSyncRequiresProbe
+	}
+	if groupSync || (input.ProbeEnabled != nil && *input.ProbeEnabled) {
 		if !isUpstreamBillingProbeAccount(account) {
 			return nil, ErrUpstreamBillingProbeAccountInvalid
 		}
@@ -497,6 +523,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 			account.Extra = make(map[string]any)
 		}
 		account.Extra[UpstreamBillingProbeEnabledExtraKey] = true
+		if groupSync {
+			account.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = true
+		}
 	}
 	if account.IsRandomProxy() {
 		account.ProxyID = nil
@@ -540,6 +569,12 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := ValidateOpenAIImageSizeTiersExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := validateAccountQuotaConfig(input.Extra); err != nil {
+		return nil, err
+	}
 	input, err := s.applyAccountImportDefaults(ctx, input)
 	if err != nil {
 		return nil, err
@@ -591,6 +626,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
+	if err := ValidateHeaderOverrideVariableUsage(input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
 	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
@@ -599,6 +637,12 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 
 	account, err := buildAccountForCreate(input, accountExtra)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateAccountGatewayPatch(account, input.Extra, input.Credentials); err != nil {
+		return nil, err
+	}
+	if err := s.validateSIWCAccount(ctx, account); err != nil {
 		return nil, err
 	}
 	if err := s.validateAccountRandomProxyGroup(ctx, account); err != nil {
@@ -622,12 +666,27 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := s.prepareAccountCreationOptions(ctx, account, input); err != nil {
 		return nil, err
 	}
+	if err := validateAccountAdoptedOptions(account); err != nil {
+		return nil, err
+	}
+	if err := s.validateAdoptedAccountSettlement(account); err != nil {
+		return nil, err
+	}
+	if err := s.applyOAuthImportScheduling(ctx, input, account); err != nil {
+		return nil, err
+	}
 	if err := s.settingService.VM2APIService().ValidateAccount(ctx, account); err != nil {
 		return nil, err
 	}
 	account.GroupIDs = append([]int64(nil), groupIDs...)
+	if err := s.prepareOpenAITwoFAAdmission(ctx, input, account); err != nil {
+		return nil, err
+	}
 	if err := prepareAccountAdmission(ctx, s.accountRepo, account); err != nil {
 		return nil, err
+	}
+	if account.InitialAdmissionPlan != nil && qualityAdmissionPrecheckFromAccount(account) != nil {
+		return nil, fmt.Errorf("首次 2FA 准入与分组前置质检不能同时管理同一账号，请选择一套策略")
 	}
 	groupIDs = account.GroupIDs
 	if err := ValidateObserverGroupBindings(ctx, groupIDs); err != nil {
@@ -641,42 +700,53 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		if err := s.accountRepo.Create(ctx, account); err != nil {
 			return nil, err
 		}
-		if len(groupIDs) > 0 {
+		if len(groupIDs) > 0 && account.InitialAdmissionPlan == nil {
 			if err := s.accountRepo.BindGroups(ctx, account.ID, groupIDs); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	// OAuth 账号：创建后异步设置隐私。
-	// 使用 Ensure（幂等）而非 Force：新建账号 Extra 为空时效果相同，但更安全。
-	if account.Type == AccountTypeOAuth && !account.IsVM2APIExecution() {
-		switch account.Platform {
-		case PlatformOpenAI:
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						slog.Error("create_account_openai_privacy_panic", "account_id", account.ID, "recover", r)
-					}
+	AfterAccountCommit(ctx, func(_ context.Context) {
+		// OAuth 账号：创建后异步设置隐私。
+		// 使用 Ensure（幂等）而非 Force：新建账号 Extra 为空时效果相同，但更安全。
+		if account.Type == AccountTypeOAuth && !account.IsVM2APIExecution() {
+			switch account.Platform {
+			case PlatformOpenAI:
+				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("create_account_openai_privacy_panic", "account_id", account.ID, "recover", r)
+						}
+					}()
+					s.EnsureOpenAIPrivacy(context.Background(), account)
 				}()
-				s.EnsureOpenAIPrivacy(context.Background(), account)
-			}()
-		case PlatformAntigravity:
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						slog.Error("create_account_antigravity_privacy_panic", "account_id", account.ID, "recover", r)
-					}
+			case PlatformAntigravity:
+				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("create_account_antigravity_privacy_panic", "account_id", account.ID, "recover", r)
+						}
+					}()
+					s.EnsureAntigravityPrivacy(context.Background(), account)
 				}()
-				s.EnsureAntigravityPrivacy(context.Background(), account)
-			}()
+			}
 		}
-	}
+	})
 
 	return account, nil
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if err := ValidateOpenAIImageSizeTiersExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := validateAccountQuotaConfig(input.Extra); err != nil {
+		return nil, err
+	}
+	// 普通配置保存不能覆盖定时调度结果，也不代表人工切换调度。
+	ctx = accounttimer.WithPreservedSchedulable(accounttimer.WithoutManualIntent(ctx))
+	ctx = withAccountStatusPreservation(ctx, input.Status == "")
 	DropOpenAICPSCookieExtra(input.Extra)
 	ctx = WithAccountProxyRegionWrite(ctx, input.Extra)
 	if err := ValidateGroupAllowedModels(input.GroupAllowedModels); err != nil {
@@ -687,12 +757,26 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		return nil, err
 	}
 	previousExecution := *account
+	if err := validateAccountGatewayPatch(account, input.Extra, input.Credentials); err != nil {
+		return nil, err
+	}
 	previousExecution.Extra = maps.Clone(account.Extra)
+	if err := prepareVertexAuthModeUpdate(account, input); err != nil {
+		return nil, err
+	}
+	if input.Platform != "" && input.Platform != account.Platform {
+		version := &AccountPlatformChangeVersion{Platform: account.Platform, Type: account.Type, UpdatedAt: account.UpdatedAt}
+		account, err = s.prepareAccountPlatformChange(ctx, account, input)
+		if err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, accountPlatformChangeKey{}, version)
+	}
 	if input.Extra != nil {
 		input.Extra = preserveVM2APIManagedExtra(input.Extra, account.Extra)
 	}
-	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
-		return nil, errors.New("typesafe accounts only support apikey credentials")
+	if (account.Platform == PlatformTypeSafe || account.Platform == PlatformMistral || account.Platform == PlatformQwen) && input.Type != "" && input.Type != AccountTypeAPIKey {
+		return nil, fmt.Errorf("%s accounts only support apikey credentials", account.Platform)
 	}
 	var normalizedExtra map[string]any
 	if input.Extra != nil {
@@ -805,10 +889,16 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// Strip SSO/password residue that must never sit next to OAuth tokens.
 		account.Credentials = SanitizeStoredCredentials(account.Platform, account.Credentials)
 	}
+	// 放在 credentials 分支之外：只改账号类型（不带 credentials）的更新同样要拦，
+	// 否则 api_key 账号改成 OAuth 后会把带变量的覆写值留在 OAuth 账号上。
+	if err := ValidateHeaderOverrideVariableUsage(account.Type, account.Credentials); err != nil {
+		return nil, err
+	}
 	// Extra 使用 map：需要区分“未提供(nil)”与“显式清空({})”。
 	// 关闭配额限制时前端会删除 quota_* 键并提交 extra:{}，此时也必须落库。
 	requestedProbeEnabledUpdate := input.ProbeEnabled
 	requestedRateSyncEnabledUpdate := input.RateSyncEnabled
+	groupSyncUpdate := input.GroupSyncEnabled
 	if input.Extra != nil {
 		requestedProbeEnabled, hasRequestedProbeEnabled := normalizedExtra[UpstreamBillingProbeEnabledExtraKey]
 		if hasRequestedProbeEnabled {
@@ -823,12 +913,15 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		delete(normalizedExtra, UpstreamBillingProbeEnabledExtraKey)
 		delete(normalizedExtra, UpstreamBillingRateSyncEnabledExtraKey)
+		delete(normalizedExtra, UpstreamBillingGroupSyncEnabledExtraKey)
 		delete(normalizedExtra, UpstreamBillingProbeExtraKey)
 		delete(normalizedExtra, OllamaCloudUsageSessionExtraKey)
 		delete(normalizedExtra, OllamaCloudUsageAutoRefreshExtraKey)
 		delete(normalizedExtra, OllamaCloudUsageSnapshotExtraKey)
 		delete(normalizedExtra, OpenCodeGoUsageAutoRefreshExtraKey)
 		delete(normalizedExtra, OpenCodeGoUsageSnapshotExtraKey)
+		delete(normalizedExtra, grokObservedModelsExtraKey)
+		delete(normalizedExtra, UpstreamModelMetadataExtraKey)
 		// 保留配额用量和专用服务受管字段，防止普通账号编辑意外覆盖。
 		for _, key := range []string{
 			"quota_used",
@@ -837,8 +930,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			"quota_weekly_used",
 			"quota_weekly_start",
 			grokBillingExtraKey,
+			grokObservedModelsExtraKey,
+			UpstreamModelMetadataExtraKey,
 			UpstreamBillingProbeEnabledExtraKey,
 			UpstreamBillingRateSyncEnabledExtraKey,
+			UpstreamBillingGroupSyncEnabledExtraKey,
 			UpstreamBillingProbeExtraKey,
 			OllamaCloudUsageSessionExtraKey,
 			OllamaCloudUsageAutoRefreshExtraKey,
@@ -878,12 +974,27 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		account.Extra = prepareCodexFingerprintExtraForUpdate(account, account.Extra)
 	}
 	account.Extra = NormalizeProxyModeExtra(account.Extra)
+	if err := s.validateSIWCAccount(ctx, account); err != nil {
+		return nil, err
+	}
 	if err := ValidatePrismBrowserAccount(account); err != nil {
 		return nil, err
 	}
 	BoundAccountProtectionConcurrency(account)
+	if err := validateAccountAdoptedOptions(account); err != nil {
+		return nil, err
+	}
+	if err := s.validateAdoptedAccountSettlement(account); err != nil {
+		return nil, err
+	}
 	if err := ValidateAccountProtectionConfiguration(account); err != nil {
 		return nil, err
+	}
+	if groupSyncUpdate != nil && *groupSyncUpdate {
+		if requestedProbeEnabledUpdate != nil && !*requestedProbeEnabledUpdate {
+			return nil, ErrUpstreamBillingGroupSyncRequiresProbe
+		}
+		requestedProbeEnabledUpdate = groupSyncUpdate
 	}
 	if requestedRateSyncEnabledUpdate != nil && *requestedRateSyncEnabledUpdate {
 		if requestedProbeEnabledUpdate != nil && !*requestedProbeEnabledUpdate {
@@ -898,6 +1009,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if requestedProbeEnabledUpdate != nil && !*requestedProbeEnabledUpdate {
 		disabled := false
 		requestedRateSyncEnabledUpdate = &disabled
+		groupSyncUpdate = &disabled
 	}
 	if (requestedProbeEnabledUpdate != nil && *requestedProbeEnabledUpdate) ||
 		(requestedRateSyncEnabledUpdate != nil && *requestedRateSyncEnabledUpdate) {
@@ -905,7 +1017,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, ErrUpstreamBillingProbeAccountInvalid
 		}
 	}
-	if account.Extra == nil && (requestedProbeEnabledUpdate != nil || requestedRateSyncEnabledUpdate != nil) {
+	if account.Extra == nil && (requestedProbeEnabledUpdate != nil || requestedRateSyncEnabledUpdate != nil || groupSyncUpdate != nil) {
 		account.Extra = make(map[string]any)
 	}
 	if requestedProbeEnabledUpdate != nil {
@@ -913,6 +1025,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if requestedRateSyncEnabledUpdate != nil {
 		account.Extra[UpstreamBillingRateSyncEnabledExtraKey] = *requestedRateSyncEnabledUpdate
+	}
+	if groupSyncUpdate != nil {
+		account.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = *groupSyncUpdate
 	}
 	// 影子代理恒继承母账号(由 propagateProxyToShadows 同步),不接受独立编辑——外审 B/P1;
 	// 否则要等母账号下次改 proxy 才被覆盖,期间影子会出现"有时继承、有时独立"的漂移。
@@ -934,6 +1049,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if !isUpstreamBillingProbeAccount(account) {
 			delete(account.Extra, UpstreamBillingProbeEnabledExtraKey)
 			delete(account.Extra, UpstreamBillingRateSyncEnabledExtraKey)
+			delete(account.Extra, UpstreamBillingGroupSyncEnabledExtraKey)
 		}
 	}
 	if account.Extra != nil {
@@ -1050,11 +1166,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if updater != nil {
 		if err := updater.UpdateWithAccountBillingSettings(
-			writeCtx,
-			account,
-			requestedProbeEnabledUpdate,
-			requestedRateSyncEnabledUpdate,
-			input.RateMultiplier,
+			writeCtx, account, AccountBillingSettingsUpdate{
+				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
+				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
+				SetName: input.Name != "", SetNotes: input.Notes != nil,
+			},
 		); err != nil {
 			return nil, err
 		}
@@ -1064,14 +1180,17 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err := s.accountRepo.Update(writeCtx, account); err != nil {
 			return nil, err
 		}
-		if (requestedProbeEnabledUpdate != nil || requestedRateSyncEnabledUpdate != nil) &&
+		if (requestedProbeEnabledUpdate != nil || requestedRateSyncEnabledUpdate != nil || groupSyncUpdate != nil) &&
 			isUpstreamBillingProbeAccount(account) {
-			settings := make(map[string]any, 2)
+			settings := make(map[string]any, 3)
 			if requestedProbeEnabledUpdate != nil {
 				settings[UpstreamBillingProbeEnabledExtraKey] = *requestedProbeEnabledUpdate
 			}
 			if requestedRateSyncEnabledUpdate != nil {
 				settings[UpstreamBillingRateSyncEnabledExtraKey] = *requestedRateSyncEnabledUpdate
+			}
+			if groupSyncUpdate != nil {
+				settings[UpstreamBillingGroupSyncEnabledExtraKey] = *groupSyncUpdate
 			}
 			if err := s.accountRepo.UpdateExtra(ctx, account.ID, settings); err != nil {
 				return nil, err
@@ -1088,7 +1207,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 
 	// 绑定分组
-	if input.GroupIDs != nil {
+	if input.GroupIDs != nil && AccountPlatformChangeFromContext(ctx) == nil {
 		if err := s.accountRepo.BindGroups(ctx, account.ID, *input.GroupIDs); err != nil {
 			return nil, err
 		}
@@ -1134,12 +1253,33 @@ func vm2apiAccountExpiryChanged(previous, current *Account) bool {
 // UpdateAccountExtra 仅对 Extra JSONB 做 key 级合并，避免覆盖其它运行态键
 // （如 model_rate_limits / passive_usage_* 等）。
 func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
-	if _, requested := updates[openAIRequestTimezoneExtraKey]; requested {
+	if _, exists := updates[anthropicStripClaudeCodeIdentityExtraKey]; exists {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := validateAnthropicStripIdentityExtra(account.Platform, account.Type, updates); err != nil {
+			return err
+		}
+	}
+	if _, exists := updates[OpenAISIWCEnabledKey]; exists {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.validateSIWCAccountPatch(ctx, account, updates, nil); err != nil {
+			return err
+		}
+	}
+	if hasAccountImportExtra(updates, []string{openAIRequestTimezoneExtraKey, OpenAIUploadTimeoutExtraKey}) {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
 			return err
 		}
 		if err := ValidateOpenAIRequestTimezoneExtra(account.Platform, updates); err != nil {
+			return err
+		}
+		if err := ValidateOpenAIUploadTimeoutExtra(account.Platform, updates); err != nil {
 			return err
 		}
 	}
@@ -1228,6 +1368,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	updates = stripOpenAIAutoResetCreditManagedExtra(updates, true)
 	delete(updates, UpstreamBillingProbeEnabledExtraKey)
 	delete(updates, UpstreamBillingRateSyncEnabledExtraKey)
+	delete(updates, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingProbeExtraKey)
 	delete(updates, OllamaCloudUsageSessionExtraKey)
 	delete(updates, OllamaCloudUsageAutoRefreshExtraKey)
@@ -1270,6 +1411,13 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	if input.GroupSyncEnabled != nil && *input.GroupSyncEnabled {
+		if input.ProbeEnabled != nil && !*input.ProbeEnabled {
+			return nil, ErrUpstreamBillingGroupSyncRequiresProbe
+		}
+		enabled := true
+		input.ProbeEnabled = &enabled
+	}
 	input.Extra = preserveVM2APIManagedExtra(input.Extra, nil)
 	DropOpenAICPSCookieExtra(input.Extra)
 	ctx = WithAccountProxyRegionWrite(ctx, input.Extra)
@@ -1296,6 +1444,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
+	delete(input.Extra, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingProbeExtraKey)
 	delete(input.Extra, OllamaCloudUsageSessionExtraKey)
 	delete(input.Extra, OllamaCloudUsageAutoRefreshExtraKey)
@@ -1304,6 +1453,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, OpenCodeGoUsageSnapshotExtraKey)
 
 	if len(input.AccountIDs) == 0 && input.Filters != nil {
+		filters := input.Filters
+		if strings.TrimSpace(filters.Platform) == "" && strings.TrimSpace(filters.Type) == "" &&
+			strings.TrimSpace(filters.Status) == "" && strings.TrimSpace(filters.Group) == "" &&
+			strings.TrimSpace(filters.Search) == "" && strings.TrimSpace(filters.PrivacyMode) == "" {
+			return nil, infraerrors.BadRequest("BULK_UPDATE_SCOPE_REQUIRED", "Select account IDs or provide a non-empty account filter")
+		}
 		accountIDs, err := s.resolveBulkUpdateTargetIDs(ctx, input.Filters)
 		if err != nil {
 			return nil, err
@@ -1338,6 +1493,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if len(input.AccountIDs) == 0 {
 		return result, nil
 	}
+	if err := s.validateBulkAccountQuota(ctx, input); err != nil {
+		return nil, err
+	}
+	if err := s.validateBulkAccountGatewayOptions(ctx, input); err != nil {
+		return nil, err
+	}
 	if err := validateVM2APIBulkPolicy(ctx, s.settingService.VM2APIService(), s.accountRepo, input); err != nil {
 		return nil, err
 	}
@@ -1350,7 +1511,30 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 	openAISettings, err := normalizeBulkOpenAISettings(input)
-	if _, requested := input.Extra[openAIRequestTimezoneExtraKey]; requested {
+	if _, exists := input.Extra[anthropicStripClaudeCodeIdentityExtraKey]; exists {
+		for _, id := range input.AccountIDs {
+			account, err := s.accountRepo.GetByID(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateAnthropicStripIdentityExtra(account.Platform, account.Type, input.Extra); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, exists := input.Extra[OpenAISIWCEnabledKey]; exists {
+		// 先校验完整目标集合，避免后页缺少授权时已有账号被部分切换。
+		for _, id := range input.AccountIDs {
+			account, err := s.accountRepo.GetByID(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.validateSIWCAccountPatch(ctx, account, input.Extra, input.Credentials); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if hasAccountImportExtra(input.Extra, []string{openAIRequestTimezoneExtraKey, OpenAIUploadTimeoutExtraKey}) {
 		// 筛选目标已展开，校验完整集合而非第一页。
 		for _, target := range input.AccountIDs {
 			account, loadErr := s.accountRepo.GetByID(ctx, target)
@@ -1358,6 +1542,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				return nil, loadErr
 			}
 			if err := ValidateOpenAIRequestTimezoneExtra(account.Platform, input.Extra); err != nil {
+				return nil, err
+			}
+			if err := ValidateOpenAIUploadTimeoutExtra(account.Platform, input.Extra); err != nil {
 				return nil, err
 			}
 		}
@@ -1370,7 +1557,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) || hasAccountImportExtra(input.Extra, accountImportCPSKeys) || hasAccountImportExtra(input.Extra, accountImportCPSProfileKeys) {
+	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.GroupSyncEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) || hasAccountImportExtra(input.Extra, accountImportCPSKeys) || hasAccountImportExtra(input.Extra, accountImportCPSProfileKeys) {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1379,6 +1566,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 	targetsByID := make(map[int64]*Account, len(cachedTargets))
 	for _, account := range cachedTargets {
+		if account != nil && account.IsSIWCEnabled() && len(input.Credentials) > 0 {
+			if err := s.validateSIWCAccountPatch(ctx, account, input.Extra, input.Credentials); err != nil {
+				return nil, err
+			}
+		}
 		if account != nil {
 			targetsByID[account.ID] = account
 			if err := validateOpenAICPSAccountPatch(account, input.Extra, input.Credentials); err != nil {
@@ -1430,7 +1622,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			}
 		}
 	}
-	if input.ProbeEnabled != nil {
+	if input.ProbeEnabled != nil || input.GroupSyncEnabled != nil {
 		for _, accountID := range input.AccountIDs {
 			account, ok := targetsByID[accountID]
 			if !ok {
@@ -1442,6 +1634,28 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 	// 影子账号绝不持有凭据:批量更新携带凭据时,目标中不得含影子(外审 G5,与单账号
+	for _, current := range cachedTargets {
+		if current == nil {
+			continue
+		}
+		copyAccount := *current
+		copyAccount.Extra = maps.Clone(current.Extra)
+		if copyAccount.Extra == nil {
+			copyAccount.Extra = map[string]any{}
+		}
+		maps.Copy(copyAccount.Extra, input.Extra)
+		copyAccount.Credentials = maps.Clone(current.Credentials)
+		if copyAccount.Credentials == nil {
+			copyAccount.Credentials = map[string]any{}
+		}
+		maps.Copy(copyAccount.Credentials, input.Credentials)
+		if err := validateAccountAdoptedOptions(&copyAccount); err != nil {
+			return nil, err
+		}
+		if err := s.validateAdoptedAccountSettlement(&copyAccount); err != nil {
+			return nil, err
+		}
+	}
 	// UpdateAccount 守卫对齐)。覆盖显式 IDs 与 filter 解析出的 IDs(此处 AccountIDs 已解析完成)。
 	if len(input.Credentials) > 0 {
 		for _, acc := range cachedTargets {
@@ -1512,6 +1726,14 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
+	for _, account := range cachedTargets {
+		if account == nil {
+			continue
+		}
+		if err := ValidateHeaderOverrideVariableUsage(account.Type, input.Credentials); err != nil {
+			return nil, err
+		}
+	}
 	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
@@ -1523,6 +1745,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// Prepare bulk updates for columns and JSONB fields.
 	repoUpdates := AccountBulkUpdate{
+		GroupSyncEnabled:           input.GroupSyncEnabled,
 		Credentials:                input.Credentials,
 		Extra:                      input.Extra,
 		ProbeEnabled:               input.ProbeEnabled,
@@ -1535,7 +1758,14 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		repoUpdates.Extra[UpstreamBillingProbeEnabledExtraKey] = *input.ProbeEnabled
 		if !*input.ProbeEnabled {
 			repoUpdates.Extra[UpstreamBillingRateSyncEnabledExtraKey] = false
+			repoUpdates.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = false
 		}
+	}
+	if input.GroupSyncEnabled != nil && (input.ProbeEnabled == nil || *input.ProbeEnabled) {
+		if repoUpdates.Extra == nil {
+			repoUpdates.Extra = make(map[string]any)
+		}
+		repoUpdates.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = *input.GroupSyncEnabled
 	}
 	if updatesUpstreamBillingProbeIdentity(input.Credentials) || input.ProxyID != nil {
 		if repoUpdates.Extra == nil {
@@ -1602,6 +1832,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	// 将 proxy 变更传播到每个目标账号的 spark 影子账号
+	ctx = accounttimer.WithoutManualIntent(ctx)
 	if repoUpdates.ProxyID != nil {
 		var effectiveProxyID *int64
 		if *repoUpdates.ProxyID != 0 {
@@ -1755,10 +1986,16 @@ func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Ac
 	if err := s.accountRepo.ClearTempUnschedulable(ctx, id); err != nil {
 		return nil, err
 	}
-	if s.runtimeBlocker != nil {
-		s.runtimeBlocker.ClearAccountSchedulingBlock(id)
+	account, err := s.accountRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	return s.accountRepo.GetByID(ctx, id)
+	AfterAccountCommit(ctx, func(context.Context) {
+		if s.runtimeBlocker != nil {
+			s.runtimeBlocker.ClearAccountSchedulingBlock(id)
+		}
+	})
+	return account, nil
 }
 
 func (s *adminServiceImpl) SetAccountError(ctx context.Context, id int64, errorMsg string) error {

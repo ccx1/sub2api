@@ -8,9 +8,11 @@
     <p>{{ t(withPlatformProxy ? 'sharedPool.exclusive.withProxy' : 'sharedPool.exclusive.withoutProxy') }}</p>
     <p v-if="entitlementActive && !withPlatformProxy && !account.has_custom_proxy" class="text-amber-600">{{ t('sharedPool.exclusive.proxyRequired') }}</p>
     <p v-if="account.exclusive.identity_required" class="text-amber-600">{{ t('sharedPool.exclusive.identityRequired') }}</p>
-    <p>{{ t('sharedPool.exclusive.quality') }}: {{ qualityLabel }}</p>
-    <p>{{ t(account.exclusive.borrow_ready ? 'sharedPool.exclusive.borrowReady' : 'sharedPool.exclusive.borrowNotReady') }}</p>
-    <p class="text-gray-500 dark:text-gray-400">{{ t('sharedPool.exclusive.qualityHint') }}</p>
+    <template v-if="admin">
+      <p>{{ t('sharedPool.exclusive.quality') }}: {{ qualityLabel }}</p>
+      <p>{{ t(account.exclusive.borrow_ready ? 'sharedPool.exclusive.borrowReady' : 'sharedPool.exclusive.borrowNotReady') }}</p>
+      <p class="text-gray-500 dark:text-gray-400">{{ t('sharedPool.exclusive.qualityHint') }}</p>
+    </template>
     <p v-if="account.exclusive.revoked_at" class="text-amber-600">{{ t('sharedPool.exclusive.revoked') }} · {{ formatDateTime(account.exclusive.revoked_at) }} · {{ account.exclusive.revoke_reason }}</p>
     <a v-if="!admin && entitlementActive && account.exclusive.group_id" class="inline-block text-primary-600 underline" href="/keys">{{ t('sharedPool.exclusive.useKey') }}</a>
   </div>

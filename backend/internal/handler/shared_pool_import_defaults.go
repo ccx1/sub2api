@@ -13,6 +13,9 @@ type sharedAccountImportSettings interface {
 
 // 只公开共享池允许继承的配置，代理和分组仍由共享池自己的规则决定。
 type sharedAccountImportDefaults struct {
+	OpenAIRPMLimit        *int                    `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation    *string                 `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers  []string                `json:"openai_image_size_tiers,omitempty"`
 	ExecutionMode         string                  `json:"execution_mode"`
 	VM2APIConnectionID    string                  `json:"vm2api_connection_id,omitempty"`
 	OpenAIRequestTimezone string                  `json:"openai_request_timezone,omitempty"`
@@ -41,7 +44,10 @@ func (h *SharedPoolHandler) accountImportDefaults(ctx context.Context) (*sharedA
 		return nil, nil
 	}
 	return &sharedAccountImportDefaults{
-		ExecutionMode: settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID,
+		OpenAIRPMLimit:       settings.OpenAIRPMLimit,
+		WebSearchEmulation:   sharedImportSearchMode(settings.Extra),
+		OpenAIImageSizeTiers: (&service.Account{Extra: settings.Extra}).OpenAIImageSizeTiers(),
+		ExecutionMode:        settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID,
 		ProtectionEnabled: settings.ProtectionEnabled, CodexTicketEnabled: settings.CodexTicketEnabled,
 		ExcelBPSEnabled: settings.ExcelBPSEnabled, ExcelBPSOptions: sharedImportExcelBPSOptions(settings.ExcelBPSOptions),
 		PrismBrowserEnabled:   settings.Extra["openai_prism_browser"] == true,
@@ -57,25 +63,51 @@ func sharedImportExcelBPSOptions(options service.ExcelBPSOptions) service.ExcelB
 }
 
 func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, defaults *sharedAccountImportDefaults, choices sharedImportDefaults) {
-	if input.ExecutionMode == nil && choices.ExecutionMode != nil {
-		input.ExecutionMode = choices.ExecutionMode
+	if input.Platform == service.PlatformOpenAI && input.Type == service.AccountTypeOAuth && input.OpenAIRPMLimit == nil {
+		input.OpenAIRPMLimit = choices.OpenAIRPMLimit
+		defer func() {
+			if input.OpenAIRPMLimit != nil || defaults == nil || defaults.OpenAIRPMLimit == nil {
+				return
+			}
+			extra := map[string]any{"openai_excel_bps": input.ExcelBPSEnabled != nil && *input.ExcelBPSEnabled, "openai_prism_browser": input.PrismBrowserEnabled != nil && *input.PrismBrowserEnabled}
+			if input.ExecutionMode != nil {
+				extra[service.AccountExecutionModeExtraKey] = *input.ExecutionMode
+			}
+			if (&service.Account{Platform: input.Platform, Type: input.Type, Credentials: input.Credentials, Extra: extra}).SupportsOpenAIRPMLimit() {
+				input.OpenAIRPMLimit = defaults.OpenAIRPMLimit
+			}
+		}()
 	}
-	if input.VM2APIConnectionID == nil && choices.VM2APIConnectionID != nil {
-		input.VM2APIConnectionID = choices.VM2APIConnectionID
+	if input.WebSearchEmulation == nil && input.Type == service.AccountTypeAPIKey && (input.Platform == service.PlatformOpenAI || input.Platform == service.PlatformAnthropic) {
+		if choices.WebSearchEmulation != nil {
+			input.WebSearchEmulation = new(*choices.WebSearchEmulation)
+		} else if defaults != nil && defaults.WebSearchEmulation != nil {
+			input.WebSearchEmulation = new(*defaults.WebSearchEmulation)
+		}
 	}
-	localExplicit := (input.ExcelBPSEnabled != nil && *input.ExcelBPSEnabled) || (input.PrismBrowserEnabled != nil && *input.PrismBrowserEnabled)
+	if input.Platform == service.PlatformOpenAI && input.OpenAIImageSizeTiers == nil {
+		if choices.OpenAIImageSizeTiers != nil {
+			input.OpenAIImageSizeTiers = choices.OpenAIImageSizeTiers
+		} else if defaults != nil && defaults.OpenAIImageSizeTiers != nil {
+			input.OpenAIImageSizeTiers = new(slices.Clone(defaults.OpenAIImageSizeTiers))
+		}
+	}
+	// 用户入口的文件、单次设置和旧客户端都不能覆盖管理员的托管规则。
+	input.ExecutionMode, input.VM2APIConnectionID = nil, nil
 	eligible := service.VM2APIAccountEligible(&service.Account{Platform: input.Platform, Type: input.Type, Credentials: input.Credentials})
-	if input.ExecutionMode == nil && defaults != nil && !localExplicit && eligible {
+	if defaults != nil && eligible {
 		input.ExecutionMode = new(defaults.ExecutionMode)
 	}
 	if input.ExecutionMode != nil && *input.ExecutionMode == service.AccountExecutionModeVM2API {
-		if input.VM2APIConnectionID == nil && defaults != nil {
-			input.VM2APIConnectionID = new(defaults.VM2APIConnectionID)
-		}
-		if input.Platform == service.PlatformOpenAI && input.CodexTicketEnabled == nil {
+		input.VM2APIConnectionID = new(defaults.VM2APIConnectionID)
+		if input.Platform == service.PlatformOpenAI {
 			input.CodexTicketEnabled = new(false)
 		}
+		input.ExcelBPSEnabled, input.PrismBrowserEnabled = new(false), new(false)
+		input.ExcelBPSOptions, input.PrismBrowserModels = nil, nil
+		input.ProxyURL = nil
 		input.ProtectionEnabled = false
+		input.WebSearchEmulation = nil
 		return
 	}
 	if input.ExecutionMode != nil && *input.ExecutionMode == service.AccountExecutionModeLocal {
@@ -119,4 +151,12 @@ func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, def
 		}
 		input.ExcelBPSOptions = &options
 	}
+}
+
+func sharedImportSearchMode(extra map[string]any) *string {
+	if raw, exists := extra["web_search_emulation"]; exists {
+		account := &service.Account{Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Extra: map[string]any{"web_search_emulation": raw}}
+		return new(account.GetWebSearchEmulationMode())
+	}
+	return nil
 }

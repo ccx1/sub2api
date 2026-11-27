@@ -1,8 +1,16 @@
 import { apiClient } from '../client'
 import { defaultExcelBPSOptions, type ExcelBPSOptions } from '@/utils/excelBPSOptions'
+import type { TempUnschedulableRule } from '@/types'
 
 export interface AccountImportSettings {
+  json_import_auto_schedule?: Record<string, boolean>
+  two_fa_login_auto_schedule?: Record<string, boolean>
+	openai_rpm_limit?: number | null
+	credentials?: Record<string, unknown>
+	 error_rules?: { enabled: boolean; rules: TempUnschedulableRule[] } | null
   enabled: boolean
+  upstream_billing_probe_enabled?: boolean
+  upstream_billing_group_sync_enabled?: boolean
   protection_enabled: boolean
   codex_ticket_enabled: boolean
   excel_bps_enabled: boolean

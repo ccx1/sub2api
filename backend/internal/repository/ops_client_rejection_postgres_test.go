@@ -23,8 +23,11 @@ func upstreamSelectedFixtureDB(t *testing.T) *sql.DB {
 	}
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
-	require.Equal(t, "127.0.0.1:55449", u.Host)
-	require.Equal(t, "upstream_test", u.User.Username())
+	isolatedTaskFixture := u.Host == "127.0.0.1:55441" && u.User.Username() == "postgres" && u.Path == "/acceptance_upstream_selected"
+	if !isolatedTaskFixture {
+		require.Equal(t, "127.0.0.1:55449", u.Host)
+		require.Equal(t, "upstream_test", u.User.Username())
+	}
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)

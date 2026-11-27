@@ -12,6 +12,9 @@ export function resolveSharedAccountImportDefaults(
   const hasPrismOverride = overrides.prism_browser_enabled !== undefined || overrides.prism_browser_models !== undefined
   const prism = hasPrismOverride ? overrides : globalDefaults
   return {
+    openai_rpm_limit: overrides.openai_rpm_limit ?? globalDefaults?.openai_rpm_limit,
+	web_search_emulation: overrides.web_search_emulation ?? globalDefaults?.web_search_emulation,
+	openai_image_size_tiers: overrides.openai_image_size_tiers ?? globalDefaults?.openai_image_size_tiers,
     protection_enabled: overrides.protection_enabled ?? globalDefaults?.protection_enabled ?? true,
     excel_bps_enabled: bps?.excel_bps_enabled ?? false,
     excel_bps_options: sharedExcelBPSOptions(bps?.excel_bps_options ?? defaultExcelBPSOptions()),

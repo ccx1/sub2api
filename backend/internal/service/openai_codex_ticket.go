@@ -34,6 +34,7 @@ const (
 var ErrOpenAICodexTicketUnavailable = errors.New("codex turn-state ticket unavailable")
 
 type openAICodexTicket struct {
+	Astra                   *astraTicketMaterial      `json:"astra_material,omitempty"`
 	AttemptID               string                    `json:"attempt_id,omitempty"`
 	Invalidation            *CodexTicketInvalidation  `json:"invalidation,omitempty"`
 	Revoked                 bool                      `json:"revoked,omitempty"`
@@ -135,6 +136,9 @@ func (s *OpenAIGatewayService) openAICodexTicketGatedModelContext(ctx context.Co
 // OpenAICodexTicketAccountEnabled returns the account-level participation
 // switch. Missing values default to enabled for upgrade compatibility.
 func OpenAICodexTicketAccountEnabled(account *Account) bool {
+	if account.IsSIWCEnabled() {
+		return false
+	}
 	if !isOpenAICodexTicketAccount(account) {
 		return false
 	}
@@ -311,7 +315,11 @@ func (t *openAICodexTicket) needsRefresh(now time.Time, refreshBefore time.Durat
 }
 
 func (t *openAICodexTicket) hardExpiresAt() time.Time {
-	return codexTicketHardExpiry(t)
+	expires := codexTicketHardExpiry(t)
+	if t != nil && t.Astra != nil {
+		expires = earlierCodexTicketExpiry(expires, t.Astra.ExpiresAt)
+	}
+	return expires
 }
 
 func parseOpenAICodexTicketFromAny(accountID int64, model string, raw any) *openAICodexTicket {
@@ -790,6 +798,9 @@ func IsMaskedProxyURL(raw string) bool {
 // Credential shadows do not own tickets. Keep their existing forwarding policy
 // instead of imposing a gate for a key the harvester never populates.
 func isOpenAICodexTicketAccount(account *Account, upstreamModels ...string) bool {
+	if account.IsSIWCEnabled() {
+		return false
+	}
 	if account.IsVM2APIExecution() {
 		return false
 	}

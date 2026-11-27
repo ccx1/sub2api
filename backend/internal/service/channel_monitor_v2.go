@@ -433,6 +433,15 @@ func (s *ChannelMonitorV2Service) getEnabledConfig(ctx context.Context) (*Channe
 }
 
 func (s *ChannelMonitorV2Service) UpdateConfig(ctx context.Context, cfg ChannelMonitorV2Config, expectedVersion int, actorID int64) (*ChannelMonitorV2Config, error) {
+	if cfg.Platforms == nil && s.repo != nil {
+		current, err := s.repo.GetConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil {
+			cfg.Platforms = append([]ChannelMonitorV2PlatformConfig(nil), current.Platforms...)
+		}
+	}
 	if err := normalizeChannelMonitorV2Config(&cfg); err != nil {
 		return nil, err
 	}

@@ -83,8 +83,10 @@ export interface PelicanHistoryResult extends ScheduledTestResult {
   account_id: number
   account_name: string
 }
-export async function listPelicanHistory(beforeId = 0): Promise<{ items: PelicanHistoryResult[]; next_cursor: number }> {
-  const { data } = await apiClient.get('/admin/pelican-test-results', { params: { before_id: beforeId } })
+export async function listPelicanHistory(beforeId = 0, accountId?: number): Promise<{ items: PelicanHistoryResult[]; next_cursor: number }> {
+  const params: Record<string, number> = { before_id: beforeId }
+  if (accountId !== undefined) params.account_id = accountId
+  const { data } = await apiClient.get('/admin/pelican-test-results', { params })
   return data
 }
 

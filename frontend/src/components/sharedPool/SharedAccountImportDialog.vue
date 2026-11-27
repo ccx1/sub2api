@@ -4,7 +4,6 @@
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ t('sharedPool.importHint') }}</p>
       <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-600 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-400">{{ t(exclusive ? 'sharedPool.exclusive.pendingHint' : 'sharedPool.importPolicy') }}</p>
       <fieldset :disabled="importing" class="min-w-0 space-y-5" @input="result = null">
-        <AccountExecutionSettings v-model="execution" allow-inherit shared :disabled="importing" />
         <div>
           <label class="input-label" for="shared-import-files">{{ t('admin.accounts.dataImportFile') }}</label>
           <div class="flex items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3 transition-colors"
@@ -63,6 +62,9 @@
               <Toggle id="shared-import-prism" v-model="prismEnabled" :aria-label="t('admin.accounts.openai.prismBrowser')" :disabled="importing || execution.mode === 'vm2api'" @update:model-value="result = null" />
             </div>
             <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="importing" test-id-prefix="shared-import-prism" @update:model-value="result = null" />
+            <OpenAIImageSizeTiersField v-model="imageSizeTiers" :disabled="importing" test-id-prefix="shared-import-image-size-tier" @update:model-value="result = null" />
+            <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="importing" @update:model-value="openAIRPMTouched = true" />
+            <AccountGatewayOptionsFields v-model="gatewayOptions" :allow-cache="false" :disabled="importing" @update:model-value="result = null" />
           </div>
         </div>
       </fieldset>
@@ -84,8 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
-import { applyExecutionSelection, executionSelectionError, type AccountExecutionSelection } from '@/utils/accountExecution'
+import type { AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -98,6 +99,12 @@ import { resolveSharedAccountImportDefaults } from './sharedAccountImportDefault
 import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vue'
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
+import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
+import { validOpenAIRPM } from '@/utils/openaiRPM'
+import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
+import type { AccountGatewayOptionsPatch } from '@/utils/accountGatewayOptions'
+import { readOpenAIImageSizeTiers, type OpenAIImageSizeTier } from '@/components/account/openaiImageSizeTiers'
 import { normalizePrismBrowserOptions } from '@/utils/prismBrowserOptions'
 import { sharedExcelBPSOptions } from '@/utils/excelBPSOptions'
 import { dailyCooldownValidationError, normalizeDailyCooldown, withDailyCooldownExtra } from '@/utils/dailyCooldown'
@@ -107,11 +114,13 @@ import { useAppStore } from '@/stores/app'
 const props = defineProps<{ show: boolean; config: SharedConfig; initialDefaults?: SharedImportDefaults }>()
 const emit = defineEmits<{ close: []; imported: [] }>()
 const { t } = useI18n()
-const execution = ref<AccountExecutionSelection>({ mode: props.initialDefaults?.execution_mode || props.config.import_defaults?.execution_mode || 'inherit', connectionId: props.initialDefaults?.vm2api_connection_id || props.config.import_defaults?.vm2api_connection_id || '' })
+const execution = computed<AccountExecutionSelection>(() => ({ mode: props.config.import_defaults?.execution_mode || 'local', connectionId: props.config.import_defaults?.vm2api_connection_id || '' }))
 const openaiRequestTimezone = ref(props.initialDefaults?.openai_request_timezone || '')
 const app = useAppStore()
 const editableDefaults = { ...props.initialDefaults }
 delete editableDefaults.codex_ticket_enabled
+delete editableDefaults.execution_mode
+delete editableDefaults.vm2api_connection_id
 const { excel_bps_options: initialExcelBPSOptions, ...initialDefaults } = {
   ...editableDefaults,
   ...resolveSharedAccountImportDefaults(props.config.import_defaults, props.initialDefaults)
@@ -121,6 +130,11 @@ const exclusive = ref(props.initialDefaults?.exclusive === true)
 const excelBPSOptions = ref(sharedExcelBPSOptions(initialExcelBPSOptions))
 const prismEnabled = ref(initialDefaults.prism_browser_enabled === true)
 const prismOptions = ref(normalizePrismBrowserOptions({ models: initialDefaults.prism_browser_models }))
+const imageSizeTiers = ref<OpenAIImageSizeTier[]>(readOpenAIImageSizeTiers({openai_image_size_tiers: initialDefaults.openai_image_size_tiers}))
+const openAIRPMLimit = ref<number | null>(initialDefaults.openai_rpm_limit ?? null)
+const openAIRPMTouched = ref(false)
+const openAIRPMEligible = computed(() => execution.value.mode !== 'vm2api' && !defaults.excel_bps_enabled && !prismEnabled.value)
+const gatewayOptions = ref<AccountGatewayOptionsPatch>({ web_search_emulation: initialDefaults.web_search_emulation })
 const canConsent = computed(() => hasSettlementPolicy(props.config))
 const dailyCooldown = ref(normalizeDailyCooldown(props.initialDefaults?.daily_cooldown))
 const dailyCooldownChanged = ref(false)
@@ -173,8 +187,8 @@ async function getSources(): Promise<SharedImportInput['sources']> {
 }
 async function submit() {
   if (importing.value) return
-  const executionError = executionSelectionError(execution.value)
-  if (executionError) { error.value = t(executionError); return }
+  if (!validOpenAIRPM(openAIRPMLimit.value)) { error.value = t('common.openaiRPM.invalid'); return }
+  if (openAIRPMTouched.value && openAIRPMLimit.value && !openAIRPMEligible.value) { error.value = t('common.openaiRPM.unsupported'); return }
   if (openaiRequestTimezone.value.trim()) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value.trim() }).format() }
     catch { error.value = t('admin.accounts.requestTimezoneInvalid'); return }
@@ -187,10 +201,15 @@ async function submit() {
     const cooldown = dailyCooldownChanged.value || props.initialDefaults?.daily_cooldown !== undefined
       ? { daily_cooldown: withDailyCooldownExtra(undefined, dailyCooldown.value).daily_cooldown } : {}
     const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, ...(exclusive.value || defaults.exclusive !== undefined ? { exclusive: exclusive.value } : {}), enabled: !exclusive.value, dispatch_consent: !exclusive.value, ...cooldown, name: defaults.name?.trim(),
+      web_search_emulation: gatewayOptions.value.web_search_emulation,
+      ...(openAIRPMEligible.value && openAIRPMLimit.value !== null ? { openai_rpm_limit: openAIRPMLimit.value } : {}),
       ...(openaiRequestTimezone.value.trim() ? { openai_request_timezone: openaiRequestTimezone.value.trim() } : {}),
       prism_browser_enabled: prismEnabled.value, prism_browser_models: prismEnabled.value ? [...prismOptions.value.models] : [],
+      ...(imageSizeTiers.value.length !== 3 || initialDefaults.openai_image_size_tiers !== undefined ? {openai_image_size_tiers: [...imageSizeTiers.value]} : {}),
       ...(defaults.excel_bps_enabled ? { excel_bps_options: sharedExcelBPSOptions(excelBPSOptions.value) } : {}) } }
-    input.defaults = applyExecutionSelection(input.defaults, execution.value, true)
+    // 混合平台文件由后端逐账号应用规则，不能按整批 VM 默认清掉本地账号的设置。
+    delete input.defaults.execution_mode
+    delete input.defaults.vm2api_connection_id
     const payload = JSON.stringify(input)
     // 网络失败重试沿用同一请求号；凭证只在弹窗内存中保留。
     if (payload !== lastPayload) {

@@ -38,6 +38,8 @@ func isCodexToolCallContextItemType(typ string) bool {
 	}
 }
 
+var codexToolCallOutputItemTypes = [...]string{"function_call_output", "tool_search_output", "custom_tool_call_output", "mcp_tool_call_output"}
+
 func isCodexToolCallOutputItemType(typ string) bool {
 	switch strings.TrimSpace(typ) {
 	case "function_call_output",

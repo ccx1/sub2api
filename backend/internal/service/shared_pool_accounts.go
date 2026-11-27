@@ -72,6 +72,9 @@ type SharedPoolAccountRecord struct {
 }
 
 type SharedPoolAccountInput struct {
+	OpenAIRPMLimit        *int                     `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation    *string                  `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers  *[]string                `json:"openai_image_size_tiers,omitempty"`
 	ExecutionMode         *string                  `json:"execution_mode,omitempty"`
 	VM2APIConnectionID    *string                  `json:"vm2api_connection_id,omitempty"`
 	OpenAIRequestTimezone *string                  `json:"openai_request_timezone,omitempty"`
@@ -95,6 +98,9 @@ type SharedPoolAccountInput struct {
 }
 
 type SharedPoolAccountUpdate struct {
+	OpenAIRPMLimit        *int
+	WebSearchEmulation    *string
+	OpenAIImageSizeTiers  *[]string
 	ExecutionExtra        map[string]any
 	OpenAIRequestTimezone *string
 	Name                  string
@@ -131,32 +137,35 @@ type SharedPoolAccountState struct {
 }
 
 type SharedPoolAccountView struct {
-	VM2API *VM2APIAccountStatus `json:"vm2api,omitempty"`
-	ExecutionMode            string   `json:"execution_mode"`
-	VM2APIConnectionID       string   `json:"vm2api_connection_id,omitempty"`
-	VM2APIState              string   `json:"vm2api_state,omitempty"`
-	VM2APIVMID               string   `json:"vm2api_vm_id,omitempty"`
-	OpenAIRequestTimezone    *string  `json:"openai_request_timezone,omitempty"`
-	ID                       int64    `json:"id"`
-	OwnerUserID              int64    `json:"owner_user_id,omitempty"`
-	OwnerEmail               string   `json:"owner_email,omitempty"`
-	Name                     string   `json:"name"`
-	Platform                 string   `json:"platform"`
-	SubscriptionTier         string   `json:"subscription_tier,omitempty"`
-	SubscriptionTierOverride string   `json:"subscription_tier_override,omitempty"`
-	Type                     string   `json:"type"`
-	Concurrency              int      `json:"concurrency"`
-	Priority                 int      `json:"priority"`
-	Enabled                  bool     `json:"enabled"`
-	AdminDisabled            bool     `json:"admin_disabled"`
-	DispatchConsent          bool     `json:"dispatch_consent"`
-	SettlementMultiplier     *float64 `json:"settlement_multiplier"`
-	Status                   string   `json:"status"`
-	ErrorMessage             string   `json:"error_message"`
-	ProxyMode                string   `json:"proxy_mode"`
-	HasCustomProxy           bool     `json:"has_custom_proxy"`
-	ProtectionEnabled        bool     `json:"protection_enabled"`
-	CodexTicketEnabled       *bool    `json:"codex_ticket_enabled,omitempty"`
+	OpenAIRPMLimit           *int                 `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation       *string              `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers     []string             `json:"openai_image_size_tiers,omitempty"`
+	VM2API                   *VM2APIAccountStatus `json:"vm2api,omitempty"`
+	ExecutionMode            string               `json:"execution_mode"`
+	VM2APIConnectionID       string               `json:"vm2api_connection_id,omitempty"`
+	VM2APIState              string               `json:"vm2api_state,omitempty"`
+	VM2APIVMID               string               `json:"vm2api_vm_id,omitempty"`
+	OpenAIRequestTimezone    *string              `json:"openai_request_timezone,omitempty"`
+	ID                       int64                `json:"id"`
+	OwnerUserID              int64                `json:"owner_user_id,omitempty"`
+	OwnerEmail               string               `json:"owner_email,omitempty"`
+	Name                     string               `json:"name"`
+	Platform                 string               `json:"platform"`
+	SubscriptionTier         string               `json:"subscription_tier,omitempty"`
+	SubscriptionTierOverride string               `json:"subscription_tier_override,omitempty"`
+	Type                     string               `json:"type"`
+	Concurrency              int                  `json:"concurrency"`
+	Priority                 int                  `json:"priority"`
+	Enabled                  bool                 `json:"enabled"`
+	AdminDisabled            bool                 `json:"admin_disabled"`
+	DispatchConsent          bool                 `json:"dispatch_consent"`
+	SettlementMultiplier     *float64             `json:"settlement_multiplier"`
+	Status                   string               `json:"status"`
+	ErrorMessage             string               `json:"error_message"`
+	ProxyMode                string               `json:"proxy_mode"`
+	HasCustomProxy           bool                 `json:"has_custom_proxy"`
+	ProtectionEnabled        bool                 `json:"protection_enabled"`
+	CodexTicketEnabled       *bool                `json:"codex_ticket_enabled,omitempty"`
 	// 保留旧客户端响应字段；共享账号不再按订阅档位强制打票。
 	CodexTicketRequired bool                     `json:"codex_ticket_required"`
 	ExcelBPSEnabled     *bool                    `json:"excel_bps_enabled,omitempty"`

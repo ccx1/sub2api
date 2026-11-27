@@ -75,7 +75,7 @@ func (r *vm2apiExitProxyRepo) CreateSharedProxy(context.Context, int64, *Proxy, 
 	return nil, errors.New("proxy persistence reached")
 }
 
-func TestVM2APIExitAcceptsLocalProxyInSameUpdate(t *testing.T) {
+func TestVM2APISharedExitCannotBypassImportRulesWithProxyAndCredentials(t *testing.T) {
 	a := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 		Extra: map[string]any{AccountExecutionModeExtraKey: "vm2api", VM2APIConnectionIDExtraKey: "conn"}}
 	r := &vm2apiExitProxyRepo{sharedPoolRepoStub{record: SharedPoolAccountRecord{AccountID: 1, OwnerUserID: 7}}}
@@ -85,5 +85,6 @@ func TestVM2APIExitAcceptsLocalProxyInSameUpdate(t *testing.T) {
 	_, err := s.Update(context.Background(), 7, 1, SharedPoolAccountInput{Name: "local", Platform: PlatformOpenAI,
 		Type: AccountTypeOAuth, Concurrency: 2, ExecutionMode: new("local"), ProxyURL: new("http://203.0.113.1:3128"),
 		Credentials: map[string]any{"access_token": "reauthorized"}})
-	require.ErrorContains(t, err, "proxy persistence reached")
+	require.ErrorContains(t, err, "SHARED_EXECUTION_ADMIN_ONLY")
+	require.Zero(t, r.updateCalls)
 }

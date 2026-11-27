@@ -77,7 +77,8 @@ func TestCodexTicketAcceptsHeaderTicketAfterProtocolFailureWhenEnabled(t *testin
 		return response, nil
 	})
 	require.True(t, item.Success)
-	require.Equal(t, "verified", item.Reason)
+	require.Equal(t, "verification_skipped", item.Reason)
+	require.Nil(t, item.BusinessHTTPStatus)
 	require.Equal(t, 312, *item.HarvestTicketLength)
 	require.Equal(t, http.StatusOK, *item.HarvestHTTPStatus)
 }

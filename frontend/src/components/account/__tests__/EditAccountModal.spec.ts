@@ -2,17 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+import OpenAIUploadTimeoutSettings from '../OpenAIUploadTimeoutSettings.vue'
 vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
 vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]), status: vi.fn().mockResolvedValue({ observed_state: 'ready' }) } }))
 vi.mock('../ExcelOAuthGrantPanel.vue', () => ({ default: { template: '<div data-testid="excel-grant-stub" />' } }))
+vi.mock('@/api/admin/siwc', () => ({
+  getSIWCStatus: vi.fn().mockResolvedValue({ bound: false, enabled: false }),
+  authorizeSIWC: vi.fn(), completeSIWC: vi.fn(), loginSIWCWithSavedCredentials: vi.fn(),
+}))
 import {
   BUILTIN_PLATFORM_CATALOG,
   resetPlatformCatalog,
   setPlatformCatalog
 } from '@/constants/platformCatalog'
 
-const { updateAccountMock, checkMixedChannelRiskMock, authIsSimpleMode } = vi.hoisted(() => ({
+const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
+  previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
@@ -39,6 +45,7 @@ vi.mock('@/api/admin', () => ({
     accounts: {
       getManagementCapabilities: vi.fn().mockResolvedValue({ web_search_enabled: false, account_quota_notify_enabled: false }),
       update: updateAccountMock,
+      previewUpstreamGroup,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -338,6 +345,60 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it.each([{}, []])('preserves Qwen inherited text capabilities on an untouched save (%j)', async capabilities => {
+    const account={...buildAccount(),platform:'qwen',type:'apikey',credentials:{api_key:'synthetic',base_url:'https://example.test/v1',openai_capabilities:capabilities},extra:{}} as any
+    updateAccountMock.mockResolvedValue(account);checkMixedChannelRiskMock.mockResolvedValue({has_risk:false})
+    const wrapper=mountModal(account);await flushPromises()
+    await wrapper.get('form').trigger('submit.prevent');await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].credentials.openai_capabilities).toEqual(capabilities)
+    wrapper.unmount()
+  })
+  it.each([{}, []])('preserves Qwen inherited text capabilities when enabling then disabling videos (%j)', async capabilities => {
+    const account={...buildAccount(),platform:'qwen',type:'apikey',credentials:{api_key:'synthetic',base_url:'https://example.test/v1',openai_capabilities:capabilities},extra:{}} as any
+    updateAccountMock.mockResolvedValue(account);checkMixedChannelRiskMock.mockResolvedValue({has_risk:false})
+    const wrapper=mountModal(account);await flushPromises()
+    await wrapper.get('[data-testid="openai-videos-capability"]').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent');await flushPromises()
+    const enabled=updateAccountMock.mock.lastCall?.[1].credentials.openai_capabilities
+    if(Array.isArray(enabled)) expect(enabled).toEqual(expect.arrayContaining(['chat_completions','embeddings','videos']))
+    else expect(enabled).toMatchObject({chat_completions:true,embeddings:true,videos:true})
+    await wrapper.get('[data-testid="openai-videos-capability"]').setValue(false)
+    await wrapper.get('form').trigger('submit.prevent');await flushPromises()
+    const disabled=updateAccountMock.mock.lastCall?.[1].credentials.openai_capabilities
+    if(Array.isArray(disabled)) { expect(disabled).toEqual(expect.arrayContaining(['chat_completions','embeddings']));expect(disabled).not.toContain('videos') }
+    else expect(disabled).toMatchObject({chat_completions:true,embeddings:true,videos:false})
+    wrapper.unmount()
+  })
+  it('restores and explicitly disables adopted TTL without dropping stored credentials', async () => {
+    const account={...buildAccount(),platform:'anthropic',type:'apikey',credentials:{api_key:'synthetic',base_url:'https://example.test'},extra:{cache_ttl_billing_from_request:true,local_policy:'keep'}} as any
+    checkMixedChannelRiskMock.mockResolvedValue({has_risk:false});updateAccountMock.mockResolvedValue(account)
+    const wrapper=mountModal(account);await flushPromises()
+    expect((wrapper.get('[data-testid="request-cache-ttl"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('[data-testid="request-cache-ttl"]').setValue(false)
+    await wrapper.get('form').trigger('submit.prevent');await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({extra:{cache_ttl_billing_from_request:false,local_policy:'keep'},credentials:{api_key:'synthetic'}})
+    wrapper.unmount()
+  })
+  it('reloads and clears a native OpenAI RPM ceiling independently', async () => {
+    const wrapper = mountModal({ ...buildOpenAIOAuthParentAccount(), extra: { base_rpm: 12 } })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="openai-rpm-limit"]').element as HTMLInputElement).value).toBe('12')
+    await wrapper.get('[data-testid="openai-rpm-limit"]').setValue('0')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ extra: { base_rpm: 0 } })
+    wrapper.unmount()
+  })
+  it('reloads and disables Qwen cache without enabling strict affinity', async () => {
+    const account = { ...buildAccount(), platform: 'qwen', credentials: { base_url: 'https://relay.example.invalid/v1', api_key: 'fixture-key', qwen_session_cache_enabled: true, qwen_strict_session_affinity: false } } as any
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect((wrapper.get('[data-testid="qwen-session-cache"]').element as HTMLSelectElement).value).toBe('enabled')
+    await wrapper.get('[data-testid="qwen-session-cache"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ credentials: { qwen_session_cache_enabled: false, qwen_strict_session_affinity: false } })
+    wrapper.unmount()
+  })
   it('saves a ready VM account without local OAuth tokens or local strategies', async () => {
     const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: true, openai_excel_bps: true, openai_codex_ticket_enabled: true } }
     const wrapper = mountModal(account)
@@ -346,6 +407,17 @@ describe('EditAccountModal', () => {
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
     expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: false, openai_excel_bps: false, openai_codex_ticket_enabled: false }) }))
     expect(updateAccountMock.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    wrapper.unmount()
+  })
+  it('loads and clears the upload override while preserving independent settings', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.extra = { openai_upload_timeout_seconds: 120, openai_request_timezone: 'Asia/Shanghai' }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect(wrapper.getComponent(OpenAIUploadTimeoutSettings).props('modelValue')).toBe(120)
+    wrapper.getComponent(OpenAIUploadTimeoutSettings).vm.$emit('update:modelValue', null)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_upload_timeout_seconds: null, openai_request_timezone: 'Asia/Shanghai' })
     wrapper.unmount()
   })
   it('loads and explicitly clears the request timezone without replacing the primary credentials', async () => {
@@ -1419,6 +1491,107 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('uses the saved connection until the administrator changes the upstream', async () => {
+    const account = buildAccount()
+    account.notes = 'local notes'
+    const wrapper = mountModal(account)
+    const sync = wrapper.getComponent({ name: 'UpstreamGroupSyncButton' }).get('button')
+    previewUpstreamGroup.mockResolvedValue({ name: 'Updated group' })
+    await sync.trigger('click')
+    await flushPromises()
+    expect(previewUpstreamGroup).toHaveBeenLastCalledWith({ account_id: account.id }, expect.anything())
+    expect(wrapper.get<HTMLInputElement>('[data-tour="edit-account-form-name"]').element.value).toBe('Updated group')
+    expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('local notes')
+
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://new-relay.example')
+    expect(sync.element.disabled).toBe(true)
+    await wrapper.get('input[type="password"]').setValue('replacement-key')
+    await sync.trigger('click')
+    expect(previewUpstreamGroup).toHaveBeenLastCalledWith({
+      platform: 'openai', base_url: 'https://new-relay.example', api_key: 'replacement-key', proxy_id: null
+    }, expect.anything())
+    wrapper.unmount()
+  })
+
+  it('round-trips group sync, omits unchanged labels and clears sync when probing is disabled', async () => {
+    const account = buildAccount()
+    account.extra = { upstream_billing_probe_enabled: true, upstream_billing_group_sync_enabled: true }
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.get('[data-testid="upstream-billing-group-sync"]').attributes('aria-checked')).toBe('true')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent'); await flushPromises()
+    const saved = updateAccountMock.mock.lastCall?.[1]
+    expect(saved).toMatchObject({ upstream_billing_probe_enabled: true, upstream_billing_group_sync_enabled: true })
+    expect(saved).not.toHaveProperty('name')
+    expect(saved).not.toHaveProperty('notes')
+    await wrapper.setProps({ show: false }); await wrapper.setProps({ show: true, account: { ...account } })
+    expect(wrapper.get('[data-testid="upstream-billing-group-sync"]').attributes('aria-checked')).toBe('true')
+    await wrapper.get('[data-testid="upstream-billing-auto-probe"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ upstream_billing_probe_enabled: false, upstream_billing_group_sync_enabled: false })
+    wrapper.unmount()
+  })
+
+  it('keeps Grok OAuth fixed headers and unknown credentials while rejecting identity templates', async () => {
+    const account = buildGrokOAuthAccount()
+    account.credentials.header_override_enabled = true
+    account.credentials.header_overrides = { 'x-custom': 'literal' }
+    account.credentials.vendor_extension = { keep: true }
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="header-override-variables"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="header-override-variables-unavailable"]').exists()).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]?.credentials).toMatchObject({
+      header_overrides: { 'x-custom': 'literal' }, vendor_extension: { keep: true }
+    })
+    updateAccountMock.mockClear()
+    await wrapper.get('[data-testid="header-override-value"]').setValue('{{user_id}}')
+    expect(wrapper.get('[data-testid="header-override-row-error"]').text()).toContain('variableNotAllowed')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    expect((wrapper.get('[data-testid="header-override-value"]').element as HTMLInputElement).value).toBe('{{user_id}}')
+    wrapper.unmount()
+  })
+
+  it.each(['apikey', 'oauth'])('can opt a passthrough %s account into model filtering without changing groups', async (type) => {
+    const account = buildAccount()
+    account.type = type
+    account.extra = { openai_passthrough: true }
+    account.group_ids = [17]
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(false)
+    await wrapper.get('[data-testid="edit-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.extra.openai_passthrough).toBe(true)
+    expect(payload.extra.openai_passthrough_model_filter).toBe(true)
+    expect(payload.credentials.model_mapping).toEqual({ 'gpt-5.2-2025-12-11': 'gpt-5.2-2025-12-11' })
+    expect(payload.group_ids).toEqual([17])
+    wrapper.unmount()
+  })
+
+  it('loads the saved model filter and removes it when passthrough is disabled', async () => {
+    const account = buildAccount()
+    account.extra = { openai_passthrough: true, openai_passthrough_model_filter: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+
+    expect(wrapper.get<HTMLInputElement>('[data-testid="edit-openai-passthrough-model-filter"]').element.checked).toBe(true)
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(true)
+    await wrapper.get('[data-testid="edit-openai-passthrough-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra.openai_passthrough_model_filter).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.model_mapping).toEqual(account.credentials.model_mapping)
+    wrapper.unmount()
+  })
+
   it('passes existing non-identity mappings to the whitelist selector and preserves them on save', async () => {
     const account = buildAccount()
     account.credentials.model_mapping = { 'gpt-5.2': 'gpt-5.2', 'gpt-latest': 'deepseek-chat' }
@@ -1550,6 +1723,34 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.model_mapping).toEqual({
       'gpt-5.2': 'gpt-5.2'
     })
+  })
+
+  it.each([false, true])('preserves Mistral settings and redacted key when rotating=%s', async (rotate) => {
+    const account = buildAccount()
+    account.platform = 'mistral'
+    account.credentials = {
+      account_mode: 'payg',
+      api_protocol: 'adaptive',
+      base_url: 'https://relay.example.com/v1',
+      api_base_urls: { chat_completions: 'https://relay.example.com/v1' },
+      model_mapping: { 'public-mistral': 'mistral-small-latest', 'codestral-latest': 'codestral-latest' },
+    }
+    account.credentials_status = { has_api_key: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const keyInput = wrapper.get('form#edit-account-form input[type="password"]')
+    expect((keyInput.element as HTMLInputElement).value).toBe('')
+    if (rotate) await keyInput.setValue('fixture-rotated-mistral-key')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials).toMatchObject(account.credentials)
+    expect(credentials.api_base_urls).toEqual({ chat_completions: 'https://relay.example.com/v1' })
+    if (rotate) expect(credentials.api_key).toBe('fixture-rotated-mistral-key')
+    else expect(credentials).not.toHaveProperty('api_key')
   })
 
   it('preserves OpenCode Zen account type and endpoints on submit', async () => {
@@ -2124,6 +2325,41 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('images_url_to_b64_json')
   })
 
+  it('writes restricted image size tiers into extra', async () => {
+    const account = buildAccount()
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-size-tier-2K"]').setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_image_size_tiers).toEqual(['4K'])
+  })
+
+  it('removes image size tiers from extra when every tier is selected again', async () => {
+    const account = buildAccount()
+    account.extra = { openai_image_size_tiers: ['1K', '2K'] }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const tier4K = wrapper.get('[data-testid="openai-image-size-tier-4K"]')
+    expect((tier4K.element as HTMLInputElement).checked).toBe(false)
+    await tier4K.setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toBeDefined()
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_image_size_tiers')
+  })
+
   it('hides the Codex namespace flatten toggle for non-OAuth OpenAI accounts', async () => {
     const account = buildAccount()
     const wrapper = mountModal(account)
@@ -2346,6 +2582,26 @@ describe('EditAccountModal', () => {
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
     expect(updateAccountMock.mock.calls[0]?.[1]?.upstream_billing_probe_enabled).toBe(true)
+  })
+
+  it('opts into group sync independently and clears it when probing stops', async () => {
+    const account = buildAccount()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const group = wrapper.get('[data-testid="upstream-billing-group-sync"]')
+    const probe = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
+    const rate = wrapper.get('[data-testid="upstream-billing-rate-sync"]')
+    expect(group.attributes('aria-checked')).toBe('false')
+    await group.trigger('click')
+    expect(probe.attributes('aria-checked')).toBe('true')
+    expect(rate.attributes('aria-checked')).toBe('false')
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({
+      upstream_billing_group_sync_enabled: true, upstream_billing_rate_sync_enabled: false
+    })
+    await probe.trigger('click')
+    expect(group.attributes('aria-checked')).toBe('false')
+    wrapper.unmount()
   })
 
   it('enabling rate sync also enables probing and stops submitting a manual rate', async () => {
@@ -2759,7 +3015,7 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock).not.toHaveBeenCalled()
   })
 
-  it('allows saving Vertex SA account when backend redacted service_account_json but credentials_status reports it exists', async () => {
+  it.each(['us', 'eu'])('saves Vertex SA location %s while preserving redacted credentials', async (location) => {
     // 新前端 + 新后端：响应已脱敏，credentials 里没有 service_account_json，credentials_status.has_service_account_json=true
     const account = buildVertexAccount()
     account.credentials = {
@@ -2776,10 +3032,36 @@ describe('EditAccountModal', () => {
 
     const wrapper = mountModal(account)
 
+    const locationSelect = wrapper.findAll('select').find(select => select.find('option[value="us"]').exists())
+    expect(locationSelect).toBeDefined()
+    await locationSelect!.setValue(location)
+
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.project_id).toBe('demo-project')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.location).toBe(location)
+  })
+
+  it('saves and reloads Vertex quota limits and clears only the disabled dimension', async () => {
+    const account = buildVertexAccount()
+    account.extra = { quota_limit: 200, quota_daily_limit: 20, unrelated: true }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const card = wrapper.getComponent({ name: 'QuotaLimitCard' })
+    expect(card.props('totalLimit')).toBe(200)
+    expect(card.props('dailyLimit')).toBe(20)
+    card.vm.$emit('update:dailyLimit', null)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent'); await flushPromises()
+    const extra = updateAccountMock.mock.lastCall?.[1]?.extra
+    expect(extra).toMatchObject({ quota_limit: 200, unrelated: true })
+    expect(extra).not.toHaveProperty('quota_daily_limit')
+    await wrapper.setProps({ account: { ...account, extra } })
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'QuotaLimitCard' }).props('totalLimit')).toBe(200)
+    expect(wrapper.getComponent({ name: 'QuotaLimitCard' }).props('dailyLimit')).toBeNull()
+    wrapper.unmount()
   })
 
   it('allows saving Vertex SA account against legacy backend without credentials_status', async () => {
@@ -2814,6 +3096,62 @@ describe('EditAccountModal', () => {
 
     const wrapper = mountModal(account)
 
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the redacted Vertex API key when saving without entering a new one', async () => {
+    const account = buildVertexAccount()
+    account.credentials = {
+      auth_mode: 'apikey',
+      project_id: 'demo-project',
+      location: 'us-central1',
+      tier_id: 'vertex'
+    }
+    account.credentials_status = { has_api_key: true }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="edit-vertex-api-key-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="edit-vertex-api-key-project-id-input"]').setValue('')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials).toMatchObject({ auth_mode: 'apikey', location: 'us-central1', tier_id: 'vertex' })
+    expect(credentials).not.toHaveProperty('api_key')
+    expect(credentials).not.toHaveProperty('project_id')
+  })
+
+  it('submits a rotated Vertex API key', async () => {
+    const account = buildVertexAccount()
+    account.credentials = { auth_mode: 'apikey', location: 'global', tier_id: 'vertex' }
+    account.credentials_status = { has_api_key: true }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="edit-vertex-api-key-input"]').setValue(' rotated-key ')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.api_key).toBe('rotated-key')
+  })
+
+  it('blocks Vertex API key save when no key exists and none is entered', async () => {
+    const account = buildVertexAccount()
+    account.credentials = { auth_mode: 'apikey', location: 'global', tier_id: 'vertex' }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).not.toHaveBeenCalled()
@@ -2926,5 +3264,77 @@ describe('EditAccountModal OpenAI 自动使用重置卡', () => {
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.auto_reset_credit_5h_threshold).toBe(0)
     wrapper.unmount()
+  })
+})
+
+describe('EditAccountModal gemini explicit cache upstream switch', () => {
+  function buildGeminiApiKeyAccount(credentials: Record<string, unknown>) {
+    return {
+      id: 21,
+      name: 'Gemini upstream gateway',
+      notes: '',
+      platform: 'gemini',
+      type: 'apikey',
+      credentials: { api_key: 'sk-upstream', ...credentials },
+      credentials_status: { has_api_key: true },
+      extra: {},
+      proxy_id: null,
+      concurrency: 1,
+      priority: 1,
+      rate_multiplier: 1,
+      status: 'active',
+      group_ids: [],
+      expires_at: null,
+      auto_pause_on_expired: false
+    } as any
+  }
+
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+  })
+
+  it('hides the switch for the official AI Studio address', () => {
+    const wrapper = mountModal(buildGeminiApiKeyAccount({ base_url: 'https://generativelanguage.googleapis.com' }))
+    expect(wrapper.find('[data-testid="explicit-cache-upstream-section"]').exists()).toBe(false)
+  })
+
+  it('loads and saves the switch and ttl limit for a custom upstream', async () => {
+    const account = buildGeminiApiKeyAccount({
+      base_url: 'https://upstream.example.com',
+      explicit_cache_upstream: true,
+      explicit_cache_upstream_max_ttl_seconds: 1800
+    })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    expect(wrapper.find('[data-testid="explicit-cache-upstream-section"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="explicit-cache-upstream-toggle"]').attributes('aria-checked')).toBe('true')
+    const ttlInput = wrapper.get('[data-testid="explicit-cache-upstream-max-ttl"]')
+    expect((ttlInput.element as HTMLInputElement).value).toBe('1800')
+
+    await ttlInput.setValue('3600')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
+      explicit_cache_upstream: true,
+      explicit_cache_upstream_max_ttl_seconds: 3600
+    })
+  })
+
+  it('removes both fields when the switch is turned off', async () => {
+    const account = buildGeminiApiKeyAccount({
+      base_url: 'https://upstream.example.com',
+      explicit_cache_upstream: true,
+      explicit_cache_upstream_max_ttl_seconds: 1800
+    })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="explicit-cache-upstream-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials).not.toHaveProperty('explicit_cache_upstream')
+    expect(credentials).not.toHaveProperty('explicit_cache_upstream_max_ttl_seconds')
   })
 })

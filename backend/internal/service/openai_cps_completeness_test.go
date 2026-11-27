@@ -13,7 +13,7 @@ import (
 func TestOpenAICPSNativeUnstoredNewChainRequiresWSDespiteOpenOrigin(t *testing.T) {
 	s, _, a, c, _ := cpsHTTPFixture(t, nil, "")
 	u := newStagedPassthroughConn()
-	s.openaiWSPassthroughDialer = &stagedPassthroughDialer{conn: u}
+	s.openaiWSPassthroughDialer = &cpsStagedPassthroughDialer{stagedPassthroughDialer: stagedPassthroughDialer{conn: u}}
 	url, err := s.buildOpenAIResponsesWSURL(a)
 	require.NoError(t, err)
 	for i := 0; i < 3; i++ {

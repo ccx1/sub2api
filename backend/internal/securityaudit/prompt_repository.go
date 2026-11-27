@@ -282,6 +282,7 @@ func (r *PostgreSQLRepository) RecordBlocking(ctx context.Context, snapshot Prom
 	if result == nil {
 		return nil, errors.New("prompt guard result required")
 	}
+	result = promptResultForRetention(snapshot, result)
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

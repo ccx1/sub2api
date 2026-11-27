@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -152,6 +153,10 @@ func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, gr
 }
 
 func (s *OpenAIGatewayService) setStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string, accountID int64, ttl time.Duration) error {
+	return s.bindObservedOpenAIStickySession(ctx, groupID, sessionHash, accountID, ttl)
+}
+
+func (s *OpenAIGatewayService) writeStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string, accountID int64, ttl time.Duration) error {
 	if s == nil || s.cache == nil || accountID <= 0 {
 		return nil
 	}
@@ -206,6 +211,27 @@ func (s *OpenAIGatewayService) deleteStickySessionAccountID(ctx context.Context,
 	primaryKey := s.openAISessionCacheKey(sessionHash)
 	if primaryKey == "" {
 		return nil
+	}
+	if snapshot := openAIStickyBindingSnapshotFromContext(ctx, groupID, sessionHash); snapshot != nil {
+		if !snapshot.known {
+			return nil
+		}
+		if cache, ok := s.cache.(interface {
+			CompareAndDeleteSessionAccountID(context.Context, int64, SessionAccountBindingSwap) (bool, error)
+		}); ok {
+			_, err := cache.CompareAndDeleteSessionAccountID(ctx, derefGroupID(groupID), SessionAccountBindingSwap{
+				SessionHash: primaryKey, LegacySessionHash: s.openAILegacySessionCacheKey(ctx, sessionHash),
+				ExpectedAccountID: snapshot.accountID, ReadLegacy: s.openAISessionHashReadOldFallbackEnabled(),
+			})
+			return err
+		}
+		current, err := s.getStickySessionAccountID(ctx, groupID, sessionHash)
+		if err != nil && !errors.Is(err, ErrStickySessionNotFound) {
+			return err
+		}
+		if current != snapshot.accountID {
+			return nil
+		}
 	}
 
 	err := s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), primaryKey)

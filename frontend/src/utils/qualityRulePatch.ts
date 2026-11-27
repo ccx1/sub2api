@@ -85,14 +85,16 @@ export function buildQualityRulePatch(
     else delete config.test_channel
     config.reasoning_effort = source.reasoning_effort
     const probe = source.question_kind === STATE_PROBE_QUESTION
-    config.prompt = probe ? '' : source.prompt
+    const random = source.question_kind === 'random_reasoning'
+    delete config.random_question
+    config.prompt = probe || random ? '' : source.prompt
     config.parallel_count = probe ? 1 : source.parallel_count
-    config.quality.expected_answer = probe ? '' : source.quality.expected_answer
+    config.quality.expected_answer = probe || random ? '' : source.quality.expected_answer
     if (probe) delete config.quality.judge
     else {
       const judge = source.quality.judge
       if (!judge?.group_id || !judge.model_id.trim() || !judge.prompt.trim()) throw new Error('qualityOps.configureJudge')
-      if (!config.prompt.trim() || !config.quality.expected_answer.trim()) throw new Error('qualityOps.questionRequired')
+      if (!random && (!config.prompt.trim() || !config.quality.expected_answer.trim())) throw new Error('qualityOps.questionRequired')
       config.quality.judge = { ...judge }
     }
   }

@@ -109,6 +109,6 @@ export default {
   adminStop: '管理员停用', userId: '用户 ID', inherit: '继承默认规则', userRateHint: '用户专属倍率优先于档位倍率，适用于其全部已授权账号；倍率留空时按订阅档位及全局默认值计算，分成留空继承全局。0 为有效值，修改不影响历史收益。',
   noEarnings: '暂无收益流水', userEarningsTitle: '用户收益统计', userEarningsHint: '按供号用户汇总共享账号收益，并展示调用金额、供号用户收益和平台收益。', accountsCount: '账号数', accountTiers: '账号档位', entriesCount: '流水数', time: '时间', billed: '调用实际扣费', ownerAmount: '供号用户收益', platformAmount: '平台分成收益',
   sharedGroup: '作为共享池', sharedGroupHint: '面向所有用户公开，有可调度账号时展示；仅支持非专属的标准分组。',
-  sharedOnly: '用户共享账号', platformOnly: '平台自有账号', allAccounts: '全部账号', sharedBadge: '共享',
+  exclusiveOnly: '独享账号', sharedOnly: '共享账号', platformOnly: '平台自有账号', allAccounts: '全部账号', exclusiveBadge: '独享账号', sharedBadge: '共享账号', platformBadge: '平台自有账号',
   status: { active: '正常', inactive: '未启用', error: '异常', expired: '授权过期', disabled: '已停用', unavailable: '暂不可调度', rate_limited: '限流中', overloaded: '繁忙', paused: '已暂停' }
 }

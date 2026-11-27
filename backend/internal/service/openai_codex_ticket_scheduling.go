@@ -38,6 +38,9 @@ func codexTicketScheduleFrom(ctx context.Context) *codexTicketSchedule {
 }
 
 func (s *OpenAIGatewayService) reserveCodexTicketHarvest(ctx context.Context, account *Account, model string, cfg config.OpenAICodexTicketConfig) (context.Context, openAICodexTicketProxy, error) {
+	if seed, _ := ctx.Value(astraTicketSeedKey{}).(*astraTicketSeed); seed != nil {
+		return s.reserveStoredAstraHarvest(ctx, account, model, seed)
+	}
 	ctx = WithCodexTicketProxyResolution(ctx)
 	scheduler, ok := s.accountRepo.(CodexTicketScheduler)
 	if !ok {
@@ -194,6 +197,9 @@ func (s *OpenAIGatewayService) admitCodexTicketProbe(ctx context.Context, in ope
 		return nil
 	}
 	proxy := in.Account.Proxy
+	if in.AstraSeed != nil {
+		proxy = in.AstraSeed.proxy
+	}
 	err := schedule.scheduler.CheckCodexTicketStage(ctx, schedule.reservation, proxy)
 	if err != nil {
 		var wait *CodexTicketWaitError

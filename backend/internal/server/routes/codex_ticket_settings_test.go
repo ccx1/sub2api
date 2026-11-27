@@ -21,7 +21,7 @@ func TestCodexTicketSettingsRoutesUseAdminGroup(t *testing.T) {
 		}
 		c.Next()
 	})
-	registerSettingsRoutes(group, &handler.Handlers{Admin: &handler.AdminHandlers{Setting: &admin.SettingHandler{}}})
+	registerSettingsRoutes(group, &handler.Handlers{Admin: &handler.AdminHandlers{Setting: &admin.SettingHandler{}}}, func(c *gin.Context) { c.Next() })
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/admin/settings/codex-tickets", nil))

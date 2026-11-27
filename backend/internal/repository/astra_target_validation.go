@@ -241,6 +241,18 @@ func (s *astraRoutingUpstream) VerifyAstraGatewayTargetWithTLS(ctx context.Conte
 	return err
 }
 func (s *astraRoutingUpstream) CodexGatewayPinWSRequest(ctx context.Context, headers http.Header, proxy string, id int64, n int) (string, string, func(), error) {
+	if s.unifiedTickets(ctx) && containsTarget(s.cfg.AstraRouting(ctx).CookiePool.TargetAccountIDs, id) {
+		storedProxy, release, err := s.tickets.ApplyStoredAstraTarget(ctx, headers, id, "websocket")
+		if err != nil {
+			return "", proxy, release, err
+		}
+		cookie, _ := (&http.Request{Header: headers}).Cookie("__oailb")
+		if cookie == nil {
+			release()
+			return "", proxy, func() {}, service.ErrOpenAICodexTicketUnavailable
+		}
+		return cookie.Value, storedProxy, release, nil
+	}
 	pool := s.current(ctx)
 	if service.AstraBorrowingRequiredFromContext(ctx) && (pool == nil || !pool.config.RotateNodes || !pool.config.IPAffinity || !containsTarget(pool.config.TargetAccountIDs, id)) {
 		return "", proxy, func() {}, service.ErrAstraProxyLeaseChanged

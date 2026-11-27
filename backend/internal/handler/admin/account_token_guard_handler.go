@@ -12,7 +12,8 @@ import (
 
 // AccountTokenGuardHandler 提供智能运维 → 凭证守护的状态、配置、日志与手动操作接口。
 type AccountTokenGuardHandler struct {
-	svc *service.AccountTokenGuardService
+	svc    *service.AccountTokenGuardService
+	reauth *service.OpenAIOAuthReauthService
 }
 
 func NewAccountTokenGuardHandler(svc *service.AccountTokenGuardService) *AccountTokenGuardHandler {

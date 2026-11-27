@@ -22,6 +22,7 @@ import (
 const codexImportClockSkewSeconds int64 = 120
 
 type CodexSessionImportRequest struct {
+	InitializeOpenAITwoFA   bool           `json:"initialize_openai_two_fa"`
 	ProtectionEnabled       *bool          `json:"protection_enabled"`
 	CodexTicketEnabled      *bool          `json:"codex_ticket_enabled"`
 	UseImportDefaults       *bool          `json:"use_import_defaults"`
@@ -365,6 +366,8 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 
 		removeIneligibleCodexImportBPSExtra(extra, credentials)
 		account, createErr := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
+			ImportSource:          codexImportSource(req.InitializeOpenAITwoFA),
+			InitialOpenAITwoFA:    req.InitializeOpenAITwoFA && !item.IsAgentIdentity,
 			Name:                  accountName,
 			Notes:                 req.Notes,
 			Platform:              service.PlatformOpenAI,

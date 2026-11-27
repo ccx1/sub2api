@@ -10,6 +10,16 @@ function render(extra = {}) { return mount(Dashboard, { props: { accounts: [], a
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks(); localStorage.clear(); vi.mocked(api.listPelicanHistory).mockResolvedValue({ items: [], next_cursor: 0 }) })
 afterEach(() => { vi.useRealTimers() })
 describe('Pelican record dashboard', () => {
+  it('requests only the current account and excludes other manual histories in account scope', async () => {
+    localStorage.setItem('sub2api-pelican-test:999', JSON.stringify([manual]))
+    const wrapper = render({ accountOnly: true }); await flushPromises()
+    expect(api.listPelicanHistory).toHaveBeenCalledWith(0, 42)
+    expect(wrapper.findAll('article')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('#999')
+    await wrapper.get('[data-testid="all-records"]').trigger('click')
+    expect(wrapper.emitted('showAll')).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('renders outside an isolated app container and restores focus after closing', async () => {
     const host = document.createElement('div')
     host.style.isolation = 'isolate'

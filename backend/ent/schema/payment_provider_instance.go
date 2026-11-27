@@ -41,6 +41,12 @@ func (PaymentProviderInstance) Fields() []ent.Field {
 		field.String("supported_types").
 			MaxLen(200).
 			Default(""),
+		field.Float("fee_rate").
+			Optional().
+			Nillable().
+			SchemaType(map[string]string{dialect.Postgres: "decimal(5,2)"}),
+		field.JSON("method_fee_rates", map[string]float64{}).
+			Default(map[string]float64{}),
 		field.Bool("enabled").
 			Default(true),
 		field.String("payment_mode").

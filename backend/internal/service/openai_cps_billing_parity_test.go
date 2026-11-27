@@ -42,8 +42,15 @@ func TestOpenAICPSForwardBillingMatchesOrdinaryUsage(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			var ordinaryUsage OpenAIUsage
-			for _, frame := range test.frames {
-				svc.parseSSEUsageBytes([]byte(frame), &ordinaryUsage)
+			if test.json {
+				var ok bool
+				ordinaryUsage, ok = extractOpenAIUsageFromJSONBytes([]byte(test.frames[0]))
+				require.True(t, ok)
+				require.True(t, ordinaryUsage.CacheReadKnown, "JSON中的明确数值计数保留可观测来源")
+			} else {
+				for _, frame := range test.frames {
+					svc.parseSSEUsageBytes([]byte(frame), &ordinaryUsage)
+				}
 			}
 			require.Equal(t, 1200, ordinaryUsage.InputTokens)
 			require.Equal(t, 300, ordinaryUsage.OutputTokens)

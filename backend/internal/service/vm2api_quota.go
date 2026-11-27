@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -26,6 +28,8 @@ type vm2apiOpenAIQuotaReply struct {
 	FetchedAt    string                       `json:"fetched_at"`
 	Code         string                       `json:"code"`
 	WindowsReset int                          `json:"windows_reset"`
+	Warning      string                       `json:"warning"`
+	Outcome      string                       `json:"outcome"`
 }
 
 func (s *OpenAIQuotaService) vm2apiQuotaAccount(ctx context.Context, id int64) (*Account, error) {
@@ -150,14 +154,45 @@ func (s *VM2APIService) ResetOpenAIQuota(ctx context.Context, account *Account) 
 	if err != nil {
 		return nil, err
 	}
-	var reply vm2apiOpenAIQuotaReply
-	if err = client.call(ctx, http.MethodPost, "/vms/"+url.PathEscape(id)+"/openai-quota/reset", map[string]any{}, &reply); err != nil {
+	redeemID, err := openAIQuotaResetRequestID(ctx, account.ID)
+	if err != nil {
 		return nil, err
 	}
-	if reply.Code != "ok" && reply.Code != "success" {
-		return nil, vm2apiQuotaResponseError()
+	var raw json.RawMessage
+	headers := http.Header{"Idempotency-Key": []string{redeemID}}
+	if err = client.callHeaders(ctx, http.MethodPost, "/vms/"+url.PathEscape(id)+"/openai-quota/reset", map[string]any{"redeem_request_id": redeemID}, &raw, headers); err != nil {
+		var transport *vm2apiTransportError
+		var remote *vm2apiHTTPError
+		if errors.As(err, &transport) && transport.Unsent || errors.As(err, &remote) && remote.Status < 500 {
+			return nil, err
+		}
+		return nil, ErrOpenAIQuotaResetUnconfirmed
 	}
-	return &OpenAIQuotaResetResult{Code: reply.Code, WindowsReset: max(0, reply.WindowsReset)}, nil
+	return vm2apiOpenAIResetResult(raw)
+}
+
+func vm2apiOpenAIResetResult(raw json.RawMessage) (*OpenAIQuotaResetResult, error) {
+	var status struct {
+		Code         string          `json:"code"`
+		Outcome      string          `json:"outcome"`
+		WindowsReset json.RawMessage `json:"windows_reset"`
+	}
+	if json.Unmarshal(raw, &status) != nil || status.Outcome == "unknown" || status.Code != "ok" && status.Code != "success" {
+		return nil, ErrOpenAIQuotaResetUnconfirmed
+	}
+	result := &OpenAIQuotaResetResult{Code: status.Code}
+	_ = json.Unmarshal(status.WindowsReset, &result.WindowsReset)
+	result.WindowsReset = max(0, result.WindowsReset)
+	var reply vm2apiOpenAIQuotaReply
+	if json.Unmarshal(raw, &reply) != nil {
+		result.PostResetQuotaKnown = true
+		return result, nil
+	}
+	result.PostResetQuotaKnown = reply.Windows != nil || reply.Warning != ""
+	if reply.Windows != nil && reply.Warning != OpenAIQuotaResetWarningCacheRefreshFailed {
+		result.PostResetQuota, _ = vm2apiOpenAIUsage(&reply)
+	}
+	return result, nil
 }
 
 func (s *VM2APIService) QueryClaudeResetCredits(ctx context.Context, account *Account) (*ClaudeResetCredits, error) {

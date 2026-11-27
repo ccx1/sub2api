@@ -18,11 +18,11 @@ func TestCodexTicketExperimentHeadersFollowAccountIdentity(t *testing.T) {
 		name, model, canonical, custom, originator, version string
 		force, disableEnforcement                           bool
 	}{
-		{name: "astra minimum", model: "gpt-6-astra", originator: "codex-tui", version: "0.153.4"},
+		{name: "astra minimum", model: "gpt-6-astra", originator: openai.CodexCLIOriginator, version: "0.153.4"},
 		{name: "account identity", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: "0.153.4"},
 		{name: "account identity without enforcement", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", disableEnforcement: true, originator: "codex_vscode", version: "0.153.4"},
 		{name: "current version", model: "gpt-6-astra", canonical: "codex-tui/0.200.1 (Linux; x86_64) xterm", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: "0.200.1"},
-		{name: "force canonical", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", force: true, originator: "codex-tui", version: "0.153.4"},
+		{name: "force canonical", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", force: true, originator: openai.CodexCLIOriginator, version: "0.153.4"},
 		{name: "other model", model: "gpt-5.6-sol", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: codexCLIVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,6 +39,10 @@ func TestCodexTicketExperimentHeadersFollowAccountIdentity(t *testing.T) {
 			require.NoError(t, err)
 			requireCodexTicketExperimentHeaders(t, req, tc.model)
 			require.Equal(t, tc.originator, req.Header.Get("originator"))
+			pairedOriginator, pairedUA, paired := openai.PairCodexClientIdentity(req.Header.Get("user-agent"))
+			require.True(t, paired)
+			require.Equal(t, pairedOriginator, req.Header.Get("originator"))
+			require.Equal(t, pairedUA, req.Header.Get("user-agent"))
 			require.Equal(t, tc.version, req.Header.Get("version"))
 			require.Equal(t, tc.version, openai.CodexUserAgentVersion(req.Header.Get("user-agent")))
 			if tc.custom != "" && !tc.force {

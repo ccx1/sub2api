@@ -172,21 +172,22 @@ type SystemSettings struct {
 	CustomMenuItems             string // JSON array of custom menu items
 	CustomEndpoints             string // JSON array of custom endpoints
 
-	DefaultConcurrency                int
-	DefaultBalance                    float64
-	RiskControlEnabled                bool
-	CyberSessionBlockEnabled          bool
-	CyberPolicyUserAllowlist          string
-	CyberSessionBlockTTLSeconds       int
-	CyberSessionIdentityStrictEnabled bool
-	AffiliateEnabled                  bool
-	AffiliateRebateRate               float64
-	AffiliateRebateFreezeHours        int
-	AffiliateRebateDurationDays       int
-	AffiliateRebatePerInviteeCap      float64
-	AdminRechargeRebateEnabled        bool
-	DefaultUserRPMLimit               int
-	DefaultSubscriptions              []DefaultSubscriptionSetting
+	DefaultConcurrency                    int
+	DefaultBalance                        float64
+	RiskControlEnabled                    bool
+	CyberSessionBlockEnabled              bool
+	CyberPolicyUserAllowlist              string
+	CyberSessionBlockTTLSeconds           int
+	CyberSessionIdentityStrictEnabled     bool
+	CyberSessionTranscriptFallbackEnabled bool
+	AffiliateEnabled                      bool
+	AffiliateRebateRate                   float64
+	AffiliateRebateFreezeHours            int
+	AffiliateRebateDurationDays           int
+	AffiliateRebatePerInviteeCap          float64
+	AdminRechargeRebateEnabled            bool
+	DefaultUserRPMLimit                   int
+	DefaultSubscriptions                  []DefaultSubscriptionSetting
 
 	// Model fallback configuration
 	EnableModelFallback      bool   `json:"enable_model_fallback"`
@@ -235,10 +236,12 @@ type SystemSettings struct {
 	SharedPoolEnabled bool `json:"shared_pool_enabled"`
 
 	// Model Plaza feature (public group/model pricing showcase)
-	ModelPlazaEnabled       bool   `json:"model_plaza_enabled"`
-	ModelPlazaRequireAuth   bool   `json:"model_plaza_require_auth"`
-	ModelPlazaDescription   string `json:"model_plaza_description"`
-	PluginManagementEnabled bool   `json:"plugin_management_enabled"`
+	ModelPlazaEnabled       bool                       `json:"model_plaza_enabled"`
+	ModelPlazaRequireAuth   bool                       `json:"model_plaza_require_auth"`
+	ModelPlazaDescription   string                     `json:"model_plaza_description"`
+	ModelPlazaUSDToCNYRate  float64                    `json:"model_plaza_usd_to_cny_rate"`
+	ModelPlazaCurrency      ModelPlazaCurrencySettings `json:"model_plaza_currency"`
+	PluginManagementEnabled bool                       `json:"plugin_management_enabled"`
 
 	// Claude Code version check
 	MinClaudeCodeVersion string
@@ -263,7 +266,7 @@ type SystemSettings struct {
 	EnableClientDatelineNormalization      bool   // 是否对 Anthropic OAuth/SetupToken 请求体做客户端 dateline 归一化（默认 true）
 	RewriteMessageCacheControl             bool   // 是否改写 messages[*].content[*].cache_control（默认 false）
 	AntigravityUserAgentVersion            string // Antigravity 上游 User-Agent 版本号；空值使用配置/默认值
-	OpenAICodexUserAgent                   string // OpenAI Codex 上游完整 User-Agent；空值由 Codex 客户端版本号拼出标准 TUI UA
+	OpenAICodexUserAgent                   string // OpenAI Codex 上游完整 User-Agent；空值由 Codex 客户端版本号拼出标准 CLI UA
 	OpenAIRequestTimezone                  string // OpenAI/Codex 出站请求时区覆盖；空值表示关闭
 	OpenAICodexClientVersion               string // 出站声明的 Codex 客户端版本号（管理员覆写）；空值跟随自动同步值
 	OpenAICodexClientVersionSynced         string // 自动同步到的官方最新稳定版版本号（只读展示）
@@ -418,6 +421,7 @@ type PublicSettings struct {
 	WeChatOAuthMPEnabled     bool
 	WeChatOAuthMobileEnabled bool
 	BackendModeEnabled       bool
+	MCPEnabled               bool // 由部署配置 MCP_PUBLIC_URL 决定，不可在后台修改
 	PaymentEnabled           bool
 	PaymentBalanceDisabled   bool
 	OIDCOAuthEnabled         bool

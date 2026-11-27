@@ -4,7 +4,7 @@
       <div class="min-w-0"><h3 class="break-words text-sm font-semibold">{{ account.name }}</h3><p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ account.platform }} · {{ account.type.toUpperCase() }}<template v-if="account.subscription_tier"> · {{ t('sharedPool.subscriptionTier') }} {{ subscriptionTierLabel }}</template> · {{ t('sharedPool.concurrency') }} {{ account.concurrency }}</p></div>
       <span class="shrink-0 rounded px-1.5 py-0.5 text-xs" :class="account.admin_disabled || account.status !== 'active' ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400' : account.enabled ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400' : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-dark-400'">{{ status }}</span>
     </div>
-    <p v-if="account.execution_mode === 'vm2api'" class="mt-2 break-words text-xs text-primary-600 dark:text-primary-400" data-testid="shared-vm-status">{{ t('vm2api.vm') }} · {{ account.vm2api?.observed_state || account.vm2api_state || t('vm2api.noStatus') }}<template v-if="account.vm2api?.vm_id || account.vm2api_vm_id"> · {{ account.vm2api?.vm_id || account.vm2api_vm_id }}</template></p>
+    <SharedVM2APIStatus :account="account" />
     <p v-if="admin" class="mt-2 break-all text-xs text-gray-500">{{ t('sharedPool.owner') }}: {{ account.owner_email || `#${account.owner_user_id}` }}</p>
     <p v-if="account.error_message" class="mt-2 break-words text-xs text-red-600 dark:text-red-400">{{ account.error_message }}</p>
     <p v-if="dailyCooldown.enabled" class="mt-2 break-words text-xs text-gray-500 dark:text-dark-400" data-test="daily-cooldown-summary" :title="t('sharedPool.dailyCooldownHint')">{{ t('sharedPool.dailyCooldownSummary', { start: dailyCooldown.start, end: dailyCooldown.end, timezone: dailyCooldown.timezone }) }}</p>
@@ -14,7 +14,7 @@
       <span v-if="!account.groups?.length" class="text-xs text-amber-600">{{ t('sharedPool.noGroup') }}</span>
     </div>
     <SharedAccountUsage v-if="!admin && account.type === 'oauth'" :account="account" :busy="busy" @busy-change="usageBusy = $event" @usage-updated="emit('usageUpdated')" />
-    <ExclusiveAccountStatus :account="account" />
+    <ExclusiveAccountStatus :account="account" :admin="admin" />
     <dl v-if="!account.exclusive?.selected" class="mt-3 grid grid-cols-3 gap-2 text-sm">
       <div class="min-w-0"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.today') }}</dt><dd class="mt-1 break-all font-semibold tabular-nums">{{ money(account.today_earnings) }}</dd></div>
       <div class="min-w-0"><dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('sharedPool.total') }}</dt><dd class="mt-1 break-all font-semibold tabular-nums">{{ money(account.total_earnings) }}</dd></div>
@@ -64,6 +64,7 @@ import type { SharedAccount } from '@/api/sharedPool'
 import Toggle from '@/components/common/Toggle.vue'
 import SharedRevenueSplit from './SharedRevenueSplit.vue'
 import SharedAccountUsage from './SharedAccountUsage.vue'
+import SharedVM2APIStatus from './SharedVM2APIStatus.vue'
 import ExclusiveAccountStatus from './ExclusiveAccountStatus.vue'
 import { exclusiveEntitlementActive, exclusiveStatusKey } from './exclusiveState'
 import { subscriptionTierOptions, validSettlementMultiplier } from './settlementPolicy'

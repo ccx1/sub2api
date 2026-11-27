@@ -9,6 +9,9 @@ export const imagePricingPlatforms = new Set([
 export const supportsImagePricingPlatform = (platform: string): boolean =>
   imagePricingPlatforms.has(platform);
 
+export const defaultAllowImageGenerationForPlatform = (platform: string): boolean =>
+  platform === "gemini" || platform === "antigravity" || platform === "grok";
+
 export const supportsVideoPricingPlatform = (platform: string): boolean =>
   platform === "grok";
 

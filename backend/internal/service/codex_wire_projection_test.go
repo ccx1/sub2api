@@ -3,8 +3,12 @@ package service
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestProtocolFingerprintUTF16Vectors(t *testing.T) {
@@ -71,5 +75,48 @@ func TestProtocolHeadersHTTPAndWebSocket(t *testing.T) {
 				t.Fatal("auth or continuation changed")
 			}
 		}
+	}
+}
+
+func TestCodexProjectedBuildersKeepTransportSpecificBeta(t *testing.T) {
+	useCodexWireProjectionForTest(t, true)
+	for _, transport := range []string{"http", "passthrough", "websocket"} {
+		t.Run(transport, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			c.Request.Header.Set("OpenAI-Beta", "responses=experimental, future_feature=v1")
+			c.Request.Header.Set("session_id", "continuation-session")
+			c.Request.Header.Set(openAICodexTurnStateHeader, "continuation-state")
+			account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "test-account"}}
+			svc := &OpenAIGatewayService{}
+			body := []byte(`{"model":"gpt-5.4","input":"hello"}`)
+			var h http.Header
+			if transport == "websocket" {
+				var err error
+				h, _, err = svc.buildOpenAIWSHeaders(t.Context(), c, account, "test-token", OpenAIWSProtocolDecision{Transport: OpenAIUpstreamTransportResponsesWebsocketV2}, true, "continuation-state", "", "continuation-session", "", "")
+				require.NoError(t, err)
+			} else {
+				var req *http.Request
+				var err error
+				if transport == "http" {
+					req, err = svc.buildUpstreamRequest(t.Context(), c, account, body, "test-token", false, "continuation-session", true)
+				} else {
+					req, err = svc.buildUpstreamRequestOpenAIPassthrough(t.Context(), c, account, body, "test-token")
+				}
+				require.NoError(t, err)
+				h = req.Header
+			}
+			require.NotEmpty(t, getHeaderRaw(h, "session-id"))
+			require.NotEmpty(t, getHeaderRaw(h, "thread-id"))
+			require.Equal(t, "continuation-state", getHeaderRaw(h, openAICodexTurnStateHeader))
+			require.Equal(t, "Bearer test-token", getHeaderRaw(h, "Authorization"))
+			require.Empty(t, getHeaderRaw(h, "session_id"))
+			require.Empty(t, getHeaderRaw(h, "conversation_id"))
+			if transport == "websocket" {
+				require.Equal(t, openAIWSBetaV2Value, getHeaderRaw(h, "OpenAI-Beta"))
+			} else {
+				require.Empty(t, getHeaderRaw(h, "OpenAI-Beta"))
+			}
+		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 
 // GroupHandler handles admin group management
 type GroupHandler struct {
+	antiDistillation     *service.GroupAntiDistillationService
 	adminService         service.AdminService
 	dashboardService     *service.DashboardService
 	groupCapacityService *service.GroupCapacityService
@@ -142,6 +143,8 @@ type simpleModeGroupResponse struct {
 	Platform    string `json:"platform"`
 	Status      string `json:"status"`
 
+	I18n service.GroupI18n `json:"i18n,omitempty"`
+
 	AccountCount            int64     `json:"account_count,omitempty"`
 	ActiveAccountCount      int64     `json:"active_account_count,omitempty"`
 	RateLimitedAccountCount int64     `json:"rate_limited_account_count,omitempty"`
@@ -157,6 +160,7 @@ func groupForSimpleMode(group *service.Group) *simpleModeGroupResponse {
 	return &simpleModeGroupResponse{
 		ID: group.ID, Name: group.Name, Description: group.Description, Platform: group.Platform,
 		Status:             group.Status,
+		I18n:               group.I18n,
 		AccountCount:       group.AccountCount,
 		ActiveAccountCount: group.ActiveAccountCount, RateLimitedAccountCount: group.RateLimitedAccountCount,
 		SortOrder: group.SortOrder, CreatedAt: group.CreatedAt, UpdatedAt: group.UpdatedAt,
@@ -167,7 +171,7 @@ func sanitizeCreateGroupRequestForSimpleMode(req *CreateGroupRequest) {
 	if req == nil {
 		return
 	}
-	allowed := CreateGroupRequest{Name: req.Name, Description: req.Description, Platform: req.Platform}
+	allowed := CreateGroupRequest{Name: req.Name, Description: req.Description, I18n: req.I18n, Platform: req.Platform}
 	allowed.RateMultiplier = 1
 	allowed.SubscriptionType = service.SubscriptionTypeStandard
 	*req = allowed
@@ -177,26 +181,31 @@ func sanitizeUpdateGroupRequestForSimpleMode(req *UpdateGroupRequest) {
 	if req == nil {
 		return
 	}
-	*req = UpdateGroupRequest{Name: req.Name, Description: req.Description}
+	*req = UpdateGroupRequest{Name: req.Name, Description: req.Description, I18n: req.I18n}
 }
 
 // CreateGroupRequest represents create group request
 type CreateGroupRequest struct {
-	Name                      string                        `json:"name" binding:"required"`
-	Description               string                        `json:"description"`
-	Platform                  string                        `json:"platform" binding:"omitempty,group_platform"`
-	RateMultiplier            float64                       `json:"rate_multiplier"`
-	IsExclusive               bool                          `json:"is_exclusive"`
-	IsSharedPool              bool                          `json:"is_shared_pool"`
-	SubscriptionType          string                        `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
-	DailyLimitUSD             optionalLimitField            `json:"daily_limit_usd"`
-	WeeklyLimitUSD            optionalLimitField            `json:"weekly_limit_usd"`
-	MonthlyLimitUSD           optionalLimitField            `json:"monthly_limit_usd"`
-	LongContextPricingEnabled bool                          `json:"long_context_pricing_enabled"`
-	ModelPricing              []service.ChannelModelPricing `json:"model_pricing"`
+	Name                       string                        `json:"name" binding:"required"`
+	Description                string                        `json:"description"`
+	I18n                       service.GroupI18n             `json:"i18n"` // 名称与描述的界面语言译文
+	Platform                   string                        `json:"platform" binding:"omitempty,group_platform"`
+	RateMultiplier             float64                       `json:"rate_multiplier"`
+	SecurityPolicyEnabled      bool                          `json:"security_policy_enabled"`
+	SecurityPolicyMode         string                        `json:"security_policy_mode"`
+	SecurityPolicyEmailEnabled *bool                         `json:"security_policy_email_enabled"`
+	IsExclusive                bool                          `json:"is_exclusive"`
+	IsSharedPool               bool                          `json:"is_shared_pool"`
+	SubscriptionType           string                        `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
+	DailyLimitUSD              optionalLimitField            `json:"daily_limit_usd"`
+	WeeklyLimitUSD             optionalLimitField            `json:"weekly_limit_usd"`
+	MonthlyLimitUSD            optionalLimitField            `json:"monthly_limit_usd"`
+	LongContextPricingEnabled  bool                          `json:"long_context_pricing_enabled"`
+	ModelPricing               []service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
 	AllowImageGeneration            bool                          `json:"allow_image_generation"`
 	AllowBatchImageGeneration       bool                          `json:"allow_batch_image_generation"`
+	ImageCountBilling               bool                          `json:"image_count_billing"`
 	ImageRateIndependent            bool                          `json:"image_rate_independent"`
 	ImageRateMultiplier             *float64                      `json:"image_rate_multiplier"`
 	BatchImageDiscountMultiplier    *float64                      `json:"batch_image_discount_multiplier"`
@@ -233,15 +242,18 @@ type CreateGroupRequest struct {
 	// 支持的模型系列（仅 antigravity 平台使用）
 	SupportedModelScopes []string `json:"supported_model_scopes"`
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
-	AllowMessagesDispatch       bool                                      `json:"allow_messages_dispatch"`
-	AllowLive                   bool                                      `json:"allow_live"`
-	ForceOpenAIFast             bool                                      `json:"force_openai_fast"`
-	FreeOpenAIFast              bool                                      `json:"free_openai_fast"`
-	RequireOAuthOnly            bool                                      `json:"require_oauth_only"`
-	RequirePrivacySet           bool                                      `json:"require_privacy_set"`
-	DefaultMappedModel          string                                    `json:"default_mapped_model"`
-	MessagesDispatchModelConfig service.OpenAIMessagesDispatchModelConfig `json:"messages_dispatch_model_config"`
-	ModelAllowlist              service.GroupModelAllowlist               `json:"model_allowlist"`
+	AllowMessagesDispatch          bool                                      `json:"allow_messages_dispatch"`
+	AllowLive                      bool                                      `json:"allow_live"`
+	ForceOpenAIFast                bool                                      `json:"force_openai_fast"`
+	ForceOpenAIUltrafast           bool                                      `json:"force_openai_ultrafast"`
+	FreeOpenAIFast                 bool                                      `json:"free_openai_fast"`
+	FreeOpenAIUltrafast            bool                                      `json:"free_openai_ultrafast"`
+	BillOpenAIHeaderTimeoutRetries bool                                      `json:"bill_openai_header_timeout_retries"`
+	RequireOAuthOnly               bool                                      `json:"require_oauth_only"`
+	RequirePrivacySet              bool                                      `json:"require_privacy_set"`
+	DefaultMappedModel             string                                    `json:"default_mapped_model"`
+	MessagesDispatchModelConfig    service.OpenAIMessagesDispatchModelConfig `json:"messages_dispatch_model_config"`
+	ModelAllowlist                 service.GroupModelAllowlist               `json:"model_allowlist"`
 	// 固定账号 manifest 配置；创建路径禁止开启，仅编辑可配置。
 	CodexModelsManifestConfig service.GroupCodexModelsManifestConfig `json:"codex_models_manifest_config"`
 	// 分组 RPM 上限（0 = 不限制）
@@ -258,22 +270,27 @@ type CreateGroupRequest struct {
 
 // UpdateGroupRequest represents update group request
 type UpdateGroupRequest struct {
-	Name                      string                         `json:"name"`
-	Description               *string                        `json:"description"`
-	Platform                  string                         `json:"platform" binding:"omitempty,group_platform"`
-	RateMultiplier            *float64                       `json:"rate_multiplier"`
-	IsExclusive               *bool                          `json:"is_exclusive"`
-	IsSharedPool              *bool                          `json:"is_shared_pool"`
-	Status                    string                         `json:"status" binding:"omitempty,oneof=active inactive"`
-	SubscriptionType          string                         `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
-	DailyLimitUSD             optionalLimitField             `json:"daily_limit_usd"`
-	WeeklyLimitUSD            optionalLimitField             `json:"weekly_limit_usd"`
-	MonthlyLimitUSD           optionalLimitField             `json:"monthly_limit_usd"`
-	LongContextPricingEnabled *bool                          `json:"long_context_pricing_enabled"`
-	ModelPricing              *[]service.ChannelModelPricing `json:"model_pricing"`
+	Name                       string                         `json:"name"`
+	Description                *string                        `json:"description"`
+	I18n                       *service.GroupI18n             `json:"i18n"` // 缺省不修改，传入则整体替换
+	Platform                   string                         `json:"platform" binding:"omitempty,group_platform"`
+	RateMultiplier             *float64                       `json:"rate_multiplier"`
+	SecurityPolicyEnabled      *bool                          `json:"security_policy_enabled"`
+	SecurityPolicyMode         *string                        `json:"security_policy_mode"`
+	SecurityPolicyEmailEnabled *bool                          `json:"security_policy_email_enabled"`
+	IsExclusive                *bool                          `json:"is_exclusive"`
+	IsSharedPool               *bool                          `json:"is_shared_pool"`
+	Status                     string                         `json:"status" binding:"omitempty,oneof=active inactive"`
+	SubscriptionType           string                         `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
+	DailyLimitUSD              optionalLimitField             `json:"daily_limit_usd"`
+	WeeklyLimitUSD             optionalLimitField             `json:"weekly_limit_usd"`
+	MonthlyLimitUSD            optionalLimitField             `json:"monthly_limit_usd"`
+	LongContextPricingEnabled  *bool                          `json:"long_context_pricing_enabled"`
+	ModelPricing               *[]service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
 	AllowImageGeneration            *bool                         `json:"allow_image_generation"`
 	AllowBatchImageGeneration       *bool                         `json:"allow_batch_image_generation"`
+	ImageCountBilling               *bool                         `json:"image_count_billing"`
 	ImageRateIndependent            *bool                         `json:"image_rate_independent"`
 	ImageRateMultiplier             *float64                      `json:"image_rate_multiplier"`
 	BatchImageDiscountMultiplier    *float64                      `json:"batch_image_discount_multiplier"`
@@ -310,15 +327,18 @@ type UpdateGroupRequest struct {
 	// 支持的模型系列（仅 antigravity 平台使用）
 	SupportedModelScopes *[]string `json:"supported_model_scopes"`
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
-	AllowMessagesDispatch       *bool                                      `json:"allow_messages_dispatch"`
-	AllowLive                   *bool                                      `json:"allow_live"`
-	ForceOpenAIFast             *bool                                      `json:"force_openai_fast"`
-	FreeOpenAIFast              *bool                                      `json:"free_openai_fast"`
-	RequireOAuthOnly            *bool                                      `json:"require_oauth_only"`
-	RequirePrivacySet           *bool                                      `json:"require_privacy_set"`
-	DefaultMappedModel          *string                                    `json:"default_mapped_model"`
-	MessagesDispatchModelConfig *service.OpenAIMessagesDispatchModelConfig `json:"messages_dispatch_model_config"`
-	ModelAllowlist              *service.GroupModelAllowlist               `json:"model_allowlist"`
+	AllowMessagesDispatch          *bool                                      `json:"allow_messages_dispatch"`
+	AllowLive                      *bool                                      `json:"allow_live"`
+	ForceOpenAIFast                *bool                                      `json:"force_openai_fast"`
+	ForceOpenAIUltrafast           *bool                                      `json:"force_openai_ultrafast"`
+	FreeOpenAIFast                 *bool                                      `json:"free_openai_fast"`
+	FreeOpenAIUltrafast            *bool                                      `json:"free_openai_ultrafast"`
+	BillOpenAIHeaderTimeoutRetries *bool                                      `json:"bill_openai_header_timeout_retries"`
+	RequireOAuthOnly               *bool                                      `json:"require_oauth_only"`
+	RequirePrivacySet              *bool                                      `json:"require_privacy_set"`
+	DefaultMappedModel             *string                                    `json:"default_mapped_model"`
+	MessagesDispatchModelConfig    *service.OpenAIMessagesDispatchModelConfig `json:"messages_dispatch_model_config"`
+	ModelAllowlist                 *service.GroupModelAllowlist               `json:"model_allowlist"`
 	// 固定账号 manifest 配置；nil 表示不修改。
 	CodexModelsManifestConfig *service.GroupCodexModelsManifestConfig `json:"codex_models_manifest_config"`
 	// 分组 RPM 上限（0 = 不限制）；nil 表示未提供不改动
@@ -695,8 +715,12 @@ func (h *GroupHandler) Create(c *gin.Context) {
 	group, err := h.adminService.CreateGroup(c.Request.Context(), &service.CreateGroupInput{
 		Name:                            req.Name,
 		Description:                     req.Description,
+		I18n:                            req.I18n,
 		Platform:                        req.Platform,
 		RateMultiplier:                  req.RateMultiplier,
+		SecurityPolicyEnabled:           req.SecurityPolicyEnabled,
+		SecurityPolicyMode:              req.SecurityPolicyMode,
+		SecurityPolicyEmailEnabled:      req.SecurityPolicyEmailEnabled,
 		IsExclusive:                     req.IsExclusive,
 		IsSharedPool:                    req.IsSharedPool,
 		SubscriptionType:                req.SubscriptionType,
@@ -707,6 +731,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		ModelPricing:                    req.ModelPricing,
 		AllowImageGeneration:            req.AllowImageGeneration,
 		AllowBatchImageGeneration:       req.AllowBatchImageGeneration,
+		ImageCountBilling:               req.ImageCountBilling,
 		ImageRateIndependent:            req.ImageRateIndependent,
 		ImageRateMultiplier:             req.ImageRateMultiplier,
 		BatchImageDiscountMultiplier:    req.BatchImageDiscountMultiplier,
@@ -743,7 +768,10 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		AllowMessagesDispatch:           req.AllowMessagesDispatch,
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,
+		ForceOpenAIUltrafast:            req.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  req.FreeOpenAIFast,
+		FreeOpenAIUltrafast:             req.FreeOpenAIUltrafast,
+		BillOpenAIHeaderTimeoutRetries:  req.BillOpenAIHeaderTimeoutRetries,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,
@@ -842,8 +870,12 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	group, err := h.adminService.UpdateGroup(c.Request.Context(), groupID, &service.UpdateGroupInput{
 		Name:                            req.Name,
 		Description:                     req.Description,
+		I18n:                            req.I18n,
 		Platform:                        req.Platform,
 		RateMultiplier:                  req.RateMultiplier,
+		SecurityPolicyEnabled:           req.SecurityPolicyEnabled,
+		SecurityPolicyMode:              req.SecurityPolicyMode,
+		SecurityPolicyEmailEnabled:      req.SecurityPolicyEmailEnabled,
 		IsExclusive:                     req.IsExclusive,
 		IsSharedPool:                    req.IsSharedPool,
 		Status:                          req.Status,
@@ -855,6 +887,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		ModelPricing:                    req.ModelPricing,
 		AllowImageGeneration:            req.AllowImageGeneration,
 		AllowBatchImageGeneration:       req.AllowBatchImageGeneration,
+		ImageCountBilling:               req.ImageCountBilling,
 		ImageRateIndependent:            req.ImageRateIndependent,
 		ImageRateMultiplier:             req.ImageRateMultiplier,
 		BatchImageDiscountMultiplier:    req.BatchImageDiscountMultiplier,
@@ -891,7 +924,10 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		AllowMessagesDispatch:           req.AllowMessagesDispatch,
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,
+		ForceOpenAIUltrafast:            req.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  req.FreeOpenAIFast,
+		FreeOpenAIUltrafast:             req.FreeOpenAIUltrafast,
+		BillOpenAIHeaderTimeoutRetries:  req.BillOpenAIHeaderTimeoutRetries,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,

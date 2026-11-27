@@ -33,6 +33,7 @@ import type {
   OllamaCloudUsageState,
   GrokMediaEligibilityMode,
   GrokMediaEligibilityState,
+  GrokModelDiagnostics,
   OpenCodeGoUsageSettings,
   OpenCodeGoUsageState
 } from '@/types'
@@ -421,13 +422,21 @@ export async function checkMixedChannelRisk(
   return data
 }
 
-/**
- * Delete account
- * @param id - Account ID
- * @returns Success confirmation
- */
-export async function deleteAccount(id: number): Promise<{ message: string }> {
-  const { data } = await apiClient.delete<{ message: string }>(`/admin/accounts/${id}`)
+export interface AccountProxyCleanupResult {
+  deleted_ids: number[] | null
+  skipped: Array<{ id: number; reason: string }> | null
+}
+
+export interface AccountDeleteResult {
+  message: string
+  proxy_cleanup?: AccountProxyCleanupResult
+}
+
+/** Delete an account, optionally cleaning up its fixed proxy or last random exit. */
+export async function deleteAccount(id: number, deleteProxy = false): Promise<AccountDeleteResult> {
+  const { data } = await apiClient.delete<AccountDeleteResult>(`/admin/accounts/${id}`, {
+    params: deleteProxy ? { delete_proxy: true } : undefined
+  })
   return data
 }
 
@@ -777,6 +786,8 @@ export interface SyncUpstreamModelsResult {
   models: string[]
   metadata?: Record<string, UpstreamModelMetadata>
   warnings?: UpstreamModelSyncWarning[]
+  discovery_source?: 'upstream' | 'configured_fallback'
+  grok_model_diagnostics?: GrokModelDiagnostics
 }
 
 export interface UpstreamModelSyncWarning {
@@ -802,8 +813,11 @@ export interface UpstreamModelMetadata {
  * @param id - Account ID
  * @returns List of model IDs returned by the upstream
  */
-export async function syncUpstreamModels(id: number): Promise<SyncUpstreamModelsResult> {
-  const { data } = await apiClient.post<SyncUpstreamModelsResult>(`/admin/accounts/${id}/models/sync-upstream`)
+export async function syncUpstreamModels(id: number, options?: { apply?: boolean; whitelist_only?: boolean }): Promise<SyncUpstreamModelsResult> {
+  const path = `/admin/accounts/${id}/models/sync-upstream`
+  const { data } = options === undefined
+    ? await apiClient.post<SyncUpstreamModelsResult>(path)
+    : await apiClient.post<SyncUpstreamModelsResult>(path, options)
   return data
 }
 
@@ -1013,9 +1027,10 @@ export async function revertProxyFallback(id: number): Promise<{ message: string
 /**
  * Delete multiple accounts with bounded server-side concurrency.
  */
-export async function batchDelete(accountIds: number[]): Promise<BatchOperationResult> {
-  const { data } = await apiClient.post<BatchOperationResult>('/admin/accounts/batch-delete', {
-    account_ids: accountIds
+export async function batchDelete(accountIds: number[], deleteProxy = false): Promise<BatchOperationResult & { proxy_cleanup?: AccountProxyCleanupResult }> {
+  const { data } = await apiClient.post<BatchOperationResult & { proxy_cleanup?: AccountProxyCleanupResult }>('/admin/accounts/batch-delete', {
+    account_ids: accountIds,
+    ...(deleteProxy ? { delete_proxy: true } : {})
   })
   return data
 }
@@ -1177,11 +1192,11 @@ export async function sendOpenAIReferralInvite(
  * timeout: aborting locally would report a successful consumption as a failure
  * and invite a retry that spends a second credit.
  */
-export async function resetOpenAIQuota(id: number): Promise<OpenAIQuotaResetResult> {
+export async function resetOpenAIQuota(id: number, operationKey?: string): Promise<OpenAIQuotaResetResult> {
   const { data } = await apiClient.post<OpenAIQuotaResetResult>(
     `/admin/openai/accounts/${id}/reset-quota`,
     undefined,
-    { timeout: 90_000 }
+    { timeout: 90_000, headers: operationKey ? { 'Idempotency-Key': operationKey } : undefined }
   )
   return data
 }
@@ -1240,6 +1255,23 @@ export async function setUpstreamBillingProbeEnabled(id: number, enabled: boolea
 export async function probeUpstreamBilling(id: number): Promise<UpstreamBillingProbeResult> {
   const { data } = await apiClient.post<UpstreamBillingProbeResult>(`/admin/accounts/${id}/upstream-billing-probe`)
   return data
+}
+
+export type UpstreamGroupSource = { account_id: number } | {
+  platform: string
+  base_url: string
+  api_key: string
+  proxy_id?: number | null
+}
+
+export async function previewUpstreamGroup(source: UpstreamGroupSource, signal?: AbortSignal) {
+  const { data } = await apiClient.post<{ group_name?: string; group_description?: string }>(
+    '/admin/accounts/upstream-billing-probe/group-preview', source, { signal }
+  )
+  const fields: { name?: string; notes?: string } = {}
+  if (data.group_name?.trim()) fields.name = data.group_name
+  if (data.group_description?.trim()) fields.notes = data.group_description
+  return fields
 }
 
 export async function probeUpstreamBillingBatch(accountIds: number[]): Promise<UpstreamBillingProbeResult[]> {
@@ -1391,6 +1423,7 @@ export const accountsAPI = {
   updateUpstreamBillingProbeSettings,
   setUpstreamBillingProbeEnabled,
   probeUpstreamBilling,
+  previewUpstreamGroup,
   probeUpstreamBillingBatch,
   getOllamaCloudUsageSettings,
   updateOllamaCloudUsageSettings,

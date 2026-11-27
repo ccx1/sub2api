@@ -273,6 +273,66 @@ describe('shared pool live concurrency', () => {
     expect(accounts).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshes VM state on the account tab without remounting the card', async () => {
+    const account = { id: 7, execution_mode: 'vm2api', vm2api: { observed_state: 'pending' } }
+    accounts.mockResolvedValue({ items: [account], total: 1 })
+    wrapper = await render()
+    const card = wrapper.getComponent(SharedAccountCard)
+    accounts.mockResolvedValue({ items: [{ ...account, vm2api: { observed_state: 'ready' } }], total: 1 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(card.props('account').vm2api.observed_state).toBe('ready')
+    expect(wrapper.getComponent(SharedAccountCard).vm).toBe(card.vm)
+    expect(overview).toHaveBeenCalledTimes(1)
+    expect(summary).toHaveBeenCalledTimes(1)
+    expect(accounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps VM state after a failed poll and retries without overlapping requests', async () => {
+    accounts.mockResolvedValue({ items: [{ id: 7, vm2api_state: 'pending' }], total: 1 })
+    wrapper = await render()
+    let reject!: (error: Error) => void
+    accounts.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(accounts).toHaveBeenCalledTimes(2)
+    reject(new Error('offline')); await flushPromises()
+    expect(wrapper.getComponent(SharedAccountCard).props('account').vm2api_state).toBe('pending')
+    accounts.mockResolvedValue({ items: [{ id: 7, vm2api_state: 'error' }], total: 1 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(wrapper.getComponent(SharedAccountCard).props('account').vm2api_state).toBe('error')
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('discards an old VM poll after a manual refresh', async () => {
+    accounts.mockResolvedValue({ items: [{ id: 7, vm2api_state: 'pending' }], total: 1 })
+    wrapper = await render()
+    let resolve!: (value: unknown) => void
+    accounts.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    accounts.mockResolvedValue({ items: [{ id: 7, vm2api_state: 'ready' }], total: 1 })
+    await wrapper.findAll('button').find(button => button.text() === 'common.refresh')!.trigger('click')
+    await flushPromises()
+    resolve({ items: [{ id: 7, vm2api_state: 'pending' }], total: 1 }); await flushPromises()
+    expect(wrapper.getComponent(SharedAccountCard).props('account').vm2api_state).toBe('ready')
+  })
+
+  it('pauses account polling while hidden, on other tabs, and after unmount', async () => {
+    wrapper = await render()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(accounts).toHaveBeenCalledTimes(1)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(accounts).toHaveBeenCalledTimes(2)
+    await wrapper.get('[role="tab"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(accounts).toHaveBeenCalledTimes(2)
+    wrapper.unmount(); wrapper = undefined
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(accounts).toHaveBeenCalledTimes(2)
+  })
+
   it('stops polling outside the pool tab and while the page is hidden', async () => {
     wrapper = await render()
     await vi.advanceTimersByTimeAsync(20_000)

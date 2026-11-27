@@ -51,9 +51,9 @@ func TestChatFallbackConversionsPreserveModelOnSuccessAndReadFailure(t *testing.
 				var result *OpenAIForwardResult
 				var err error
 				if protocol == "messages" {
-					result, err = svc.streamChatCompletionsAsAnthropic(c, resp, "client-alias", "billing-model", "sent-model", nil, nil, time.Now())
+					result, err = svc.streamChatCompletionsAsAnthropic(c, resp, nil, "client-alias", "billing-model", "sent-model", nil, nil, time.Now())
 				} else {
-					result, err = svc.streamChatCompletionsAsResponses(c, resp, "client-alias", nil, nil, false, nil, "billing-model", "sent-model", nil, nil, false, time.Now())
+					result, err = svc.streamChatCompletionsAsResponses(c, resp, nil, "client-alias", nil, nil, false, nil, "billing-model", "sent-model", nil, nil, false, time.Now())
 				}
 				if failed {
 					require.Error(t, err)
@@ -177,9 +177,9 @@ func TestBufferedChatFallbackConversionsPreserveObservedModel(t *testing.T) {
 			var result *OpenAIForwardResult
 			var err error
 			if protocol == "messages" {
-				result, err = svc.bufferChatCompletionsAsAnthropic(c, resp, "client-alias", "billing-model", "sent-model", nil, nil, time.Now())
+				result, err = svc.bufferChatCompletionsAsAnthropic(c, resp, nil, "client-alias", "billing-model", "sent-model", nil, nil, time.Now())
 			} else {
-				result, err = svc.bufferChatCompletionsAsResponses(c, resp, "client-alias", nil, nil, false, nil, "billing-model", "sent-model", nil, nil, false, time.Now(), false)
+				result, err = svc.bufferChatCompletionsAsResponses(c, resp, nil, "client-alias", nil, nil, false, nil, "billing-model", "sent-model", nil, nil, false, time.Now(), false)
 			}
 			require.NoError(t, err)
 			require.Equal(t, "actual-provider-model", result.UpstreamResponseModel)

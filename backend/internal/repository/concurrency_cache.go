@@ -282,7 +282,8 @@ var (
 		if accountMax > 0 then
 			redis.call('ZREM', accountRegular, accountSource)
 		end
-		if userMax > 0 then
+		-- Move an unlimited user's stats-only member as well.
+		if userSource ~= '' then
 			redis.call('ZREM', userRegular, userSource)
 		end
 		-- A stats-only key member is moved as well, so the unlimited tracking
@@ -409,7 +410,7 @@ var (
 		redis.call('ZREMRANGEBYSCORE', key, '-inf', expireBefore)
 		redis.call('ZADD', key, now, requestID)
 		redis.call('EXPIRE', key, ttl)
-		return 1
+		return now
 	`)
 
 	// acquireOpenAIWSIngressLeaseScript atomically reaps crashed members and
@@ -905,6 +906,19 @@ func (c *concurrencyCache) GetAccountConcurrencyBatch(ctx context.Context, accou
 }
 
 // User slot operations
+
+// TrackUserSlot reuses the regular user set and its existing stale-slot TTL.
+func (c *concurrencyCache) TrackUserSlot(ctx context.Context, userID int64, requestID string) error {
+	now, err := trackSlotScript.Run(ctx, c.rdb, []string{userSlotKey(userID)}, c.slotTTLSeconds, requestID).Int64()
+	if err == nil {
+		c.touchActiveIndexAt(ctx, userActiveIndexKey, userID, now+int64(c.slotTTLSeconds))
+	}
+	return err
+}
+
+func (c *concurrencyCache) ReleaseTrackedUserSlot(ctx context.Context, userID int64, requestID string) error {
+	return c.ReleaseUserSlot(ctx, userID, requestID)
+}
 
 func (c *concurrencyCache) AcquireUserSlot(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
 	key := userSlotKey(userID)
@@ -1642,8 +1656,9 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 		cmds = append(cmds, ac)
 	}
 
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return nil, fmt.Errorf("pipeline exec: %w", err)
+	results, execErr := pipe.Exec(ctx)
+	if err := validateLoadPipeline(results, execErr); err != nil {
+		return nil, err
 	}
 
 	loadMap := make(map[int64]*service.AccountLoadInfo, len(accounts))
@@ -1652,6 +1667,8 @@ func (c *concurrencyCache) GetAccountsLoadBatch(ctx context.Context, accounts []
 		waitingCount := 0
 		if v, err := ac.getCmd.Int(); err == nil {
 			waitingCount = v
+		} else if !errors.Is(err, redis.Nil) {
+			return nil, fmt.Errorf("load waiting count: %w", err)
 		}
 		loadRate := 0
 		if ac.maxConcurrency > 0 {
@@ -1706,8 +1723,9 @@ func (c *concurrencyCache) GetUsersLoadBatch(ctx context.Context, users []servic
 		cmds = append(cmds, uc)
 	}
 
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return nil, fmt.Errorf("pipeline exec: %w", err)
+	results, execErr := pipe.Exec(ctx)
+	if err := validateLoadPipeline(results, execErr); err != nil {
+		return nil, err
 	}
 
 	loadMap := make(map[int64]*service.UserLoadInfo, len(users))
@@ -1716,6 +1734,8 @@ func (c *concurrencyCache) GetUsersLoadBatch(ctx context.Context, users []servic
 		waitingCount := 0
 		if v, err := uc.getCmd.Int(); err == nil {
 			waitingCount = v
+		} else if !errors.Is(err, redis.Nil) {
+			return nil, fmt.Errorf("load waiting count: %w", err)
 		}
 		loadRate := 0
 		if uc.maxConcurrency > 0 {
@@ -1759,12 +1779,8 @@ func (c *concurrencyCache) reconcileExpiredIndexCandidates(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	members, err := c.rdb.ZRangeArgs(ctx, redis.ZRangeArgs{
-		Key:     spec.indexKey,
-		Start:   "-inf",
-		Stop:    strconv.FormatInt(now, 10),
-		ByScore: true,
-		Count:   activeIndexCleanupBatchSize,
+	members, err := c.rdb.ZRangeByScore(ctx, spec.indexKey, &redis.ZRangeBy{ //nolint:staticcheck // Redis 6.0 compatibility; replacement options require Redis 6.2.
+		Min: "-inf", Max: strconv.FormatInt(now, 10), Count: activeIndexCleanupBatchSize,
 	}).Result()
 	if err != nil {
 		return fmt.Errorf("read expired index %s: %w", spec.indexKey, err)

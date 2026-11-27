@@ -230,7 +230,8 @@ type AccountTokenGuardService struct {
 	proxyRepo   ProxyRepository
 	httpClient  *http.Client
 
-	config atomic.Value
+	config   atomic.Value
+	configMu sync.Mutex
 
 	runMu       sync.Mutex
 	stateMu     sync.Mutex
@@ -244,6 +245,7 @@ type AccountTokenGuardService struct {
 	accountRuns sync.Map
 	loginMu     sync.Mutex
 	loginJobs   map[string]*AccountTokenGuardLoginJob
+	logins      map[string]*OpenAITwoFALoginJob
 
 	lastRun     time.Time
 	lastMessage string
@@ -430,6 +432,12 @@ func normalizeAccountTokenGuardConfig(c AccountTokenGuardConfig) AccountTokenGua
 }
 
 func (s *AccountTokenGuardService) GetConfig(ctx context.Context) (AccountTokenGuardConfig, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.getConfigLocked(ctx)
+}
+
+func (s *AccountTokenGuardService) getConfigLocked(ctx context.Context) (AccountTokenGuardConfig, error) {
 	cfg := defaultAccountTokenGuardConfig()
 	raw, err := s.settings.GetValue(ctx, accountTokenGuardSettingsKey)
 	if err != nil && !errors.Is(err, ErrSettingNotFound) {
@@ -449,6 +457,12 @@ func (s *AccountTokenGuardService) GetConfig(ctx context.Context) (AccountTokenG
 }
 
 func (s *AccountTokenGuardService) SaveConfig(ctx context.Context, cfg AccountTokenGuardConfig) (AccountTokenGuardConfig, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.saveConfigLocked(ctx, cfg)
+}
+
+func (s *AccountTokenGuardService) saveConfigLocked(ctx context.Context, cfg AccountTokenGuardConfig) (AccountTokenGuardConfig, error) {
 	cfg = normalizeAccountTokenGuardConfig(cfg)
 	if err := ValidateAccountTokenGuardConfig(cfg); err != nil {
 		return cfg, err
@@ -619,6 +633,7 @@ func (s *AccountTokenGuardService) Stop() {
 	}
 	s.jobMu.Unlock()
 	s.cancelCredentialLogins()
+	s.clearTwoFALogins()
 	s.accountRuns.Range(func(_, value any) bool { value.(context.CancelFunc)(); return true })
 	s.wg.Wait()
 }

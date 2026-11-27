@@ -568,7 +568,11 @@ export default {
       passwordCopied: '密码已复制',
       creating: '创建中...',
       updating: '更新中...',
+      liveUsageHint: '每分钟刷新当前页。并发为当前占用／上限；RPM 为现有用户级限流计数／上限，每个自然分钟重置，可能包含被限流请求。上限为 0 表示不限额（∞），仍记录使用量；不包含在分组检查阶段被拒绝的请求。',
+      liveConcurrency: '并发',
+      liveUsageUnavailable: '暂不可用',
       columns: {
+        liveUsage: '并发 / RPM',
         user: '用户',
         id: 'ID',
         email: '邮箱',
@@ -863,6 +867,23 @@ export default {
 
     // Groups Management
     groups: {
+      antiDistillation: {
+        title: 'OpenAI 防蒸馏保护（零缓存规则）',
+        enable: '启用本 OpenAI 分组的保护',
+        rule: '同一客户跨 API Key、跨已开启的 OpenAI 分组，最近 20 条完整成功且缓存统计明确的有效文本请求中，至少 18 条缓存读取为 0 时，暂停该客户在已开启分组的新请求，并异步通知其账号邮箱。未知缓存统计不计入。',
+        signalHint: '零缓存仅是保护信号，不代表已认定蒸馏。正常的新会话和无缓存场景也可能触发。',
+        pauseMinutes: '暂停请求时长（分钟）',
+        minutesHint: '可设置 1–1440 分钟，默认 5 分钟；由触发保护的分组决定，已开始的暂停不会续期。',
+        invalidMinutes: '请输入 1–1440 之间的整数。',
+        scopeHint: '仅影响已开启保护分组的新请求；现有流式响应继续完成。未开启的分组不受此保护限制，也不会自动转入更高价格的分组。',
+        saveHint: '本项单独保存，最多 10 秒生效；无需点击底部的分组保存按钮。关闭保护后，本分组按配置生效时间恢复放行。',
+        createHint: '默认关闭。请先创建分组，再进入“编辑分组”单独配置并保存防蒸馏保护。',
+        save: '保存防蒸馏设置',
+        saved: '防蒸馏设置已保存，最多 10 秒生效',
+        loadFailed: '防蒸馏设置加载失败；重新加载成功前不能保存，避免覆盖原配置。',
+        saveFailed: '防蒸馏设置保存失败，请重试。',
+        retry: '重新加载',
+      },
       title: '分组管理',
       description: '管理 API 密钥分组和费率配置',
       searchGroups: '搜索分组...',
@@ -1030,6 +1051,12 @@ export default {
         privacySetOnlyEnabled: '已启用 — Privacy 未设置的账号将被排除',
         disabled: '未启用'
       },
+      i18nField: {
+        default: '默认',
+        add: '新增 {language} 版',
+        edit: '编辑 {language} 版',
+        placeholder: '{language} 版，留空则显示默认内容'
+      },
       enterGroupName: '请输入分组名称',
       optionalDescription: '可选描述',
       platformHint: '选择此分组关联的平台',
@@ -1132,6 +1159,7 @@ export default {
         description: '配置图片生成能力和图片基础单价，留空则使用默认价格',
         allowImageGeneration: '允许当前分组生图',
         allowBatchImageGeneration: '允许当前分组批量生图',
+        perImageBilling: '按张计费',
         independentMultiplier: '生图倍率独立',
         imageMultiplier: '生图独立倍率',
         batchDiscountMultiplier: '批量生图折扣倍率',
@@ -1327,8 +1355,14 @@ export default {
         title: 'OpenAI Fast 模式',
         force: '强制使用 Fast（priority）',
         hint: '开启后，此分组的 OpenAI 请求会强制写入 service_tier=priority；全局 Fast/Flex 策略仍可过滤或拦截。保存后新请求立即生效，已建立的 WebSocket 会话需重连。',
+        forceUltrafast: '强制使用 Ultra Fast（ultrafast）',
+        ultrafastHint: '对支持的模型强制使用 Ultra Fast（service_tier=ultrafast）。GPT-6.2 订阅档位按套餐补全：Pro 200 支持 Sol，Pro 500 支持 Sol 和 Astra；其他账号使用其目录明确提供的档位。不可用时，若同时开启强制 Fast 则使用 Fast，否则跟随客户端。6.2 Sol 和 Astra 在太平洋时间 2027 年 2 月 28 日及之前按标准价 3 倍计费，之后为 6 倍。GPT-6 Astra 和 GPT-6.1 Sol 为 6 倍。免费 Fast 不包含 Ultra Fast。',
         free: '免费 Fast',
-        freeHint: '该分组的 Fast 请求仍使用 priority 档位，但客户实际费用按同一请求的 Standard 价格计算。'
+        freeHint: '该分组的 Fast 请求仍使用 priority 档位，但客户实际费用按同一请求的 Standard 价格计算。',
+        freeUltrafast: '免费 UltraFast',
+        freeUltrafastHint: '该分组的 UltraFast 请求仍使用原档位，客户按 Standard 价格计费；不影响普通 Fast 开关。',
+        billHeaderRetries: '响应头超时切号加收',
+        billHeaderRetriesHint: '默认关闭。仅按现有安全重试预算内实际发生的响应头超时切号次数，将成功请求费用乘以 1 + 次数；不会增加重放。'
       },
       invalidRequestFallback: {
         title: '无效请求兜底分组',

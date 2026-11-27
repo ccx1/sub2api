@@ -7,6 +7,8 @@ import (
 
 // AdminHandlers contains all admin-related HTTP handlers
 type AdminHandlers struct {
+	OpenAIOAuthReauth      *admin.OpenAIOAuthReauthHandler
+	AccountTokenGuardV2    *admin.AccountTokenGuardV2Handler
 	OpenAIExcelOAuth       *admin.OpenAIExcelOAuthHandler
 	RequestCapture         *admin.RequestCaptureHandler
 	AccountOps             *admin.AccountOpsHandler
@@ -59,8 +61,10 @@ type Handlers struct {
 	SharedPool       *SharedPoolHandler
 	Auth             *AuthHandler
 	User             *UserHandler
+	MCPOAuth         *MCPOAuthHandler
 	APIKey           *APIKeyHandler
 	Usage            *UsageHandler
+	UsageRecords     *UsageRecordsHandler
 	Redeem           *RedeemHandler
 	Subscription     *SubscriptionHandler
 	Announcement     *AnnouncementHandler

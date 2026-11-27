@@ -49,7 +49,7 @@ func (u *openAIResponsesFailoverCancelUpstream) calls() []int64 {
 	return append([]int64(nil), u.accountIDs...)
 }
 
-func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream) *OpenAIGatewayHandler {
+func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream, fixtureAccounts ...service.Account) *OpenAIGatewayHandler {
 	t.Helper()
 	accounts := []service.Account{
 		{
@@ -76,6 +76,9 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUp
 		},
 	}
 	// This fixture is shared by the regular and Astra Pro failover handlers.
+	if len(fixtureAccounts) > 0 {
+		accounts = fixtureAccounts
+	}
 	for i := range accounts {
 		accounts[i].GroupIDs = []int64{3131, 3132}
 	}
@@ -137,8 +140,9 @@ func newOpenAIResponsesFailoverTestContext(t *testing.T, ctx context.Context) (*
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = req
 	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		ID:      99,
-		GroupID: &groupID,
+		AllowLongContext: true,
+		ID:               99,
+		GroupID:          &groupID,
 		Group: &service.Group{
 			ID:       groupID,
 			Platform: service.PlatformOpenAI,
@@ -182,8 +186,7 @@ func TestOpenAIGatewayHandlerResponses_FailoverAbortsWhenClientDisconnected(t *t
 }
 
 // TestOpenAIGatewayHandlerResponses_FailoverContinuesForConnectedClient 回归
-// 守卫：客户端在线时 failover 行为不变——切换到账号 2，两个账号都 520 后按
-// 耗尽返回 502。
+// 守卫：普通 OAuth 暂态故障先有界重试原账号，再切换到账号 2；两个账号耗尽后返回502。
 func TestOpenAIGatewayHandlerResponses_FailoverContinuesForConnectedClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -193,7 +196,7 @@ func TestOpenAIGatewayHandlerResponses_FailoverContinuesForConnectedClient(t *te
 
 	handler.Responses(c)
 
-	require.Equal(t, []int64{1, 2}, upstream.calls(), "在线客户端应正常切换账号")
+	require.Equal(t, []int64{1, 1, 1, 1, 2, 2, 2, 2}, upstream.calls(), "每个OAuth账号最多初始请求+三次原号重试，耗尽后在线客户端仍正常换号")
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	require.Equal(t, "upstream_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 }

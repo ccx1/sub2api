@@ -1,5 +1,21 @@
 export default {
   common: {
+    userId: '用户 ID',
+    copyUserId: '复制用户 ID：{id}',
+    openaiRPM: {
+      title: 'OpenAI OAuth 每分钟请求上限',
+      hint: '仅适用于原生 OpenAI OAuth。空值保留未配置状态，0 关闭；正整数为严格上限，每次真实上游发送（含重试）计数，粘性会话不豁免。VM、CPS、SIWC、BPS、Prism、Copilot 和影子账号不适用。',
+      invalid: 'RPM 必须为空或 0 至 1000000 的整数',
+      unsupported: '请先将 OpenAI RPM 设为 0，再切换至特殊执行方式'
+    },
+    qwenCache: {
+      title: '千问会话缓存与账号粘性',
+      enable: '启用官方 Responses 会话缓存',
+      cacheHint: '仅适用于千问 API Key。使用原生 Responses 和 previous_response_id；仅在上游端点支持官方会话缓存协议时启用。',
+      strict: '会话固定使用原账号',
+      strictHint: '仅适用于千问 API Key。需要稳定会话标识和共享 Redis；满载等待、请求失败时保留归属，不跨账号回退。'
+    },
+    qwenPlatformHint: '千问 Qwen 使用 OpenAI 兼容接口，按独立平台统计。已有 OpenAI 账号和分组不会自动迁移。',
     loading: '加载中...',
     submitting: '提交中...',
     justNow: '刚刚',
@@ -294,6 +310,7 @@ export default {
     loginFailed: '登录失败，请检查您的凭据后重试。',
     errors: {
       USER_NOT_ACTIVE: '账号已被禁用',
+      EMAIL_BLOCKED: '该邮箱不允许注册，请更换其他邮箱。',
     },
     registrationFailed: '注册失败，请重试。',
     emailDomainRegistrationLimit:

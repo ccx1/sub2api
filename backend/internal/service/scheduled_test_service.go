@@ -34,6 +34,9 @@ func NewScheduledTestService(
 
 // CreatePlan validates the cron expression, computes next_run_at, and persists the plan.
 func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	if isTwoFAAdmissionPlan(plan) {
+		return nil, fmt.Errorf("2FA 准入规则仅可在首次导入时创建")
+	}
 	nextRun, err := nextPlanRun(plan, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid test schedule: %w", err)
@@ -62,6 +65,9 @@ func (s *ScheduledTestService) ListPlansByAccount(ctx context.Context, accountID
 
 // UpdatePlan validates cron and updates the plan.
 func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	if isTwoFAAdmissionPlan(plan) {
+		return nil, fmt.Errorf("2FA 准入规则保留首次导入的配置快照")
+	}
 	nextRun, err := nextPlanRun(plan, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid test schedule: %w", err)
@@ -74,6 +80,10 @@ func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTe
 	plan.NextRunAt = &nextRun
 
 	return s.planRepo.Update(ctx, plan)
+}
+
+func isTwoFAAdmissionPlan(plan *ScheduledTestPlan) bool {
+	return plan != nil && plan.PelicanConfig != nil && plan.PelicanConfig.Quality != nil && plan.PelicanConfig.Quality.Action == QualityActionOpenAITwoFAAdmission
 }
 
 // DeletePlan removes a plan and its results (via CASCADE).
@@ -110,17 +120,25 @@ func computeNextRun(cronExpr string, from time.Time) (time.Time, error) {
 
 func nextPlanRun(plan *ScheduledTestPlan, now time.Time) (time.Time, error) {
 	if cfg := plan.PelicanConfig; cfg != nil {
+		cfg.QualityRestoreDiagnostic = nil
 		cfg.QualityModelOutcomes, cfg.QualityModelActions, cfg.TriggerSource = nil, nil, ""
+		cfg.RandomQuestion = nil
+		if cfg.QuestionKind == QualityRandomQuestionKind {
+			if cfg.Quality == nil {
+				return time.Time{}, fmt.Errorf("random questions require a quality rule")
+			}
+			cfg.Prompt, cfg.Quality.ExpectedAnswer = "", ""
+		}
 		if err := normalizeQualityPlanModels(plan); err != nil {
 			return time.Time{}, err
 		}
-		if strings.TrimSpace(cfg.Prompt) == "" || len(cfg.Prompt) > 32000 || strings.TrimSpace(plan.ModelID) == "" || len(plan.ModelID) > 100 {
+		if (cfg.QuestionKind != QualityRandomQuestionKind && strings.TrimSpace(cfg.Prompt) == "") || len(cfg.Prompt) > 32000 || strings.TrimSpace(plan.ModelID) == "" || len(plan.ModelID) > 100 {
 			return time.Time{}, fmt.Errorf("pelican prompt and model are required (maximum 32000/100 bytes)")
 		}
 		if err := validateQualityPolicy(plan); err != nil {
 			return time.Time{}, err
 		}
-		if cfg.QuestionKind != "" && cfg.QuestionKind != "pelican" && cfg.QuestionKind != "candy" {
+		if cfg.QuestionKind != "" && cfg.QuestionKind != "pelican" && !isQualityAnswerQuestion(cfg.QuestionKind) {
 			return time.Time{}, fmt.Errorf("invalid question kind")
 		}
 		if cfg.ParallelCount < 1 || cfg.ParallelCount > 8 {
@@ -140,6 +158,9 @@ func nextPlanRun(plan *ScheduledTestPlan, now time.Time) (time.Time, error) {
 		}
 		cfg.ModelID = plan.ModelID
 	}
+	if cfg := plan.PelicanConfig; cfg != nil && cfg.Quality != nil && cfg.Quality.Action == QualityActionOpenAITwoFAAdmission {
+		return now.Add(time.Duration(cfg.Quality.Admission.WaitSeconds) * time.Second), nil
+	}
 	return computeNextRun(plan.CronExpression, now)
 }
 
@@ -147,11 +168,23 @@ func (s *ScheduledTestService) GetResult(ctx context.Context, planID, resultID i
 	return s.resultRepo.GetResult(ctx, planID, resultID)
 }
 
-func (s *ScheduledTestService) ListPelicanHistory(ctx context.Context, beforeID int64, limit int) (*PelicanHistoryPage, error) {
+func (s *ScheduledTestService) ListPelicanHistory(ctx context.Context, beforeID int64, limit int, accountIDs ...int64) (*PelicanHistoryPage, error) {
 	if limit < 1 || limit > 100 {
 		limit = 100
 	}
-	items, err := s.resultRepo.ListPelicanHistory(ctx, beforeID, limit+1)
+	var items []*PelicanHistoryResult
+	var err error
+	if len(accountIDs) > 0 && accountIDs[0] > 0 {
+		repo, ok := s.resultRepo.(interface {
+			ListPelicanHistoryForAccount(context.Context, int64, int, int64) ([]*PelicanHistoryResult, error)
+		})
+		if !ok {
+			return nil, fmt.Errorf("account-scoped history unavailable")
+		}
+		items, err = repo.ListPelicanHistoryForAccount(ctx, beforeID, limit+1, accountIDs[0])
+	} else {
+		items, err = s.resultRepo.ListPelicanHistory(ctx, beforeID, limit+1)
+	}
 	if err != nil {
 		return nil, err
 	}

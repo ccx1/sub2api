@@ -130,6 +130,9 @@ func NewOpenAIWSStateStore(cache GatewayCache) OpenAIWSStateStore {
 }
 
 func (s *defaultOpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, groupID int64, responseID string, userID, apiKeyID int64, ttl time.Duration) error {
+	if shared, ok := s.cache.(OpenAIHTTPResponseOwnerCache); ok {
+		return shared.SetHTTPResponseOwner(ctx, groupID, responseID, userID, apiKeyID, normalizeOpenAIWSTTL(ttl))
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" || userID <= 0 || apiKeyID <= 0 {
 		return nil
@@ -157,6 +160,9 @@ func (s *defaultOpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, g
 }
 
 func (s *defaultOpenAIWSStateStore) GetHTTPResponseOwner(ctx context.Context, groupID int64, responseID string) (int64, int64, bool, error) {
+	if shared, ok := s.cache.(OpenAIHTTPResponseOwnerCache); ok {
+		return shared.GetHTTPResponseOwner(ctx, groupID, responseID)
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return 0, 0, false, nil

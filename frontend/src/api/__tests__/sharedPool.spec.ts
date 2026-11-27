@@ -97,7 +97,11 @@ it('forces usage only for an explicit query and uses owner quota routes with the
   const reset = { code: 'ok', windows_reset: 2, cache_refreshed: false, account_state_recovered: true }
   post.mockResolvedValue({ data: reset })
   expect(await sharedPoolAPI.resetQuota(7)).toEqual(reset)
-  expect(post).toHaveBeenLastCalledWith('/shared-pool/accounts/7/reset-quota', undefined, { timeout: 90_000 })
+  expect(post).toHaveBeenLastCalledWith('/shared-pool/accounts/7/reset-quota', undefined, { timeout: 90_000, headers: undefined })
+  await sharedPoolAPI.resetQuota(7, 'same-confirmation')
+  expect(post).toHaveBeenLastCalledWith('/shared-pool/accounts/7/reset-quota', undefined, {
+    timeout: 90_000, headers: { 'Idempotency-Key': 'same-confirmation' }
+  })
 })
 
 function stream(chunks: string[]) {

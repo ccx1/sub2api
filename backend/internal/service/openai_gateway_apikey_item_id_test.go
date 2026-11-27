@@ -23,11 +23,12 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StripsInvalidInputItemIDs(t *tes
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body: io.NopCloser(strings.NewReader(
-			`{"id":"resp_test","model":"gpt-5.6-sol","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+			`{"id":"resp_test","model":"gpt-5.6-sol","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
 		)),
 	}}
 	svc := newOpenAIImageGenerationControlTestService(upstream)
 	c, _ := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.144.1")
+	c.MustGet("api_key").(*APIKey).AllowLongContext = true
 	account := newOpenAIImageGenerationControlTestAccount()
 	account.Extra = map[string]any{"openai_passthrough": true}
 
@@ -49,7 +50,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StripsInvalidInputItemIDs(t *tes
 	}`)
 
 	result, err := svc.Forward(context.Background(), c, account, body)
-	require.NoError(t, err)
+	require.NoError(t, err, "%#v", err)
 	require.NotNil(t, result)
 	require.NotNil(t, upstream.lastReq)
 
@@ -147,7 +148,7 @@ func TestOpenAIGatewayService_SetupTokenLegacy_SanitizesAndTransforms(t *testing
 	}`)
 
 	result, err := svc.Forward(context.Background(), c, account, body)
-	require.NoError(t, err)
+	require.NoError(t, err, "%#v", err)
 	require.NotNil(t, result)
 	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, "https://chatgpt.com/backend-api/codex/responses", upstream.lastReq.URL.String())
@@ -170,11 +171,12 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StripsInvalidReasoningItemIDs(t 
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body: io.NopCloser(strings.NewReader(
-			`{"id":"resp_test","model":"gpt-5.6-sol","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+			`{"id":"resp_test","model":"gpt-5.6-sol","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
 		)),
 	}}
 	svc := newOpenAIImageGenerationControlTestService(upstream)
 	c, _ := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.144.1")
+	c.MustGet("api_key").(*APIKey).AllowLongContext = true
 	account := newOpenAIImageGenerationControlTestAccount()
 	account.Extra = map[string]any{"openai_passthrough": true}
 

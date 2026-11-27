@@ -20,6 +20,13 @@ func (t *openAICodexTicket) usesCookies() bool {
 }
 
 func (t *openAICodexTicket) credentialIdentity() string {
+	if t.Astra != nil {
+		encoded, _ := json.Marshal(struct {
+			State, Session string
+			Material       *astraTicketMaterial
+		}{t.State, t.SessionID, t.Astra})
+		return "astra-v1:" + openAICodexTicketEgress(string(encoded))
+	}
 	if t.SessionID != "" {
 		encoded, _ := json.Marshal(struct {
 			Mode, State, SessionID, Egress string
@@ -104,6 +111,9 @@ func (t *openAICodexTicket) applyHeaders(h http.Header) {
 		h.Set(openAICodexTurnStateHeader, t.State)
 	}
 	if !t.usesCookies() {
+		if t.Astra != nil {
+			t.Astra.apply(h, t.SessionID)
+		}
 		return
 	}
 	// 凭据来自同一已验证快照，不能混入客户端或上一版本的 Cookie。
@@ -120,6 +130,9 @@ func (t *openAICodexTicket) matchesHeaders(h http.Header) bool {
 		return false
 	}
 	if t.SessionID != "" && h.Get("session_id") != t.SessionID {
+		return false
+	}
+	if t.Astra != nil && !t.Astra.matches(h) {
 		return false
 	}
 	if !t.usesCookies() {
@@ -169,6 +182,20 @@ func (t *openAICodexTicket) clearHeaders(h http.Header) {
 		h.Del(openAICodexTurnStateHeader)
 	}
 	if !t.usesCookies() {
+		if t.Astra != nil {
+			req := &http.Request{Header: h}
+			actual := req.Cookies()
+			h.Del("Cookie")
+			for _, cookie := range actual {
+				managed := false
+				for _, own := range t.Astra.Cookies {
+					managed = managed || cookie.Name == own.Name && cookie.Value == own.Value
+				}
+				if !managed {
+					req.AddCookie(cookie)
+				}
+			}
+		}
 		return
 	}
 	request := &http.Request{Header: h}

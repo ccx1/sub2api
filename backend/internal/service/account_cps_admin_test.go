@@ -13,10 +13,11 @@ func TestOpenAICPSBulkRejectsSpecialAccountsBeforeWrite(t *testing.T) {
 	for _, mode := range []string{OpenAIAuthModePersonalAccessToken, OpenAIAuthModeAgentIdentity} {
 		account := ticketTestAccount(41)
 		account.Credentials[openAIAuthModeCredentialKey] = mode
-		repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{account}}
+		repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{account}, getByIDAccounts: map[int64]*Account{account.ID: account}}
 		svc := &adminServiceImpl{accountRepo: repo}
 		_, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{AccountIDs: []int64{41}, Extra: map[string]any{OpenAICPSEnabledExtraKey: true}})
 		require.Error(t, err)
+		requireApplicationErrorReason(t, err, "OPENAI_CPS_ACCOUNT_INELIGIBLE")
 		require.True(t, repo.getByIDsCalled)
 		require.Zero(t, repo.bulkUpdateCalls)
 	}

@@ -7,7 +7,7 @@ import type { MonitorV3Component, MonitorV3Settings } from '@/api/channelMonitor
 const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(), getStatus: vi.fn(), updateConfig: vi.fn(), reorder: vi.fn(), deleteCategory: vi.fn(),
   deleteComponent: vi.fn(), createComponent: vi.fn(), updateComponent: vi.fn(), createCategory: vi.fn(), updateCategory: vi.fn(),
-  groups: vi.fn(), error: vi.fn(), success: vi.fn(), mode: 'v2',
+  groups: vi.fn(), candidates: vi.fn().mockResolvedValue([]), error: vi.fn(), success: vi.fn(), mode: 'v2',
 }))
 vi.mock('vue-i18n', async () => ({
   ...(await vi.importActual<typeof import('vue-i18n')>('vue-i18n')),
@@ -18,6 +18,7 @@ vi.mock('@/stores/app', () => ({
 }))
 vi.mock('@/utils/featureFlags', () => ({ getChannelMonitorMode: () => mocks.mode }))
 vi.mock('@/api/admin', () => ({ adminAPI: { groups: { getAll: mocks.groups } } }))
+vi.mock('@/api/admin/groups', () => ({ getModelAllowlistCandidates: mocks.candidates }))
 vi.mock('@/api/channelMonitorV3', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/channelMonitorV3')>()),
   getSettings: mocks.getSettings, getStatus: mocks.getStatus, updateConfig: mocks.updateConfig, reorder: mocks.reorder,
@@ -177,7 +178,7 @@ describe('V3 component editor', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.createComponent).toHaveBeenCalledWith({
-      category_id: 1, name: 'Codex Pro', description: '', group_id: 41, model: '', degraded_ttft_ms: 30000,
+      category_id: 1, name: 'Codex Pro', description: '', group_id: 41, model: '', models: [], degraded_ttft_ms: 30000,
       show_multiplier: true, visibility: 'public', enabled: true,
     })
     expect(wrapper.emitted('saved')).toHaveLength(1)
@@ -186,11 +187,12 @@ describe('V3 component editor', () => {
   it('edits an existing component in place', async () => {
     mocks.updateComponent.mockImplementation(async (_id, input) => ({ ...component(3, 2), ...input }))
     const wrapper = mount(ComponentEditorDialog, { props: { ...props, component: component(3, 2, { visibility: 'public', model: 'claude-opus-5-5' }) }, global: { stubs } })
-    expect((wrapper.get('[data-testid="monitor-v3-model"]').element as HTMLInputElement).value).toBe('claude-opus-5-5')
-    await wrapper.get('[data-testid="monitor-v3-model"]').setValue('  ')
+    await flushPromises()
+    expect(wrapper.text()).toContain('claude-opus-5-5')
+    await wrapper.get('input[type="checkbox"][value="claude-opus-5-5"]').setValue(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(mocks.updateComponent).toHaveBeenCalledWith(3, expect.objectContaining({ visibility: 'public', category_id: 2, group_id: 43, model: '' }))
+    expect(mocks.updateComponent).toHaveBeenCalledWith(3, expect.objectContaining({ visibility: 'public', category_id: 2, group_id: 43, model: '', models: [] }))
   })
 
   it('submits a component once while a save is pending', async () => {

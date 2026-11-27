@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 
@@ -118,6 +119,9 @@ func newAPIKeyAuthRevalidator(lookup func(context.Context, string) (*service.API
 		// route and the new authorization mixed; report a retryable configuration
 		// change instead of forwarding under stale premises. The reason code is
 		// kept for existing callers.
+		if identity.contextTokenLimit != latest.ContextTokenLimit || identity.allowLongContext != latest.AllowLongContext {
+			return 0, service.NewAPIKeyQueueAuthRejected(infraerrors.ServiceUnavailable(service.APIKeyContextPolicyChangedReason, service.APIKeyContextPolicyRetryMessage))
+		}
 		if apiKeyQueueCoreIdentityChanged(identity, latest) {
 			return 0, service.NewAPIKeyQueueAuthRejected(infraerrors.ServiceUnavailable("API_KEY_GROUP_CHANGED", "API key configuration changed; please retry"))
 		}
@@ -144,11 +148,15 @@ func newAPIKeyAuthRevalidator(lookup func(context.Context, string) (*service.API
 // value when the revalidator is installed. It deliberately excludes everything
 // that may legitimately change without affecting this request's permissions.
 type apiKeyQueueInitialIdentity struct {
-	keyID            int64
-	userID           int64
-	groupID          *int64
-	platform         string
-	subscriptionType string
+	modelMapping      map[string]string
+	forcedReasoning   string
+	allowLongContext  bool
+	contextTokenLimit int
+	keyID             int64
+	userID            int64
+	groupID           *int64
+	platform          string
+	subscriptionType  string
 }
 
 func captureAPIKeyQueueIdentity(initial *service.APIKey) apiKeyQueueInitialIdentity {
@@ -158,6 +166,10 @@ func captureAPIKeyQueueIdentity(initial *service.APIKey) apiKeyQueueInitialIdent
 	}
 	identity.keyID = initial.ID
 	identity.userID = initial.UserID
+	identity.modelMapping = maps.Clone(initial.ModelMapping)
+	identity.forcedReasoning = initial.ReasoningEffort
+	identity.allowLongContext = initial.AllowLongContext
+	identity.contextTokenLimit = initial.ContextTokenLimit
 	if initial.GroupID != nil {
 		groupID := *initial.GroupID
 		identity.groupID = &groupID
@@ -175,6 +187,9 @@ func captureAPIKeyQueueIdentity(initial *service.APIKey) apiKeyQueueInitialIdent
 // authorization identity.
 func apiKeyQueueCoreIdentityChanged(initial apiKeyQueueInitialIdentity, latest *service.APIKey) bool {
 	if latest == nil {
+		return true
+	}
+	if initial.contextTokenLimit != latest.ContextTokenLimit || initial.allowLongContext != latest.AllowLongContext || initial.forcedReasoning != latest.ReasoningEffort || !maps.Equal(initial.modelMapping, latest.ModelMapping) {
 		return true
 	}
 	if initial.userID != 0 && latest.UserID != initial.userID {
@@ -301,7 +316,11 @@ func (w *apiKeyAdmissionWriter) WriteString(data string) (int, error) {
 	return w.ResponseWriter.WriteString(data)
 }
 
-func (w *apiKeyAdmissionWriter) Flush() {
+func (w *apiKeyAdmissionWriter) Flush() { _ = w.FlushError() }
+func (w *apiKeyAdmissionWriter) FlushError() error {
 	w.rejectIfLost()
-	w.ResponseWriter.Flush()
+	if w.writeErr != nil {
+		return w.writeErr
+	}
+	return service.FlushGatewayResponse(w.ResponseWriter)
 }

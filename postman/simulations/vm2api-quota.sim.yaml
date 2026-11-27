@@ -1,0 +1,5 @@
+simulation: vm2api-quota
+routing: path
+mocks:
+  - routeKey: vm2api
+    path: ../mocks/vm2api-quota/config.yaml

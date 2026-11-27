@@ -1,5 +1,5 @@
 <template>
-  <PelicanRecordsDashboard v-if="show && dashboardOpen" :accounts="props.accounts || []" :account="props.account" :manual-record="records[0] || null" @close="dashboardOpen = false" />
+  <PelicanRecordsDashboard v-if="show && dashboardOpen" :key="String(dashboardAccountOnly)" :accounts="props.accounts || []" :account="props.account" :manual-record="records[0] || null" :account-only="dashboardAccountOnly" @show-all="dashboardAccountOnly = false" @close="dashboardOpen = false" />
   <BaseDialog :show="show" :title="t('admin.accounts.pelicanTest.title')" width="full" :close-on-escape="!dashboardOpen" @close="handleClose">
     <div class="space-y-5">
       <div v-if="account" class="flex flex-col items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-800/60 dark:bg-amber-950/20 sm:flex-row sm:items-center sm:justify-between">
@@ -76,7 +76,7 @@
             class="rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
             :class="activeTab === 'history' ? 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-700'"
             data-testid="open-pelican-history"
-            @click="dashboardOpen = true"
+            @click="dashboardAccountOnly = true; dashboardOpen = true"
           >
             {{ t('admin.accounts.pelicanTest.history') }}<span v-if="records.length" class="ml-1">({{ records.length }})</span>
           </button>
@@ -195,7 +195,7 @@ const STORAGE_PREFIX = 'sub2api-pelican-test:'
 
 type RunStatus = 'running' | 'success' | 'error'
 interface TestRun {
-  questionKind?: IntelligenceQuestion | typeof STATE_PROBE_QUESTION
+  questionKind?: IntelligenceQuestion | typeof STATE_PROBE_QUESTION | 'random_reasoning'
   id: string
   status: RunStatus
   output: string
@@ -235,6 +235,7 @@ const activeTab = ref<'results' | 'history' | 'schedule'>('results')
 const running = ref(false)
 const viewingScheduled = ref(false)
 const dashboardOpen = ref(false)
+const dashboardAccountOnly = ref(true)
 const runs = ref<TestRun[]>([])
 const records = ref<TestRecord[]>([])
 const scheduledRecords = ref<ScheduledTestResult[]>([])
@@ -283,6 +284,7 @@ function formatDate(value: string) {
 
 function editSchedule(config: PelicanTestConfig, model: string) {
   if (running.value) return
+  if (config.question_kind === 'random_reasoning') return
   if (config.question_kind === 'candy' || config.question_kind === 'pelican') questionKind.value = config.question_kind
   prompt.value = config.prompt
   modelId.value = model

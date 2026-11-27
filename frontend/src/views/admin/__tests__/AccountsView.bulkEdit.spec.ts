@@ -274,6 +274,59 @@ describe('admin AccountsView bulk edit scope', () => {
     probeUpstreamBillingBatch.mockResolvedValue([])
   })
 
+  it('restores saved platform and status without restoring shared or account-specific filters', async () => {
+    localStorage.setItem('account-filter-values', JSON.stringify({
+      platform: 'openai', status: 'active', shared: 'shared', type: 'apikey', group: '99'
+    }))
+    const wrapper = mountBulkEditView()
+    await flushPromises()
+
+    expect(listAccounts.mock.calls[0]?.[2]).toMatchObject({
+      platform: 'openai', status: 'active', shared: 'all', type: '', group: ''
+    })
+    wrapper.unmount()
+  })
+
+  it.each(['null', '[]', '{', '{"platform":"unknown","status":17}'])(
+    'ignores invalid saved account filters: %s', async (saved) => {
+      localStorage.setItem('account-filter-values', saved)
+      const wrapper = mountBulkEditView()
+      await flushPromises()
+
+      expect(listAccounts.mock.calls[0]?.[2]).toMatchObject({ platform: '', status: '', shared: 'all' })
+      wrapper.unmount()
+    }
+  )
+
+  it('persists filter changes and keeps the local shared filter usable', async () => {
+    const wrapper = mountBulkEditView()
+    await flushPromises()
+    const filters = wrapper.getComponent({ name: 'AccountTableFilters' })
+    filters.vm.$emit('update:filters', { platform: 'gemini', status: 'error', shared: 'platform' })
+    filters.vm.$emit('change')
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('account-filter-values')!)).toEqual({ platform: 'gemini', status: 'error' })
+    expect(filters.props('filters')).toMatchObject({ platform: 'gemini', status: 'error', shared: 'platform' })
+    wrapper.unmount()
+  })
+
+  it('keeps filtering available when browser storage rejects writes', async () => {
+    const wrapper = mountBulkEditView()
+    await flushPromises()
+    const filters = wrapper.getComponent({ name: 'AccountTableFilters' })
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage unavailable') })
+    try {
+      filters.vm.$emit('update:filters', { platform: 'openai', status: 'active' })
+      expect(() => filters.vm.$emit('change')).not.toThrow()
+      await flushPromises()
+      expect(filters.props('filters')).toMatchObject({ platform: 'openai', status: 'active' })
+    } finally {
+      storage.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
   it('retains the full selected OAuth target after navigating to an unselected page', async () => {
     getById.mockResolvedValue(makeAccount(1))
     const wrapper = await selectFirstPageAndNavigate()
@@ -301,7 +354,7 @@ describe('admin AccountsView bulk edit scope', () => {
     expect(getById).toHaveBeenCalledWith(1)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toEqual({
       mode: 'selected', accountIds: [1, 2], selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'],
-      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false
+      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
     })
     wrapper.unmount()
   })
@@ -347,9 +400,38 @@ describe('admin AccountsView bulk edit scope', () => {
 
     expect(listAccounts).toHaveBeenCalledWith(2, 1000, expect.objectContaining({ lite: '1', include_scheduler_score: '0' }))
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
-      mode: 'filtered', previewCount: 1001, selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey']
+      mode: 'selected', previewCount: 1001, selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey']
     })
     expect(getById).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('rejects group-sync eligibility when an off-page selected API key is VM managed', async () => {
+    listAccounts.mockImplementation(async (page: number) => ({
+      items: [makeAccount(page, 'apikey')], total: 2, pages: 2
+    }))
+    getById.mockResolvedValue({ ...makeAccount(1, 'apikey'), extra: { execution_mode: 'vm2api' } })
+    const wrapper = mountBulkScope(); await flushPromises()
+    await wrapper.get('[data-test="select-row"] input').setValue(true)
+    await wrapper.get('[data-test="next-page"]').trigger('click'); await flushPromises()
+    await wrapper.get('[data-test="edit-selected"]').trigger('click'); await flushPromises()
+    expect(getById).toHaveBeenCalledWith(1)
+    expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
+      accountIds: [1], selectedTypes: ['apikey'], selectedUpstreamGroupSyncEligible: false
+    })
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('checks later filtered API keys for VM group-sync eligibility (%s)', async vm => {
+    listAccounts.mockImplementation(async (page: number, pageSize: number) => pageSize === 1000
+      ? { items: page === 1 ? Array.from({ length: 1000 }, (_, index) => makeAccount(index + 1, 'apikey')) :
+        [{ ...makeAccount(1001, 'apikey'), extra: { execution_mode: vm ? 'vm2api' : 'local' }, credentials: {} }], total: 1001, pages: 2 }
+      : { items: [makeAccount(1, 'apikey')], total: 1001, pages: 51 })
+    const wrapper = mountBulkScope(); await flushPromises()
+    await wrapper.get('[data-test="edit-filtered"]').trigger('click'); await flushPromises()
+    expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
+      previewCount: 1001, selectedTypes: ['apikey'], selectedUpstreamGroupSyncEligible: !vm
+    })
     wrapper.unmount()
   })
 
@@ -469,7 +551,7 @@ describe('admin AccountsView bulk edit scope', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test="bulk-edit-modal"]').attributes('data-show')).toBe('true')
-    expect(wrapper.get('[data-test="bulk-edit-modal"]').attributes('data-target-mode')).toBe('filtered')
+    expect(wrapper.get('[data-test="bulk-edit-modal"]').attributes('data-target-mode')).toBe('selected')
     expect(getAllProxies).toHaveBeenCalledTimes(2)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('proxies')).toEqual(refreshedProxies)
   })
@@ -496,7 +578,7 @@ describe('admin AccountsView bulk edit scope', () => {
     await flushPromises()
     expect(getAccountById).toHaveBeenCalledTimes(101)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
-      mode: 'filtered', previewCount: 101, selectedPlanTypes: ['pro', 'free']
+      mode: 'selected', previewCount: 101, selectedPlanTypes: ['pro', 'free']
     })
     wrapper.unmount()
   })
@@ -515,7 +597,7 @@ describe('admin AccountsView bulk edit scope', () => {
 
     expect(getAccountById).toHaveBeenCalledTimes(101)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
-      mode: 'filtered', previewCount: 101, selectedExcelBPSEligible: false
+      mode: 'selected', previewCount: 101, selectedExcelBPSEligible: false
     })
     wrapper.unmount()
   })

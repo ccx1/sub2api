@@ -10,6 +10,7 @@ type Enqueuer struct {
 	repo    JobRepository
 	payload PayloadStore
 	metrics Metrics
+	notify  func()
 }
 
 func NewEnqueuer(config ConfigStore, repo JobRepository, payload PayloadStore, metrics ...Metrics) *Enqueuer {
@@ -21,6 +22,9 @@ func NewEnqueuer(config ConfigStore, repo JobRepository, payload PayloadStore, m
 }
 
 func (e *Enqueuer) Enqueue(ctx context.Context, req Request) error {
+	if req.NoBodyRetention {
+		return errors.New("recovered context requires in-memory audit")
+	}
 	if e == nil || e.config == nil || e.repo == nil || e.payload == nil {
 		return errors.New("prompt audit enqueuer unavailable")
 	}
@@ -81,6 +85,9 @@ func (e *Enqueuer) Enqueue(ctx context.Context, req Request) error {
 		}))
 		e.recordDropped()
 		return err
+	}
+	if e.notify != nil {
+		e.notify()
 	}
 	LogInfo(EventJobEnqueued, mergeLogFields(baseFields, map[string]any{
 		"job_id":         job.ID,

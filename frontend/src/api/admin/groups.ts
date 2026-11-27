@@ -538,7 +538,24 @@ export async function getCapacitySummary(): Promise<
   return data
 }
 
+export interface GroupAntiDistillationConfig {
+  enabled: boolean
+  pause_minutes: number
+}
+
+export async function getAntiDistillation(id: number): Promise<GroupAntiDistillationConfig> {
+  const { data } = await apiClient.get<GroupAntiDistillationConfig>(`/admin/groups/${id}/anti-distillation`)
+  return data
+}
+
+export async function saveAntiDistillation(id: number, config: GroupAntiDistillationConfig): Promise<GroupAntiDistillationConfig> {
+  const { data } = await apiClient.put<GroupAntiDistillationConfig>(`/admin/groups/${id}/anti-distillation`, config)
+  return data
+}
+
 export const groupsAPI = {
+  getAntiDistillation,
+  saveAntiDistillation,
   list,
   getAll,
   getByPlatform,

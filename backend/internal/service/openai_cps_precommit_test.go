@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"io"
 	"net/http"
 	"strings"
@@ -13,10 +14,13 @@ import (
 )
 
 type cpsRecoveryHTTPSequence struct {
-	HTTPUpstream
 	replies  []string
 	statuses []int
 	calls    int
+}
+
+func (s *cpsRecoveryHTTPSequence) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return s.Do(req, proxy, id, concurrency)
 }
 
 func (s *cpsRecoveryHTTPSequence) Do(*http.Request, string, int64, int) (*http.Response, error) {

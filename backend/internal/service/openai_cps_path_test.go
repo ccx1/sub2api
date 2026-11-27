@@ -51,6 +51,8 @@ func TestOpenAICPSBodySignalSchedulingIgnoresLegacyCompactCapability(t *testing.
 	s, _, account, c, _ := cpsHTTPFixture(t, body, "")
 	account.Extra["openai_compact_supported"] = false
 	account.Extra["openai_compact_mode"] = "off"
+	// 使用仍受订阅账号支持的模型，隔离 legacy compact 能力这一受测条件。
+	account.Credentials["model_mapping"] = map[string]any{"gpt-5.4": "gpt-5.4"}
 	ctx := c.Request.Context()
 	scoped := openAICPSAccountForContext(ctx, account)
 	require.True(t, scoped.openaiCPSRawResponses)
@@ -58,7 +60,7 @@ func TestOpenAICPSBodySignalSchedulingIgnoresLegacyCompactCapability(t *testing.
 	require.Zero(t, openAICompactSupportTier(account), "原账号与其他请求不受影响")
 	account.Status, account.Schedulable = StatusActive, true
 	s.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{*account}}
-	selected := s.resolveFreshSchedulableOpenAIAccountBeforeProfit(ctx, account, nil, PlatformOpenAI, "gpt-5.5", true, OpenAIEndpointCapabilityResponses)
+	selected := s.resolveFreshSchedulableOpenAIAccountBeforeProfit(ctx, account, nil, PlatformOpenAI, "gpt-5.4", true, OpenAIEndpointCapabilityResponses)
 	require.NotNil(t, selected)
 	require.True(t, selected.openaiCPSRawResponses)
 	require.Equal(t, openAITurnRouteFingerprint(account), openAITurnRouteFingerprint(selected))

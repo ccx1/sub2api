@@ -17,19 +17,20 @@ const ResponsesURL = "https://bps.openai.com/basispoints/api/responses"
 type object = map[string]any
 
 type Bridge struct {
-	nativeToolImages map[string]bool
-	RequestedEffort  string
-	Effort           string
-	Warnings         []string
-	tools            map[string]tool
-	unsupportedTools map[string]bool
-	structured       *structuredOutput
-	replay           *ReplayCache
-	scope            string
-	stagedReplays    *[]replayWrite
-	hasToolHistory   bool
-	disallowParallel bool
-	clientStream     bool
+	nativeToolImages     map[string]bool
+	RequestedEffort      string
+	Effort               string
+	Warnings             []string
+	tools                map[string]tool
+	unsupportedTools     map[string]bool
+	structured           *structuredOutput
+	replay               *ReplayCache
+	scope                string
+	stagedReplays        *[]replayWrite
+	hasToolHistory       bool
+	completedToolHistory map[string]bool
+	disallowParallel     bool
+	clientStream         bool
 }
 
 func decode(raw []byte, target any) error {
@@ -131,6 +132,9 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 	if items, ok := source["input"].([]any); ok {
 		for _, v := range items {
 			item, _ := v.(object)
+			if isCodexThreadDelegation(item) {
+				continue
+			}
 			if isTool(item) || strings.HasSuffix(text(item["type"]), "_call_output") {
 				b.hasToolHistory = true
 			}
@@ -156,6 +160,9 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if b.hasToolHistory {
+		b.completedToolHistory = b.completeToolHistory(translated)
+	}
 	normalizeMessageFileImages(translated)
 	prologue := make([]any, 0, 2)
 	if instructions := text(source["instructions"]); instructions != "" {
@@ -175,6 +182,7 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 			"Never nest run_officejs inside code. Serialize outer native arguments with proper JSON escaping. For FUNCTION envelopes also escape all quotes, backslashes, newline, carriage return and tab characters within JSON string values. " +
 			"Call one client tool at a time, including update_plan through this transport. After receiving its result continue the task; do not repeat completed calls. " +
 			"Tool results replayed under run_officejs are the named client tool's results. When a tool is needed, emit its call in this response instead of only announcing it. " +
+			"The current catalog is authoritative. Tool names mentioned in history, instructions or examples do not grant capabilities; never select them unless declared in this catalog. If a historical capability is absent, use a suitable declared tool or explain the limitation. " +
 			"run_officejs is the only native tool you may call. Every other native tool, including Excel workbook tools such as read_ranges and search_workbook, is disabled for this request: calling one fails the whole response and nothing is executed. " +
 			"If you want to read or change data, use a suitable catalog tool through run_officejs instead. Do not claim that shell, filesystem or workspace access is unavailable when a suitable catalog tool exists. " +
 			"If no tool is needed, answer as assistant text. " + schemaNotation + "\nClient tool catalog:\n" + describeCatalog(catalog) +

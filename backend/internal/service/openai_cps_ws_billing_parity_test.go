@@ -59,7 +59,7 @@ func TestOpenAICPSWSBillingCompatibleUsageMatchesNormalBilling(t *testing.T) {
 func TestOpenAICPSWSBillingMultipleTurnsMatchNormalWithoutUsageLeak(t *testing.T) {
 	turns := []cpsWSBillingTurn{
 		{frames: []string{`{"type":"response.completed","response":{"id":"resp_first_bill","model":"gpt-5.1","usage":{"input_tokens":1200,"output_tokens":300,"input_tokens_details":{"cached_tokens":200}}}}`},
-			want: OpenAIUsage{InputTokens: 1200, OutputTokens: 300, CacheReadInputTokens: 200}},
+			want: OpenAIUsage{InputTokens: 1200, OutputTokens: 300, CacheReadInputTokens: 200, CacheReadKnown: true}},
 		{frames: []string{`{"type":"response.completed","response":{"id":"resp_second_bill","model":"gpt-5.1","usage":{"input_tokens":20,"output_tokens":3}}}`},
 			want: OpenAIUsage{InputTokens: 20, OutputTokens: 3}},
 	}

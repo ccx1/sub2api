@@ -224,7 +224,7 @@ func modelProtocolCatalogHeaders(account *Account, url string) http.Header {
 		headers.Set("Authorization", "Bearer "+apiKey)
 	}
 	applyOpenCodeUpstreamUserAgent(account, url, headers)
-	account.ApplyHeaderOverrides(headers)
+	account.ApplyHeaderOverrides(context.Background(), headers)
 	return headers
 }
 

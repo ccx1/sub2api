@@ -60,11 +60,16 @@ type CNProviderBalanceResult struct {
 
 // CNProviderBalanceService 探测 Kimi / DeepSeek payg 账号的账户余额。
 type CNProviderBalanceService struct {
-	accountRepo  AccountRepository
-	proxyRepo    ProxyRepository
-	httpUpstream HTTPUpstream
-	cfg          *config.Config
-	flight       singleflight.Group
+	accountRepo         AccountRepository
+	proxyRepo           ProxyRepository
+	httpUpstream        HTTPUpstream
+	cfg                 *config.Config
+	flight              singleflight.Group
+	tlsFPProfileService *TLSFingerprintProfileService
+}
+
+func (s *CNProviderBalanceService) SetTLSFingerprintProfileService(profiles *TLSFingerprintProfileService) {
+	s.tlsFPProfileService = profiles
 }
 
 // NewCNProviderBalanceService 构造余额探测服务。
@@ -129,6 +134,9 @@ func (s *CNProviderBalanceService) queryBalanceForAccount(ctx context.Context, a
 	if account.IsCline() {
 		return s.queryClineBalance(ctx, account)
 	}
+	if account.IsMistral() {
+		return s.queryMistralBalance(ctx, account)
+	}
 	provider := account.Platform
 	if provider != PlatformKimi && provider != PlatformDeepseek {
 		return nil, infraerrors.New(http.StatusBadRequest, "CN_BALANCE_NO_ENDPOINT", "account provider has no balance endpoint")
@@ -156,7 +164,7 @@ func (s *CNProviderBalanceService) queryBalanceForAccount(ctx context.Context, a
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 
 	resp, err := s.httpUpstream.Do(withAccountRegionalEgress(req, account), proxyURL, account.ID, maxInt(account.Concurrency, 1))
 	if err != nil {
@@ -287,6 +295,9 @@ func validatePayGAccount(account *Account) error {
 		return nil
 	}
 	if !account.IsCNProvider() {
+		if account.IsMistral() && account.mistralUsageSupported() {
+			return nil
+		}
 		return infraerrors.New(http.StatusBadRequest, "CN_BALANCE_INVALID_PLATFORM", "account is not a CN provider account")
 	}
 	// coding 账号走额度探测，余额端点不适用。

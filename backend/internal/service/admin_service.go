@@ -22,6 +22,10 @@ type AdminService interface {
 	UpdateUserBalance(ctx context.Context, userID int64, balance float64, operation string, notes string) (*User, error)
 	BatchUpdateConcurrency(ctx context.Context, userIDs []int64, value int, mode string) (int, error)
 	BatchUpdateLimits(ctx context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error)
+	// FindActiveUsersByBlacklistedEmails 按收件箱身份查找命中给定邮箱的未禁用普通用户。
+	FindActiveUsersByBlacklistedEmails(ctx context.Context, emails []string) ([]User, error)
+	// BatchDisableUsers 批量禁用普通用户，返回实际禁用的人数。
+	BatchDisableUsers(ctx context.Context, userIDs []int64) (int, error)
 	GetUserAPIKeys(ctx context.Context, userID int64, page, pageSize int, sortBy, sortOrder string) ([]APIKey, int64, error)
 	GetUserUsageStats(ctx context.Context, userID int64, period string) (any, error)
 	GetUserRPMStatus(ctx context.Context, userID int64) (*UserRPMStatus, error)
@@ -68,6 +72,7 @@ type AdminService interface {
 
 	// API Key management (admin)
 	AdminUpdateAPIKeyGroupID(ctx context.Context, keyID int64, groupID *int64) (*AdminUpdateAPIKeyGroupIDResult, error)
+	AdminUpdateAPIKeySettings(ctx context.Context, keyID int64, input AdminUpdateAPIKeySettingsInput) (*AdminUpdateAPIKeyGroupIDResult, error)
 	AdminResetAPIKeyRateLimitUsage(ctx context.Context, keyID int64) (*APIKey, error)
 
 	// ReplaceUserGroup 替换用户的专属分组：授予新分组权限、迁移 Key、移除旧分组权限
@@ -253,6 +258,7 @@ type AdminBoundAuthIdentityChannel struct {
 type CreateGroupInput struct {
 	Name                       string
 	Description                string
+	I18n                       GroupI18n // 名称与描述的界面语言译文
 	Platform                   string
 	RateMultiplier             float64
 	IsExclusive                bool
@@ -269,6 +275,7 @@ type CreateGroupInput struct {
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration         bool
 	AllowBatchImageGeneration    bool
+	ImageCountBilling            bool
 	ImageRateIndependent         bool
 	ImageRateMultiplier          *float64
 	BatchImageDiscountMultiplier *float64
@@ -308,15 +315,18 @@ type CreateGroupInput struct {
 	// 支持的模型系列（仅 antigravity 平台使用）
 	SupportedModelScopes []string
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
-	AllowMessagesDispatch       bool
-	AllowLive                   bool
-	ForceOpenAIFast             bool
-	FreeOpenAIFast              bool
-	DefaultMappedModel          string
-	RequireOAuthOnly            bool
-	RequirePrivacySet           bool
-	MessagesDispatchModelConfig OpenAIMessagesDispatchModelConfig
-	ModelAllowlist              GroupModelAllowlist
+	AllowMessagesDispatch          bool
+	AllowLive                      bool
+	ForceOpenAIFast                bool
+	ForceOpenAIUltrafast           bool
+	FreeOpenAIFast                 bool
+	FreeOpenAIUltrafast            bool
+	BillOpenAIHeaderTimeoutRetries bool
+	DefaultMappedModel             string
+	RequireOAuthOnly               bool
+	RequirePrivacySet              bool
+	MessagesDispatchModelConfig    OpenAIMessagesDispatchModelConfig
+	ModelAllowlist                 GroupModelAllowlist
 	// CodexModelsManifestConfig 固定账号 manifest 配置；创建路径禁止开启，仅编辑可配置。
 	CodexModelsManifestConfig GroupCodexModelsManifestConfig
 	// RPMLimit 分组 RPM 上限（0 = 不限制）
@@ -338,6 +348,7 @@ type CreateGroupInput struct {
 type UpdateGroupInput struct {
 	Name                       string
 	Description                *string
+	I18n                       *GroupI18n // nil 表示不修改；非 nil 整体替换
 	Platform                   string
 	RateMultiplier             *float64 // 使用指针以支持设置为0
 	IsExclusive                *bool
@@ -355,6 +366,7 @@ type UpdateGroupInput struct {
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration         *bool
 	AllowBatchImageGeneration    *bool
+	ImageCountBilling            *bool
 	ImageRateIndependent         *bool
 	ImageRateMultiplier          *float64
 	BatchImageDiscountMultiplier *float64
@@ -394,15 +406,18 @@ type UpdateGroupInput struct {
 	// 支持的模型系列（仅 antigravity 平台使用）
 	SupportedModelScopes *[]string
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
-	AllowMessagesDispatch       *bool
-	AllowLive                   *bool
-	ForceOpenAIFast             *bool
-	FreeOpenAIFast              *bool
-	DefaultMappedModel          *string
-	RequireOAuthOnly            *bool
-	RequirePrivacySet           *bool
-	MessagesDispatchModelConfig *OpenAIMessagesDispatchModelConfig
-	ModelAllowlist              *GroupModelAllowlist
+	AllowMessagesDispatch          *bool
+	AllowLive                      *bool
+	ForceOpenAIFast                *bool
+	ForceOpenAIUltrafast           *bool
+	FreeOpenAIFast                 *bool
+	FreeOpenAIUltrafast            *bool
+	BillOpenAIHeaderTimeoutRetries *bool
+	DefaultMappedModel             *string
+	RequireOAuthOnly               *bool
+	RequirePrivacySet              *bool
+	MessagesDispatchModelConfig    *OpenAIMessagesDispatchModelConfig
+	ModelAllowlist                 *GroupModelAllowlist
 	// CodexModelsManifestConfig nil 表示不修改；非 openai 平台会被归一化为关闭。
 	CodexModelsManifestConfig *GroupCodexModelsManifestConfig
 	// RPMLimit 分组 RPM 上限（0 = 不限制），nil 表示未提供不改动。
@@ -422,6 +437,10 @@ type UpdateGroupInput struct {
 }
 
 type CreateAccountInput struct {
+	ImportSource        string
+	InitialSchedulable  *bool
+	ProxyMode           string
+	InitialOpenAITwoFA  bool
 	Name                string
 	Notes               *string
 	Platform            string
@@ -442,6 +461,7 @@ type CreateAccountInput struct {
 	CodexTicketEnabled  *bool
 	// SkipImportDefaults applies only to creation and is set from explicit caller intent.
 	SkipImportDefaults bool
+	GroupSyncEnabled   *bool
 	// SkipDefaultGroupBind prevents auto-binding to platform default group when GroupIDs is empty.
 	SkipDefaultGroupBind bool
 	// SkipMixedChannelCheck skips the mixed channel risk check when binding groups.
@@ -462,6 +482,8 @@ type ShadowOptions struct {
 }
 
 type UpdateAccountInput struct {
+	Platform            string
+	ProxyMode           string
 	Name                string
 	Notes               *string
 	Type                string // Account type: oauth, setup-token, apikey
@@ -481,12 +503,14 @@ type UpdateAccountInput struct {
 	ExpiresAt             *int64
 	AutoPauseOnExpired    *bool
 	ProbeEnabled          *bool
+	GroupSyncEnabled      *bool
 	RateSyncEnabled       *bool
 	SkipMixedChannelCheck bool // 跳过混合渠道检查（用户已确认风险）
 }
 
 // BulkUpdateAccountsInput describes the payload for bulk updating accounts.
 type BulkUpdateAccountsInput struct {
+	GroupSyncEnabled    *bool
 	AccountIDs          []int64
 	Filters             *BulkUpdateAccountFilters
 	Name                string
@@ -731,6 +755,7 @@ var ErrRPMStatusUnavailable = infraerrors.New(http.StatusNotImplemented, "RPM_ST
 
 // adminServiceImpl implements AdminService
 type adminServiceImpl struct {
+	openaiOAuthReauth    *OpenAIOAuthReauthService
 	excelGrant           *OpenAIExcelOAuthService
 	cfg                  *config.Config
 	userRepo             UserRepository
@@ -758,6 +783,8 @@ type adminServiceImpl struct {
 	affiliateService     adminRechargeAffiliateAccruer
 	compositeRouteRepo   CompositeModelRouteRepository
 	compositeResolver    *CompositeRouteResolver
+
+	userPlatformQuotaRepo UserPlatformQuotaRepository
 	// 分组平台变更后用来失效渠道缓存；可为 nil（缓存会在 TTL 到期后自然重建）
 	channelCacheInvalidator ChannelCacheInvalidator
 }
@@ -801,6 +828,7 @@ func NewAdminService(
 	compositeRouteRepo CompositeModelRouteRepository,
 	compositeResolver *CompositeRouteResolver,
 	channelCacheInvalidator ChannelCacheInvalidator,
+	userPlatformQuotaRepo UserPlatformQuotaRepository,
 ) AdminService {
 	svc := &adminServiceImpl{
 		cfg:                  cfg,
@@ -831,6 +859,7 @@ func NewAdminService(
 		compositeResolver:    compositeResolver,
 
 		channelCacheInvalidator: channelCacheInvalidator,
+		userPlatformQuotaRepo:   userPlatformQuotaRepo,
 	}
 	if gateway, ok := runtimeBlocker.(*OpenAIGatewayService); ok {
 		svc.excelGrant = gateway.excelGrant

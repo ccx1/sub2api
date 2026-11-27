@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"io"
 	"net/http"
 	"strings"
@@ -14,6 +15,12 @@ import (
 type cpsHeaderRecordingDialer struct {
 	conn    openAIWSClientConn
 	headers http.Header
+	profile *tlsfingerprint.Profile
+}
+
+func (d *cpsHeaderRecordingDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, profile *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	d.profile = profile
+	return d.Dial(ctx, endpoint, headers, proxy)
 }
 
 func (d *cpsHeaderRecordingDialer) Dial(_ context.Context, _ string, headers http.Header, _ string) (openAIWSClientConn, int, http.Header, error) {
@@ -117,6 +124,8 @@ func TestOpenAICPSHeaderPooledWSProjectsLiteWithoutHandshakeHeader(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, "true", gjson.GetBytes(<-frames, "client_metadata."+openAICPSResponsesLiteMetadataKey).String())
 	require.Empty(t, dialer.headers.Get(openAICPSResponsesLiteHeader))
+	require.NotNil(t, dialer.profile)
+	require.Equal(t, tlsfingerprint.CPSCompatibilityProfile("ws").CacheKey(), dialer.profile.CacheKey())
 }
 
 func TestOpenAICPSImagesUseReferenceHeadersWithoutResponsesContext(t *testing.T) {

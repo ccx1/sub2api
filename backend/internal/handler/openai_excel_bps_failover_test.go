@@ -131,7 +131,7 @@ func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream,
 			grants.records[account.ID] = &service.OpenAIExcelGrantRecord{Revision: "fixture", Ciphertext: string(raw), AccountBinding: service.OpenAIExcelAccountBinding(account)}
 		}
 		grantService := service.NewOpenAIExcelOAuthService(grants, accountRepo, excelBPSFailoverGrantCipher{}, nil, nil)
-		options = service.ProvideOpenAIGatewayOptions(grantService)
+		options = service.ProvideOpenAIGatewayOptions(grantService, nil, nil)
 	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	concurrencyService := service.NewConcurrencyService(nil)
@@ -187,10 +187,11 @@ func newExcelBPSFailoverTestContext(ctx context.Context, stream bool) (*gin.Cont
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = req
 	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		ID:      99,
-		GroupID: &groupID,
-		Group:   &service.Group{ID: groupID, Platform: service.PlatformOpenAI},
-		User:    &service.User{ID: 100},
+		ID:               99,
+		AllowLongContext: true,
+		GroupID:          &groupID,
+		Group:            &service.Group{ID: groupID, Platform: service.PlatformOpenAI},
+		User:             &service.User{ID: 100},
 	})
 	c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100, Concurrency: 0})
 	return c, rec

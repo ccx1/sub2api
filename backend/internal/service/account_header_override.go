@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -166,14 +167,17 @@ func resolveHeaderOverrides(raw map[string]string) map[string]string {
 // 供转发链路在 header 写入前感知覆写结果（如 anthropic-beta 需要参与 body 净化）。
 func (a *Account) HeaderOverrideValue(lowerName string) (string, bool) {
 	value, ok := a.GetHeaderOverrides()[lowerName]
-	return value, ok
+	if !ok || headerOverrideHasVariable(value) {
+		return "", false
+	}
+	return value, true
 }
 
 // ApplyHeaderOverrides 将账号配置的请求头覆写应用到出站请求头。
 // 对每个覆写条目：先删除所有大小写变体（转发链路会以 wire casing 直接写入 map，
 // 可能存在非 canonical key），再按已知 wire casing 写入，避免产生重复头。
 // 账号未启用或不符合条件时为 no-op，可安全地在 OAuth/api_key 共用的构建器中调用。
-func (a *Account) ApplyHeaderOverrides(h http.Header) {
+func (a *Account) ApplyHeaderOverrides(ctx context.Context, h http.Header) {
 	if h == nil {
 		return
 	}
@@ -189,6 +193,17 @@ func (a *Account) ApplyHeaderOverrides(h http.Header) {
 			if strings.EqualFold(existing, name) {
 				delete(h, existing)
 			}
+		}
+		if headerOverrideHasVariable(value) {
+			if !a.supportsHeaderOverrideVariables() {
+				continue
+			}
+			expanded, loggable, ok := expandHeaderOverrideTemplate(ctx, value)
+			if !ok {
+				continue
+			}
+			value = expanded
+			headerOverrideScopeFromContext(ctx).record(a.ID, name, loggable)
 		}
 		h[resolveWireCasing(name)] = []string{value}
 	}
@@ -244,6 +259,9 @@ func NormalizeHeaderOverrideCredentials(credentials map[string]any) error {
 		}
 		if lowerName == "" {
 			continue // 丢弃完全为空的占位行
+		}
+		if err := validateHeaderOverrideTemplate(lowerName, value); err != nil {
+			return err
 		}
 		if _, dup := normalized[lowerName]; dup {
 			return infraerrors.Newf(http.StatusBadRequest, "INVALID_HEADER_OVERRIDE",

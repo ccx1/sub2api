@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
 )
 
@@ -200,6 +201,10 @@ func TestOpenAICPSHTTPErrorThenReadFailureRetainsSpecificFailure(t *testing.T) {
 type cpsStreamErrorDialer struct {
 	*openAIWSSingleConnDialer
 	headers http.Header
+}
+
+func (d *cpsStreamErrorDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, _ *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	return d.Dial(ctx, endpoint, headers, proxy)
 }
 
 func (d *cpsStreamErrorDialer) Dial(context.Context, string, http.Header, string) (openAIWSClientConn, int, http.Header, error) {

@@ -395,12 +395,8 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 // If the user is at max concurrency, it waits until a slot is available or timeout.
 // Returns a release function that MUST be called when the request completes.
 func (s *ConcurrencyService) AcquireUserSlot(ctx context.Context, userID int64, maxConcurrency int) (*AcquireResult, error) {
-	// If maxConcurrency is 0 or negative, no limit
 	if maxConcurrency <= 0 {
-		return &AcquireResult{
-			Acquired:    true,
-			ReleaseFunc: func() {}, // no-op
-		}, nil
+		return s.trackUnlimitedUserSlot(ctx, userID), nil
 	}
 
 	// Generate unique request ID for this slot
@@ -429,6 +425,44 @@ func (s *ConcurrencyService) AcquireUserSlot(ctx context.Context, userID int64, 
 		Acquired:    false,
 		ReleaseFunc: nil,
 	}, nil
+}
+
+// UserSlotTracker records unlimited users in the existing concurrency set.
+// It has no admission authority and must never reject a business request.
+type UserSlotTracker interface {
+	TrackUserSlot(context.Context, int64, string) error
+	ReleaseTrackedUserSlot(context.Context, int64, string) error
+}
+
+func (s *ConcurrencyService) trackUnlimitedUserSlot(ctx context.Context, userID int64) *AcquireResult {
+	result := &AcquireResult{Acquired: true, ReleaseFunc: func() {}}
+	if s == nil || s.cache == nil || userID <= 0 {
+		return result
+	}
+	tracker, ok := s.cache.(UserSlotTracker)
+	if !ok {
+		return result
+	}
+	requestID := generateRequestID()
+	trackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	err := tracker.TrackUserSlot(trackCtx, userID, requestID)
+	cancel()
+	if err != nil {
+		logger.LegacyPrintf("service.concurrency", "Warning: failed to track user slot for %d: %v", userID, err)
+	}
+	// Release even after a timeout: Redis may have accepted the write.
+	var once sync.Once
+	result.RequestID = requestID
+	result.ReleaseFunc = func() {
+		once.Do(func() {
+			releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := tracker.ReleaseTrackedUserSlot(releaseCtx, userID, requestID); err != nil {
+				logger.LegacyPrintf("service.concurrency", "Warning: failed to release tracked user slot for %d: %v", userID, err)
+			}
+		})
+	}
+	return result
 }
 
 // APIKeySlotAdmissionCache adds atomic admission to the shared statistics set.
@@ -787,11 +821,18 @@ func (s *ConcurrencyService) StartSlotCleanupWorker(_ AccountRepository, interva
 		return
 	}
 
+	stopCtx := s.apiKeyQueueStopContext()
+	if stopCtx == nil {
+		stopCtx = context.Background()
+	}
 	runCleanup := func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if stopCtx.Err() != nil {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(stopCtx, 5*time.Second)
 		err := s.cache.CleanupExpiredAccountSlotKeys(cleanupCtx)
 		cancel()
-		if err != nil {
+		if err != nil && stopCtx.Err() == nil {
 			logger.LegacyPrintf("service.concurrency", "Warning: cleanup expired account slots failed: %v", err)
 			return
 		}
@@ -802,8 +843,13 @@ func (s *ConcurrencyService) StartSlotCleanupWorker(_ AccountRepository, interva
 		defer ticker.Stop()
 
 		runCleanup()
-		for range ticker.C {
-			runCleanup()
+		for {
+			select {
+			case <-stopCtx.Done():
+				return
+			case <-ticker.C:
+				runCleanup()
+			}
 		}
 	}()
 }

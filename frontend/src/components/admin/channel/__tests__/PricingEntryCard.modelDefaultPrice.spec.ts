@@ -25,6 +25,7 @@ function createEntry(models: string[] = []): PricingFormEntry {
     cache_read_price: null,
     fast_multiplier: null,
     flex_multiplier: null,
+    ultrafast_multiplier: null,
     reasoning_effort_multipliers: null,
     image_input_price: null,
     image_output_price: null,
@@ -43,6 +44,18 @@ function addModels(entry: PricingFormEntry, models: string[]) {
   wrapper.findComponent({ name: 'ModelTagInput' }).vm.$emit('update:models', models)
   return wrapper
 }
+
+it('edits and clears per-image minimum only on a group OpenAI token card', async () => {
+  const wrapper=shallowMount(PricingEntryCard,{props:{entry:createEntry(),platform:'openai',allowImageMinimum:true}})
+  await wrapper.get('[data-testid="group-image-minimum"]').setValue('0.02')
+  expect(wrapper.emitted('update')?.at(-1)?.[0]).toMatchObject({image_minimum_charge:'0.02'})
+  await wrapper.get('[data-testid="group-image-minimum"]').setValue('')
+  expect(wrapper.emitted('update')?.at(-1)?.[0]).toMatchObject({image_minimum_charge:null})
+  wrapper.unmount()
+  const channel=shallowMount(PricingEntryCard,{props:{entry:createEntry(),platform:'openai'}})
+  expect(channel.find('[data-testid="group-image-minimum"]').exists()).toBe(false)
+  channel.unmount()
+})
 
 const emittedEntries = (wrapper: ReturnType<typeof shallowMount>) =>
   (wrapper.emitted('update') ?? []).map(e => e[0] as PricingFormEntry)

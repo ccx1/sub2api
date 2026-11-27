@@ -70,6 +70,11 @@ func TestPelicanKeepaliveHTTP(t *testing.T) {
 					_, _ = io.WriteString(w, "data: {\"type\":\"response.created\"}\n\n")
 					w.(http.Flusher).Flush()
 				}
+				if tc.abort {
+					// 断开场景由客户端取消驱动结束，不能让短计时器先成功完成响应。
+					<-r.Context().Done()
+					return
+				}
 				timer := time.NewTimer(wait)
 				defer timer.Stop()
 				select {

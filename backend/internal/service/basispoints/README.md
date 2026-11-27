@@ -90,7 +90,7 @@ the final response locally. This does not provide upstream constrained decoding.
 - Treat this as bounded model correction, not constrained upstream decoding or
   a guarantee that arbitrary malformed model output will always recover.
 
-# First-turn unknown-target correction
+# Unknown-target correction
 
 The gateway separately permits one regeneration when the first tool interaction ends in exactly one undeclared run_officejs target at the end of a completed response. It must have no prior tool calls/results and no dispatched client tool. This path reuses the prepared request, current catalog, account, model, proxy and attachment IDs; it does not append a fabricated executed tool result. Its corrected response must pass the current catalog, argument schema, identity and parallel-call checks. A second unknown target, invalid arguments or incomplete response fails without dispatching tools. Both attempts' reported usage is retained, including progressive usage if the correction disconnects before its terminal event.
 
@@ -121,3 +121,5 @@ original text and replace only withheld tool slots.
   description readers. Failed image descriptions retain the safe failure type
   and usage; unknown upstream details are not exposed. This does not add a BPS
   WebSocket transport.
+
+后续 turn 的未知工具恢复只在历史调用与结果完整配对、没有输出可见内容且尚未发送客户端工具时允许一次继续。被拒绝的调用以 `executed: false` 返回，不重新生成原请求，不复用历史工具身份，也不重复已完成操作。失败诊断只包含有限的结构元数据，不输出参数和业务内容；本地转换失败归属网关，保留真实上游 HTTP 状态，不触发账号冷却。

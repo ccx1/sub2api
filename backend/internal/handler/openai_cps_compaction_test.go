@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,12 @@ type cpsCompactionUpstream struct {
 	path     string
 	body     []byte
 	encoding string
+	profile  *tlsfingerprint.Profile
+}
+
+func (u *cpsCompactionUpstream) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	u.profile = profile
+	return u.Do(req, proxy, id, concurrency)
 }
 
 func (u *cpsCompactionUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
@@ -73,6 +80,8 @@ func TestOpenAICPSCompactionHandlerPreservesPerAccountPath(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.wantPath, upstream.path)
 			if test.cps {
+				require.NotNil(t, upstream.profile)
+				require.Equal(t, tlsfingerprint.CPSCompatibilityProfile("http").CacheKey(), upstream.profile.CacheKey())
 				require.Equal(t, "zstd", upstream.encoding)
 				require.Equal(t, "keep", gjson.GetBytes(upstream.body, "unknown").String())
 			} else {

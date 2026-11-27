@@ -139,6 +139,9 @@
                   {{ displayName }}
                 </div>
                 <div class="text-xs text-gray-500 dark:text-dark-400">{{ user.email }}</div>
+                <button type="button" :aria-label="t('common.copyUserId', { id: user.id })" :title="t('common.copyUserId', { id: user.id })" class="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-gray-500 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-primary-400" @click="copyToClipboard(String(user.id))">
+                  <span>{{ t('common.userId') }}: {{ user.id }}</span><Icon name="copy" size="sm" aria-hidden="true" />
+                </button>
               </div>
 
               <!-- Balance (mobile only) -->
@@ -265,10 +268,13 @@ import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
+import { getCustomMenuLabel } from '@/utils/customMenu'
+import { useClipboard } from '@/composables/useClipboard'
 
 const router = useRouter()
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const { copyToClipboard } = useClipboard()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const adminSettingsStore = useAdminSettingsStore()
@@ -328,7 +334,7 @@ const pageTitle = computed(() => {
     const publicItems = appStore.cachedPublicSettings?.custom_menu_items ?? []
     const menuItem = publicItems.find((item) => item.id === id)
       ?? (authStore.isAdmin ? adminSettingsStore.customMenuItems.find((item) => item.id === id) : undefined)
-    if (menuItem?.label) return menuItem.label
+    if (menuItem) return getCustomMenuLabel(menuItem, locale.value)
   }
   const titleKey = routeMetaKeys.value.titleKey
   if (titleKey) {

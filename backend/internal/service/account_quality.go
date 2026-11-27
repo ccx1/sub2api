@@ -10,20 +10,27 @@ import (
 const QualityActionRemoveModel = "remove_models"
 
 type QualityPolicy struct {
-	TriggerOnUpstream5xx bool                `json:"trigger_on_upstream_5xx"`
-	RemoveModels         []string            `json:"remove_models,omitempty"`
-	RecoveryConcurrency  int                 `json:"recovery_concurrency,omitempty"`
-	Judge                *QualityJudgeConfig `json:"judge,omitempty"`
-	ExpectedAnswer       string              `json:"expected_answer"`
-	Action               string              `json:"action"`
-	RemoveGroupIDs       []int64             `json:"remove_group_ids"`
-	AutoRestore          bool                `json:"auto_restore"`
+	Admission            *OpenAITwoFAAdmissionConfig `json:"admission,omitempty"`
+	TriggerOnUpstream5xx bool                        `json:"trigger_on_upstream_5xx"`
+	RemoveModels         []string                    `json:"remove_models,omitempty"`
+	RecoveryConcurrency  int                         `json:"recovery_concurrency,omitempty"`
+	Judge                *QualityJudgeConfig         `json:"judge,omitempty"`
+	ExpectedAnswer       string                      `json:"expected_answer"`
+	Action               string                      `json:"action"`
+	RemoveGroupIDs       []int64                     `json:"remove_group_ids"`
+	AutoRestore          bool                        `json:"auto_restore"`
 }
 
 func validateQualityPolicy(plan *ScheduledTestPlan) error {
 	q := plan.PelicanConfig.Quality
 	if q == nil {
 		return nil
+	}
+	if q.Action == QualityActionOpenAITwoFAAdmission {
+		if q.Admission == nil || !q.Admission.Enabled || plan.PelicanConfig.QuestionKind != "candy" || plan.PelicanConfig.ParallelCount != 1 {
+			return fmt.Errorf("invalid 2FA admission plan")
+		}
+		return q.Admission.Validate()
 	}
 	if j := q.Judge; j != nil {
 		if j.GroupID <= 0 || strings.TrimSpace(j.ModelID) == "" || len(j.ModelID) > 100 || strings.TrimSpace(j.Prompt) == "" || len(j.Prompt) > 16000 {
@@ -33,10 +40,10 @@ func validateQualityPolicy(plan *ScheduledTestPlan) error {
 	if plan.AutoRecover {
 		return fmt.Errorf("quality plans use auto_restore, not connectivity auto_recover")
 	}
-	if plan.PelicanConfig.QuestionKind != "candy" {
+	if !isQualityAnswerQuestion(plan.PelicanConfig.QuestionKind) {
 		return fmt.Errorf("quality plans require a text answer question")
 	}
-	if strings.TrimSpace(q.ExpectedAnswer) == "" || len(q.ExpectedAnswer) > 4000 {
+	if (plan.PelicanConfig.QuestionKind != QualityRandomQuestionKind && strings.TrimSpace(q.ExpectedAnswer) == "") || len(q.ExpectedAnswer) > 4000 {
 		return fmt.Errorf("expected answer must be 1–4000 bytes")
 	}
 	if q.Action != "remove_groups" && q.Action != "disable_scheduling" && q.Action != QualityActionRemoveModel {

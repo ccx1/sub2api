@@ -56,7 +56,12 @@ func TestParseSSEUsageEffectiveTerminalRules(t *testing.T) {
 	require.Equal(t, OpenAIUsage{InputTokens: 17, OutputTokens: 5, CacheReadInputTokens: 3}, *usage)
 
 	svc.parseSSEUsageBytesWithType([]byte(`{"response":{"usage":{"input_tokens":2,"output_tokens":0,"input_tokens_details":{"cached_tokens":0}}}}`), "response.completed", usage)
-	require.Equal(t, OpenAIUsage{InputTokens: 2}, *usage)
+	require.Equal(t, OpenAIUsage{InputTokens: 2, CacheReadKnown: true}, *usage)
+
+	svc.parseSSEUsageBytesWithType([]byte(`{"response":{"usage":{"input_tokens":4,"output_tokens":1}}}`), "response.completed", usage)
+	require.Equal(t, OpenAIUsage{InputTokens: 4, OutputTokens: 1}, *usage, "缺少缓存字段的终态不能把未知当作已知零")
+	svc.parseSSEUsageBytesWithType([]byte(`{"response":{"usage":{"input_tokens":5,"input_tokens_details":{"cached_tokens":0}}}}`), "response.failed", usage)
+	require.Equal(t, OpenAIUsage{InputTokens: 5}, *usage, "失败终态保留计费但不能生成保护证据")
 }
 
 func BenchmarkParseSSEUsageNoUsageDelta(b *testing.B) {

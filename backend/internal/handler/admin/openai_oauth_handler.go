@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -203,6 +204,11 @@ type OpenAICodexPATCreateRequest struct {
 // RefreshToken refreshes an OpenAI OAuth token
 // POST /api/v1/admin/openai/refresh-token
 func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
+	scoped := adminaccess.RestrictedFromContext(c.Request.Context()) != nil
+	if scoped && !adminaccess.RouteAllowed(adminaccess.RestrictedFromContext(c.Request.Context()).Policy, c.Request.Method, c.FullPath()) {
+		response.Error(c, 403, "调用方令牌刷新未授权")
+		return
+	}
 	var req OpenAIRefreshTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -220,6 +226,10 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 	var proxyURL string
 	if req.ProxyID != nil {
 		proxy, err := h.adminService.GetProxy(c.Request.Context(), *req.ProxyID)
+		if scoped && (err != nil || proxy == nil || !proxy.IsActive() || proxy.IsExpired(time.Now())) {
+			response.BadRequest(c, "代理不可用")
+			return
+		}
 		if err == nil && proxy != nil {
 			proxyURL = proxy.URL()
 		}
@@ -234,6 +244,10 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 
 	tokenInfo, err := h.openaiOAuthService.RefreshTokenWithClientID(c.Request.Context(), refreshToken, proxyURL, clientID)
 	if err != nil {
+		if scoped {
+			response.Error(c, 502, "调用方令牌刷新失败")
+			return
+		}
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -497,6 +511,10 @@ func buildOpenAICodexPATAccountName(name string, tokenInfo *service.OpenAITokenI
 // QueryQuota queries the rate-limit / quota usage for an OpenAI account.
 // GET /api/v1/admin/openai/accounts/:id/quota
 func (h *OpenAIOAuthHandler) QueryQuota(c *gin.Context) {
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		h.scopedOpenAIQuota(c, false)
+		return
+	}
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		response.BadRequest(c, "Invalid account ID")
@@ -524,6 +542,10 @@ func (h *OpenAIOAuthHandler) QueryQuota(c *gin.Context) {
 // state: the audit middleware only records mutating verbs, so a persisting GET
 // would mutate the database without an audit trail.
 func (h *OpenAIOAuthHandler) RefreshQuota(c *gin.Context) {
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		h.scopedOpenAIQuota(c, true)
+		return
+	}
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		response.BadRequest(c, "Invalid account ID")
@@ -608,13 +630,25 @@ func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 		response.BadRequest(c, "Invalid account ID")
 		return
 	}
+	if !h.scopedOpenAIAllowed(c, accountID, "openai.quota.reset", false) {
+		return
+	}
 	if h.quotaService == nil {
 		response.BadRequest(c, "openai quota service is not enabled")
 		return
 	}
-	result, err := h.quotaService.ResetCredit(c.Request.Context(), accountID)
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		c.Request = c.Request.WithContext(service.WithScopedAdminAccountOperation(c.Request.Context(), "openai.quota.reset"))
+	}
+	resetCtx, cancelReset, err := service.OpenAIQuotaResetRequestContext(c.Request.Context(), c.GetHeader("Idempotency-Key"))
 	if err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	defer cancelReset()
+	result, err := h.quotaService.ResetCredit(resetCtx, accountID)
+	if err != nil {
+		scopedOpenAIError(c, err)
 		return
 	}
 	if result == nil {
@@ -632,6 +666,7 @@ func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 		h.quotaService,
 		h.rateLimitService,
 		h.adminService.GetAccount,
+		result,
 	)
 	resetResponse.Quota = postResult.Quota
 	resetResponse.CacheRefreshed = postResult.CacheRefreshed
@@ -639,6 +674,14 @@ func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 	resetResponse.WarningCode = postResult.WarningCode
 	if postResult.Account != nil {
 		resetResponse.Account = dto.AccountForObserver(c.Request.Context(), dto.AccountFromService(postResult.Account))
+	}
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		if h.scopedOpenAIHasPermission(c, accountID, "openai.quota.read", true) {
+			resetResponse.Quota = h.scopedQuotaDTO(c, accountID, resetResponse.Quota)
+		} else {
+			resetResponse.Quota = nil
+		}
+		resetResponse.Account = nil
 	}
 	response.Success(c, resetResponse)
 }

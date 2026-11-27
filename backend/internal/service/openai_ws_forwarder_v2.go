@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -519,6 +520,14 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		stateStore,
 		groupID,
 	); err != nil {
+		var modelErr *openAIWSModelRejectionError
+		if errors.As(err, &modelErr) {
+			if wsHeaders.Get(openAIWSTurnStateHeader) == "" && openAIWSModelFailureCanReplay(ctx, payloadAsJSONBytes(payload)) {
+				return nil, s.newOpenAIWSModelFailoverError(account, modelErr.payload)
+			}
+			c.Data(openAIWSModelFailureStatus(account, modelErr.payload), "application/json", modelErr.payload)
+			return nil, err
+		}
 		if errors.Is(err, errOpenAIWSSSEPayloadTooLarge) {
 			cleanExit = true
 		}
@@ -538,6 +547,33 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			cleanExit = true
 			return nil, errOpenAIWSSSEPayloadTooLarge
 		}
+	}
+	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
+		return nil, err
+	}
+	if err := s.checkAPIKeyLongContextBeforeSend(ctx, c, wirePayload, originalModel); err != nil {
+		return nil, err
+	}
+	agentFinish := func(bool) {}
+	if recovery := openAIAgentRecoveryFromContext(ctx); recovery != nil {
+		logical := *recovery
+		logical.httpResponsePointer = false
+		ctx = context.WithValue(ctx, openAIAgentRecoveryContextKey{}, &logical)
+		c.Request = c.Request.WithContext(ctx)
+		synthetic, requestErr := http.NewRequest(http.MethodPost, wsURL+"#sse-ws-v2", bytes.NewReader(wirePayload))
+		if requestErr != nil {
+			return nil, requestErr
+		}
+		synthetic.Header = cloneHeader(lease.conn.agentRecoveryHeaders)
+		var recoveryErr error
+		agentFinish, recoveryErr = s.prepareOpenAIAgentRecoveryAttempt(ctx, account, synthetic)
+		if recoveryErr != nil {
+			return nil, recoveryErr
+		}
+	}
+	defer agentFinish(false)
+	if err := s.acquireOpenAIRPMForSend(ctx, account); err != nil {
+		return nil, err
 	}
 	if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(wirePayload), s.openAIWSWriteTimeout()); err != nil {
 		reportRandomProxyWSFailure(ctx, account, s.accountRepo, err)
@@ -676,11 +712,18 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if clientDisconnected {
 			return
 		}
+		if err := observeOpenAIAgentRecoveryOutput(c, message, true); err != nil {
+			markClientDisconnected("recovery_store_unavailable")
+			return
+		}
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
 		frame = append(frame, message...)
 		frame = append(frame, '\n', '\n')
-		_, wErr := c.Writer.Write(frame)
+		n, wErr := c.Writer.Write(frame)
+		if wErr == nil && n != len(frame) {
+			wErr = io.ErrShortWrite
+		}
 		if wErr == nil {
 			wroteDownstream = true
 			pendingFlushEvents++
@@ -789,7 +832,7 @@ readLoop:
 				wroteDownstream,
 				closeStatus,
 				closeReason,
-				truncateOpenAIWSLogValue(readErr.Error(), openAIWSLogValueMaxLen),
+				truncateOpenAIWSLogValue(openAIWSErrorForLog(readErr), openAIWSLogValueMaxLen),
 				eventCount,
 				tokenEventCount,
 				terminalEventCount,
@@ -807,7 +850,7 @@ readLoop:
 			if !wroteDownstream {
 				return nil, wrapOpenAIWSFallback(classifyOpenAIWSReadFallbackReason(readErr), readErr)
 			}
-			setOpsUpstreamError(c, 0, sanitizeUpstreamErrorMessage(readErr.Error()), "")
+			setOpsUpstreamError(c, 0, sanitizeUpstreamErrorMessage(openAIWSErrorForLog(readErr)), "")
 			return nil, fmt.Errorf("openai ws read event: %w", readErr)
 		}
 		ticketWatchdog.observe(message)
@@ -872,8 +915,17 @@ readLoop:
 		}
 		imageCounter.AddSSEData(message)
 
+		// Snapshot before this event is flushed or emitted. A failure frame itself
+		// is not client output, so a before_stream rule must not see it as mid-stream.
+		wsOutputStarted := wroteDownstream
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
+			if !wroteDownstream && !clientDisconnected {
+				if failure := s.encryptedFunctionOutputFailover(ctx, account, lease.HandshakeHeaders(), message); failure != nil {
+					lease.MarkBroken()
+					return resultWithUsage(), failure
+				}
+			}
 		}
 		if !wroteDownstream && !openAIUsageHasTokens(usage) && (eventType == "error" || eventType == "response.failed") {
 			if retryFailure := configuredOpenAIStreamRetryFailure(ctx, message, extractOpenAISSEErrorMessage(message), usage); retryFailure != nil {
@@ -883,14 +935,32 @@ readLoop:
 		}
 
 		if eventType == "error" {
-			s.handleOpenAIWSErrorEventTransientFailure(ctx, account, mappedModel, lease.HandshakeHeaders(), message)
+			if flushEarlyEvents && len(bufferedStreamEvents) > 0 {
+				// Before metadata buffering this response was already committed.
+				// Preserve that failure boundary instead of introducing a new
+				// account failover for a request the provider already received.
+				flushBufferedStreamEvents("error_event")
+			}
+			eventCtx := openAIWSForwardStreamPhaseContext(ctx, wsOutputStarted, message)
+			modelUnavailable := s.handleOpenAIWSErrorEventTransientFailure(eventCtx, account, mappedModel, lease.HandshakeHeaders(), message)
+			if modelUnavailable && !wroteDownstream && len(bufferedStreamEvents) == 0 && wsHeaders.Get(openAIWSTurnStateHeader) == "" && openAIWSModelFailureCanReplay(ctx, payloadAsJSONBytes(payload)) {
+				lease.MarkBroken()
+				return nil, s.newOpenAIWSModelFailoverError(account, message)
+			}
 			errCodeRaw, errTypeRaw, errMsgRaw := parseOpenAIWSErrorEventFields(message)
-			s.persistOpenAIWSRateLimitSignal(ctx, account, lease.HandshakeHeaders(), message, errCodeRaw, errTypeRaw, errMsgRaw, mappedModel)
-			errMsg := strings.TrimSpace(errMsgRaw)
+			s.persistOpenAIWSRateLimitSignal(eventCtx, account, lease.HandshakeHeaders(), message, errCodeRaw, errTypeRaw, errMsgRaw, mappedModel)
+			errMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(errMsgRaw))
 			if errMsg == "" {
 				errMsg = "Upstream websocket error"
 			}
 			fallbackReason, canFallback := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
+			if openAIEncryptedErrorCode(errCodeRaw) {
+				errMsg = openAIEncryptedErrorRedacted
+			}
+			if fallbackReason == openAIWSFallbackReasonInvalidEncryptedContent {
+				// 已向下游写出时返回的普通错误不携带 fallback reason，由 Forward 读取该标记补记 lineage。
+				markOpenAIStreamInvalidEncryptedContent(c, message)
+			}
 			errCode, errType, errMessage := summarizeOpenAIWSErrorEventFieldsFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
 			logOpenAIWSModeInfo(
 				"error_event account_id=%d conn_id=%s idx=%d fallback_reason=%s can_fallback=%v err_code=%s err_type=%s err_message=%s",
@@ -941,17 +1011,29 @@ readLoop:
 			}
 			statusCode := openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
 			setOpsUpstreamError(c, statusCode, errMsg, "")
+			contextRejected := IsUpstreamContextRejection(statusCode, message)
+			if contextRejected {
+				statusCode = http.StatusBadRequest
+			}
 			if reqStream && !clientDisconnected {
 				flushBufferedStreamEvents("error_event")
 				emitStreamMessage(message, true)
+				if contextRejected {
+					markOpenAIWSClientVisibleFailure(c, eventType, message)
+				}
 			}
 			if !reqStream {
-				c.JSON(statusCode, gin.H{
-					"error": gin.H{
-						"type":    "upstream_error",
-						"message": errMsg,
-					},
-				})
+				fields := gin.H{"type": "upstream_error", "message": errMsg}
+				if contextRejected {
+					fields["type"], fields["code"] = "invalid_request_error", "context_length_exceeded"
+				}
+				c.JSON(statusCode, gin.H{"error": fields})
+			}
+			if openAIWSModelFailureStatus(account, message) != 0 {
+				return nil, ErrOpenAIWSModelUnavailable
+			}
+			if IsUpstreamContextRejection(statusCode, message) {
+				return nil, errGatewayContextRejection
 			}
 			return nil, fmt.Errorf("openai ws error event: %s", errMsg)
 		}
@@ -990,7 +1072,22 @@ readLoop:
 			if !clientDisconnected {
 				markOpenAIWSClientVisibleFailure(c, eventType, message)
 			}
-			upstreamTerminalEvent = s.handleOpenAIWSTerminalTransientFailure(ctx, account, mappedModel, lease.HandshakeHeaders(), message)
+			upstreamTerminalEvent = s.handleOpenAIWSTerminalTransientFailure(openAIWSForwardStreamPhaseContext(ctx, wsOutputStarted, message), account, mappedModel, lease.HandshakeHeaders(), message)
+			if openAIWSModelFailureStatus(account, message) != 0 {
+				lease.MarkBroken()
+				flushStreamWriter(true)
+				if !reqStream {
+					c.Data(openAIWSModelFailureStatus(account, message), "application/json", message)
+				}
+				result := resultWithUsage()
+				result.ObservedUsageOnError = true
+				return result, ErrOpenAIWSModelUnavailable
+			}
+			if IsUpstreamContextRejection(openAIStreamFailureStatus(message, extractOpenAISSEErrorMessage(message)), message) {
+				result := resultWithUsage()
+				result.ObservedUsageOnError = true
+				return result, errGatewayContextRejection
+			}
 			// A terminal event must be the final JSON document in its WS message.
 			// Ignore any tail for the completed client turn, but never reuse the
 			// ambiguous upstream connection for another request.
@@ -1031,7 +1128,10 @@ readLoop:
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
 		}
 
-		c.Data(http.StatusOK, "application/json", finalResponse)
+		if err := deliverOpenAINonStreamingBody(c, http.StatusOK, "application/json", finalResponse); err != nil {
+			markClientDisconnected("downstream_write_error")
+			return resultWithUsage(), &openAINonStreamingDeliveryError{err: err}
+		}
 	} else {
 		flushStreamWriter(true)
 	}
@@ -1041,6 +1141,7 @@ readLoop:
 		logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
 		stateStore.BindResponseConn(responseID, lease.ConnID(), ttl)
 	}
+	agentFinish(!clientDisconnected && c.Request.Context().Err() == nil && (upstreamTerminalEvent == "response.completed" || upstreamTerminalEvent == "response.done"))
 	if stateStore != nil && storeDisabled && sessionHash != "" {
 		stateStore.BindSessionConn(groupID, sessionHash, lease.ConnID(), s.openAIWSSessionStickyTTL())
 	}

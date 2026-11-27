@@ -140,6 +140,9 @@ func codexTicketWSCookieTransition(current, next *openAICodexTicketWSReceipt) bo
 }
 
 func (r *openAICodexTicketWSReceipt) validate(now time.Time) error {
+	if r != nil && r.ticket.Astra != nil {
+		return ErrOpenAICodexTicketUnavailable
+	}
 	if r == nil || !r.config.FailClosed && normalizeCodexCookieMode(r.ticket.CookieMode) == CodexCookiePreserve {
 		return nil
 	}

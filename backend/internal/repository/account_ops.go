@@ -56,6 +56,14 @@ func scanAccountOps(row scannable) (*service.AccountOpsEvent, error) {
 	return &e, err
 }
 func (r *accountOpsRepository) Claim(ctx context.Context) (*service.AccountOpsEvent, error) {
+	// Empty queues are the common case. Keep the existing atomic claims and
+	// expired-lease cleanup when work is visible, without issuing four UPDATEs
+	// on every idle poll. A concurrently added event is seen by the next poll.
+	var ready bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_ops_threshold_events WHERE state IN ('pending','failed') AND attempts<3 AND next_send_at<=NOW()) OR EXISTS(SELECT 1 FROM account_ops_threshold_events WHERE state='sending' AND lease_until<NOW()) OR EXISTS(SELECT 1 FROM account_ops_alerts WHERE state IN ('pending','failed') AND attempts<3 AND next_send_at<=NOW()) OR EXISTS(SELECT 1 FROM account_ops_alerts WHERE state='sending' AND lease_until<NOW())`).Scan(&ready)
+	if err != nil || !ready {
+		return nil, err
+	}
 	if e, err := r.claimTransition(ctx); err != nil || e != nil {
 		return e, err
 	}
@@ -85,6 +93,37 @@ type opsConfigExecutor interface {
 }
 
 func (r *accountOpsRepository) SuppressDisabled(ctx context.Context, c service.AccountOpsConfig) error {
+	// Configuration saves still run suppression in their own write transaction.
+	// Periodic refreshes first read the current database state, so another
+	// replica's new work is noticed without caching a local "already checked" bit.
+	rows, err := r.db.QueryContext(ctx, `SELECT group_id,kind,false FROM account_ops_threshold_monitors WHERE criteria<>'invalid' UNION ALL SELECT '','',true WHERE EXISTS(SELECT 1 FROM account_ops_threshold_events WHERE state IN ('pending','failed','sending')) OR EXISTS(SELECT 1 FROM account_ops_alerts WHERE state IN ('pending','failed','sending'))`)
+	if err != nil {
+		return err
+	}
+	needed := false
+	for rows.Next() {
+		var groupID, kind string
+		var pending bool
+		if err = rows.Scan(&groupID, &kind, &pending); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_, enabled, _, _ := c.ThresholdGroupCriteria(groupID, kind)
+		if pending || !enabled {
+			needed = true
+			break
+		}
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	if !needed {
+		return nil
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

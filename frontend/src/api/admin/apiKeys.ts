@@ -26,8 +26,21 @@ export async function updateApiKeyGroup(id: number, groupId: number | null): Pro
   return data
 }
 
+export interface ApiKeyModelPolicy {
+  model_mapping: Record<string, string>
+  reasoning_effort: string
+  allow_long_context: boolean
+  context_token_limit: number
+}
+
+export async function updateApiKeyModelPolicy(id: number, policy: ApiKeyModelPolicy): Promise<UpdateApiKeyGroupResult> {
+  const { data } = await apiClient.put<UpdateApiKeyGroupResult>(`/admin/api-keys/${id}`, policy)
+  return data
+}
+
 export const apiKeysAPI = {
-  updateApiKeyGroup
+  updateApiKeyGroup,
+  updateApiKeyModelPolicy
 }
 
 export default apiKeysAPI

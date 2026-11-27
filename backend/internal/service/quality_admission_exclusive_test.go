@@ -18,7 +18,7 @@ func exclusiveQualityAccount() *Account {
 }
 
 func TestQualityAdmissionExclusiveNeedsGrantNotPublicConsent(t *testing.T) {
-	policy := QualityAdmissionPolicy{ModelID: "gpt-5.5"}
+	policy := QualityAdmissionPolicy{ModelID: "gpt-6.2-sol"}
 	a := exclusiveQualityAccount()
 	require.True(t, QualityAdmissionAccountEligible(a, policy))
 	for _, status := range []string{"failed", "pending", "unconfigured"} {

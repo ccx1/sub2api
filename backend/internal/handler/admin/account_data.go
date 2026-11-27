@@ -60,8 +60,11 @@ type DataProxy struct {
 // 影子的独立调度配置(priority/并发/分组/status 管理员可单独调)亦不在本备份范围,属已知局限
 // (外审第6轮裁决:保持排除 + 前端警告,而非升级格式做完整往返)。
 type DataAccount struct {
-	ExecutionMode *string `json:"execution_mode,omitempty"`
-	VM2APIConnectionID *string `json:"vm2api_connection_id,omitempty"`
+	Schedulable         *bool          `json:"schedulable,omitempty"`
+	ProbeEnabled        *bool          `json:"upstream_billing_probe_enabled,omitempty"`
+	GroupSyncEnabled    *bool          `json:"upstream_billing_group_sync_enabled,omitempty"`
+	ExecutionMode       *string        `json:"execution_mode,omitempty"`
+	VM2APIConnectionID  *string        `json:"vm2api_connection_id,omitempty"`
 	ProtectionEnabled   *bool          `json:"protection_enabled,omitempty"`
 	CodexTicketEnabled  *bool          `json:"codex_ticket_enabled,omitempty"`
 	UseImportDefaults   *bool          `json:"use_import_defaults,omitempty"`
@@ -81,8 +84,8 @@ type DataAccount struct {
 }
 
 type DataImportRequest struct {
-	ExecutionMode *string `json:"execution_mode,omitempty"`
-	VM2APIConnectionID *string `json:"vm2api_connection_id,omitempty"`
+	ExecutionMode        *string     `json:"execution_mode,omitempty"`
+	VM2APIConnectionID   *string     `json:"vm2api_connection_id,omitempty"`
 	UseImportDefaults    *bool       `json:"use_import_defaults"`
 	GroupIDs             []int64     `json:"group_ids"`
 	Data                 DataPayload `json:"data"`
@@ -463,7 +466,17 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			}
 		}
 
+		probeEnabled, groupSyncEnabled, billingErr := dataAccountImportBillingOptions(item)
+		if billingErr != nil {
+			result.AccountFailed++
+			result.Errors = append(result.Errors, DataImportError{Kind: "account", Name: item.Name, Message: billingErr.Error()})
+			continue
+		}
 		accountInput := &service.CreateAccountInput{
+			ImportSource:         service.AccountImportSourceJSON,
+			InitialSchedulable:   item.Schedulable,
+			ProbeEnabled:         probeEnabled,
+			GroupSyncEnabled:     groupSyncEnabled,
 			Name:                 item.Name,
 			Notes:                item.Notes,
 			Platform:             item.Platform,
@@ -523,6 +536,26 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 	}
 
 	return result, nil
+}
+
+// 文件的显式布尔值优先于导入默认；普通创建仍不接受 extra 中的系统状态。
+func dataAccountImportBillingOptions(item DataAccount) (*bool, *bool, error) {
+	values := []*bool{item.ProbeEnabled, item.GroupSyncEnabled}
+	for i, key := range []string{service.UpstreamBillingProbeEnabledExtraKey, service.UpstreamBillingGroupSyncEnabledExtraKey} {
+		if values[i] != nil {
+			continue
+		}
+		raw, exists := item.Extra[key]
+		if !exists {
+			continue
+		}
+		value, ok := raw.(bool)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s must be a boolean", key)
+		}
+		values[i] = &value
+	}
+	return values[0], values[1], nil
 }
 
 func (h *AccountHandler) listAllProxies(ctx context.Context) ([]service.Proxy, error) {

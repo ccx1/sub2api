@@ -11,6 +11,8 @@ import (
 type CustomMenuItem struct {
 	ID             string `json:"id"`
 	Label          string `json:"label"`
+	LabelZh        string `json:"label_zh,omitempty"`
+	LabelEn        string `json:"label_en,omitempty"`
 	IconSVG        string `json:"icon_svg"`
 	URL            string `json:"url"`
 	PageSlug       string `json:"page_slug,omitempty"`
@@ -351,19 +353,22 @@ type SystemSettings struct {
 	SharedPoolEnabled bool `json:"shared_pool_enabled"`
 
 	// Model Plaza feature (public group/model pricing showcase)
-	ModelPlazaEnabled       bool   `json:"model_plaza_enabled"`
-	ModelPlazaRequireAuth   bool   `json:"model_plaza_require_auth"`
-	ModelPlazaDescription   string `json:"model_plaza_description"`
-	PluginManagementEnabled bool   `json:"plugin_management_enabled"`
+	ModelPlazaEnabled       bool                               `json:"model_plaza_enabled"`
+	ModelPlazaRequireAuth   bool                               `json:"model_plaza_require_auth"`
+	ModelPlazaDescription   string                             `json:"model_plaza_description"`
+	ModelPlazaUSDToCNYRate  float64                            `json:"model_plaza_usd_to_cny_rate"`
+	ModelPlazaCurrency      service.ModelPlazaCurrencySettings `json:"model_plaza_currency"`
+	PluginManagementEnabled bool                               `json:"plugin_management_enabled"`
 
 	// 风控中心功能开关
 	RiskControlEnabled bool `json:"risk_control_enabled"`
 
 	// cyber 会话屏蔽开关 + TTL
-	CyberSessionBlockEnabled          bool   `json:"cyber_session_block_enabled"`
-	CyberPolicyUserAllowlist          string `json:"cyber_policy_user_allowlist"`
-	CyberSessionBlockTTLSeconds       int    `json:"cyber_session_block_ttl_seconds"`
-	CyberSessionIdentityStrictEnabled bool   `json:"cyber_session_identity_strict_enabled"`
+	CyberSessionBlockEnabled              bool   `json:"cyber_session_block_enabled"`
+	CyberPolicyUserAllowlist              string `json:"cyber_policy_user_allowlist"`
+	CyberSessionBlockTTLSeconds           int    `json:"cyber_session_block_ttl_seconds"`
+	CyberSessionIdentityStrictEnabled     bool   `json:"cyber_session_identity_strict_enabled"`
+	CyberSessionTranscriptFallbackEnabled bool   `json:"cyber_session_transcript_fallback_enabled"`
 
 	// Affiliate (邀请返利) feature switch
 	AffiliateEnabled bool `json:"affiliate_enabled"`
@@ -457,6 +462,7 @@ type PublicSettings struct {
 	GitHubOAuthEnabled                  bool                     `json:"github_oauth_enabled"`
 	GoogleOAuthEnabled                  bool                     `json:"google_oauth_enabled"`
 	BackendModeEnabled                  bool                     `json:"backend_mode_enabled"`
+	MCPEnabled                          bool                     `json:"mcp_enabled"`
 	PaymentEnabled                      bool                     `json:"payment_enabled"`
 	// PaymentBalanceDisabled mirrors the payment-config BALANCE_PAYMENT_DISABLED switch so the
 	// user shell can derive the site billing mode (recharge & subscription / recharge only /

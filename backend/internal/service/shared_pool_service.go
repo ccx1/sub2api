@@ -61,6 +61,9 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 		return nil, err
 	}
 	extra := map[string]any{SharedPoolOwnerKey: userID, SharedPoolEnabledKey: in.Enabled, SharedPoolAdminDisabledKey: false, SharedPoolDispatchConsentKey: in.DispatchConsent}
+	if in.WebSearchEmulation != nil {
+		extra[featureKeyWebSearchEmulation] = *in.WebSearchEmulation
+	}
 	if exclusive {
 		extra[ExclusiveModeKey] = true
 	}
@@ -98,6 +101,12 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	}
 	if in.OpenAIRequestTimezone != nil {
 		extra[openAIRequestTimezoneExtraKey] = *in.OpenAIRequestTimezone
+	}
+	if in.OpenAIRPMLimit != nil {
+		extra["base_rpm"] = *in.OpenAIRPMLimit
+	}
+	if in.OpenAIImageSizeTiers != nil {
+		extra[AccountExtraOpenAIImageSizeTiers] = *in.OpenAIImageSizeTiers
 	}
 	proxyID, err := s.applyProxy(ctx, userID, in.ProxyURL, extra)
 	if err != nil {
@@ -144,6 +153,10 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	if err != nil {
 		return nil, err
 	}
+	if (in.ExecutionMode != nil && *in.ExecutionMode != a.ExecutionMode()) ||
+		(in.VM2APIConnectionID != nil && *in.VM2APIConnectionID != a.GetExtraString(VM2APIConnectionIDExtraKey)) {
+		return nil, infraerrors.Forbidden("SHARED_EXECUTION_ADMIN_ONLY", "托管模式和连接由管理员导入规则设置")
+	}
 	dailyCooldown, err := normalizeSharedDailyCooldown(in.DailyCooldown)
 	if err != nil {
 		return nil, err
@@ -168,7 +181,10 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		return nil, infraerrors.BadRequest("SHARED_SWITCH_SEPARATE", "请在账号卡片上单独操作共享和保护开关，刷新后重试")
 	}
 	input := SharedPoolAccountUpdate{Name: strings.TrimSpace(in.Name), Concurrency: in.Concurrency,
-		ProxyChanged: in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
+		OpenAIRPMLimit:       in.OpenAIRPMLimit,
+		WebSearchEmulation:   in.WebSearchEmulation,
+		OpenAIImageSizeTiers: in.OpenAIImageSizeTiers,
+		ProxyChanged:         in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
 	targetVM := a.IsVM2APIExecution()
 	if in.ExecutionMode != nil {
 		targetVM = *in.ExecutionMode == AccountExecutionModeVM2API
@@ -295,6 +311,12 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		}
 	}
 	if err := ValidateAccountExecutionPolicy(&updated); err != nil {
+		return nil, err
+	}
+	if input.OpenAIRPMLimit != nil {
+		updated.Extra["base_rpm"] = *input.OpenAIRPMLimit
+	}
+	if err := validateOpenAIRPMExtra(&updated, updated.Extra); err != nil {
 		return nil, err
 	}
 	if err = s.repo.UpdateSharedAccount(ctx, userID, id, input); err != nil {
@@ -438,6 +460,27 @@ func (s *SharedPoolService) Remove(ctx context.Context, userID, id int64) error 
 }
 
 func validateSharedAccountInput(in SharedPoolAccountInput, cfg *SharedPoolSettings) error {
+	if in.OpenAIRPMLimit != nil {
+		if in.Platform != PlatformOpenAI || in.Type != AccountTypeOAuth {
+			return invalidGatewayOptions()
+		}
+		if err := ValidateOpenAIRPMLimit(*in.OpenAIRPMLimit); err != nil {
+			return err
+		}
+	}
+	if in.WebSearchEmulation != nil {
+		if err := validateAccountGatewayPatch(&Account{Platform: in.Platform, Type: in.Type}, map[string]any{featureKeyWebSearchEmulation: *in.WebSearchEmulation}, nil); err != nil {
+			return err
+		}
+	}
+	if in.OpenAIImageSizeTiers != nil {
+		if in.Platform != PlatformOpenAI {
+			return infraerrors.BadRequest("INVALID_IMAGE_SIZE_TIERS", "生图尺寸档位仅适用于 OpenAI")
+		}
+		if err := ValidateOpenAIImageSizeTiersExtra(map[string]any{AccountExtraOpenAIImageSizeTiers: *in.OpenAIImageSizeTiers}); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 100 {
 		return infraerrors.BadRequest("INVALID_NAME", "账号名称需为1至100个字符")
 	}

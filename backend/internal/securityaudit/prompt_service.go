@@ -23,13 +23,15 @@ type PromptService struct {
 	metrics   *AtomicMetrics
 	clock     Clock
 
-	lifecycleMu  sync.Mutex
-	cancel       context.CancelFunc
-	background   context.Context
-	enqueueWG    sync.WaitGroup
-	enqueueSlots chan struct{}
-	probeMu      sync.RWMutex
-	probes       map[string]ProbeResult
+	lifecycleMu    sync.Mutex
+	cancel         context.CancelFunc
+	background     context.Context
+	enqueueWG      sync.WaitGroup
+	enqueueSlots   chan struct{}
+	recoveredSlots chan struct{}
+	stopping       bool
+	probeMu        sync.RWMutex
+	probes         map[string]ProbeResult
 }
 
 func NewPromptService(
@@ -42,10 +44,11 @@ func NewPromptService(
 	enqueuer := NewEnqueuer(config, repo, payload, metrics)
 	evaluator := NewGuardEvaluator(scanner, repo, metrics)
 	runner := NewRunner(config, repo, payload, scanner, metrics)
+	enqueuer.notify = runner.Notify
 	return &PromptService{
 		config: config, repo: repo, payload: payload, scanner: scanner, metrics: metrics,
 		enqueuer: enqueuer, evaluator: evaluator, runner: runner, clock: realClock{},
-		enqueueSlots: make(chan struct{}, 128), probes: map[string]ProbeResult{},
+		enqueueSlots: make(chan struct{}, 128), recoveredSlots: make(chan struct{}, 8), probes: map[string]ProbeResult{},
 	}
 }
 
@@ -59,6 +62,7 @@ func (s *PromptService) Start(ctx context.Context) error {
 		return nil
 	}
 	background, cancel := context.WithCancel(ctx)
+	s.stopping = false
 	s.background, s.cancel = background, cancel
 	s.lifecycleMu.Unlock()
 	configErr := s.config.Start(background)
@@ -72,6 +76,7 @@ func (s *PromptService) Shutdown(ctx context.Context) error {
 	}
 	s.lifecycleMu.Lock()
 	cancel := s.cancel
+	s.stopping = true
 	s.cancel = nil
 	s.lifecycleMu.Unlock()
 	if cancel != nil {
@@ -111,6 +116,24 @@ func (s *PromptService) Enqueue(_ context.Context, req Request) error {
 	if s == nil || s.enqueuer == nil || s.EffectiveMode() != ModeAsync {
 		return nil
 	}
+	// Enqueuer rechecks configuration before persistence. Check it here too so
+	// requests outside the audit scope never copy their potentially large body.
+	cfg, ok := s.config.Active()
+	if !ok || cfg.EffectiveMode() != ModeAsync {
+		return nil
+	}
+	if !cfg.IncludesGroup(req.GroupID) {
+		LogInfo(EventEnqueueSkipped, mergeLogFields(requestLogFields(req), map[string]any{"config_version": cfg.ConfigVersion, "status": "skipped", "error_code": "group_out_of_scope"}))
+		return nil
+	}
+	if len(cfg.EnabledEndpoints()) == 0 {
+		s.enqueuer.recordDropped()
+		LogWarn(EventEnqueueDropped, mergeLogFields(requestLogFields(req), map[string]any{"config_version": cfg.ConfigVersion, "status": "dropped", "error_code": "no_enabled_endpoint"}))
+		return nil
+	}
+	if req.NoBodyRetention {
+		return s.enqueueRecovered(req)
+	}
 	select {
 	case s.enqueueSlots <- struct{}{}:
 	default:
@@ -122,13 +145,14 @@ func (s *PromptService) Enqueue(_ context.Context, req Request) error {
 	}
 	s.lifecycleMu.Lock()
 	background := s.background
-	s.lifecycleMu.Unlock()
-	if background == nil {
+	if background == nil || s.stopping {
+		s.lifecycleMu.Unlock()
 		<-s.enqueueSlots
 		return errors.New("prompt audit service not started")
 	}
-	requestCopy := req.Clone()
 	s.enqueueWG.Add(1)
+	s.lifecycleMu.Unlock()
+	requestCopy := req.Clone()
 	go func() {
 		defer s.enqueueWG.Done()
 		defer func() { <-s.enqueueSlots }()

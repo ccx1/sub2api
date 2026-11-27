@@ -1,0 +1,5 @@
+simulation: official-image-download
+routing: path
+mocks:
+  - routeKey: images
+    path: ../mocks/official-image-download/config.yaml

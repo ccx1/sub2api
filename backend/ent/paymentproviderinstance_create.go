@@ -62,6 +62,26 @@ func (_c *PaymentProviderInstanceCreate) SetNillableSupportedTypes(v *string) *P
 	return _c
 }
 
+// SetFeeRate sets the "fee_rate" field.
+func (_c *PaymentProviderInstanceCreate) SetFeeRate(v float64) *PaymentProviderInstanceCreate {
+	_c.mutation.SetFeeRate(v)
+	return _c
+}
+
+// SetNillableFeeRate sets the "fee_rate" field if the given value is not nil.
+func (_c *PaymentProviderInstanceCreate) SetNillableFeeRate(v *float64) *PaymentProviderInstanceCreate {
+	if v != nil {
+		_c.SetFeeRate(*v)
+	}
+	return _c
+}
+
+// SetMethodFeeRates sets the "method_fee_rates" field.
+func (_c *PaymentProviderInstanceCreate) SetMethodFeeRates(v map[string]float64) *PaymentProviderInstanceCreate {
+	_c.mutation.SetMethodFeeRates(v)
+	return _c
+}
+
 // SetEnabled sets the "enabled" field.
 func (_c *PaymentProviderInstanceCreate) SetEnabled(v bool) *PaymentProviderInstanceCreate {
 	_c.mutation.SetEnabled(v)
@@ -217,6 +237,10 @@ func (_c *PaymentProviderInstanceCreate) defaults() {
 		v := paymentproviderinstance.DefaultSupportedTypes
 		_c.mutation.SetSupportedTypes(v)
 	}
+	if _, ok := _c.mutation.MethodFeeRates(); !ok {
+		v := paymentproviderinstance.DefaultMethodFeeRates
+		_c.mutation.SetMethodFeeRates(v)
+	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		v := paymentproviderinstance.DefaultEnabled
 		_c.mutation.SetEnabled(v)
@@ -279,6 +303,9 @@ func (_c *PaymentProviderInstanceCreate) check() error {
 		if err := paymentproviderinstance.SupportedTypesValidator(v); err != nil {
 			return &ValidationError{Name: "supported_types", err: fmt.Errorf(`ent: validator failed for field "PaymentProviderInstance.supported_types": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.MethodFeeRates(); !ok {
+		return &ValidationError{Name: "method_fee_rates", err: errors.New(`ent: missing required field "PaymentProviderInstance.method_fee_rates"`)}
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "PaymentProviderInstance.enabled"`)}
@@ -351,6 +378,14 @@ func (_c *PaymentProviderInstanceCreate) createSpec() (*PaymentProviderInstance,
 	if value, ok := _c.mutation.SupportedTypes(); ok {
 		_spec.SetField(paymentproviderinstance.FieldSupportedTypes, field.TypeString, value)
 		_node.SupportedTypes = value
+	}
+	if value, ok := _c.mutation.FeeRate(); ok {
+		_spec.SetField(paymentproviderinstance.FieldFeeRate, field.TypeFloat64, value)
+		_node.FeeRate = &value
+	}
+	if value, ok := _c.mutation.MethodFeeRates(); ok {
+		_spec.SetField(paymentproviderinstance.FieldMethodFeeRates, field.TypeJSON, value)
+		_node.MethodFeeRates = value
 	}
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(paymentproviderinstance.FieldEnabled, field.TypeBool, value)
@@ -481,6 +516,42 @@ func (u *PaymentProviderInstanceUpsert) SetSupportedTypes(v string) *PaymentProv
 // UpdateSupportedTypes sets the "supported_types" field to the value that was provided on create.
 func (u *PaymentProviderInstanceUpsert) UpdateSupportedTypes() *PaymentProviderInstanceUpsert {
 	u.SetExcluded(paymentproviderinstance.FieldSupportedTypes)
+	return u
+}
+
+// SetFeeRate sets the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsert) SetFeeRate(v float64) *PaymentProviderInstanceUpsert {
+	u.Set(paymentproviderinstance.FieldFeeRate, v)
+	return u
+}
+
+// UpdateFeeRate sets the "fee_rate" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsert) UpdateFeeRate() *PaymentProviderInstanceUpsert {
+	u.SetExcluded(paymentproviderinstance.FieldFeeRate)
+	return u
+}
+
+// AddFeeRate adds v to the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsert) AddFeeRate(v float64) *PaymentProviderInstanceUpsert {
+	u.Add(paymentproviderinstance.FieldFeeRate, v)
+	return u
+}
+
+// ClearFeeRate clears the value of the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsert) ClearFeeRate() *PaymentProviderInstanceUpsert {
+	u.SetNull(paymentproviderinstance.FieldFeeRate)
+	return u
+}
+
+// SetMethodFeeRates sets the "method_fee_rates" field.
+func (u *PaymentProviderInstanceUpsert) SetMethodFeeRates(v map[string]float64) *PaymentProviderInstanceUpsert {
+	u.Set(paymentproviderinstance.FieldMethodFeeRates, v)
+	return u
+}
+
+// UpdateMethodFeeRates sets the "method_fee_rates" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsert) UpdateMethodFeeRates() *PaymentProviderInstanceUpsert {
+	u.SetExcluded(paymentproviderinstance.FieldMethodFeeRates)
 	return u
 }
 
@@ -672,6 +743,48 @@ func (u *PaymentProviderInstanceUpsertOne) SetSupportedTypes(v string) *PaymentP
 func (u *PaymentProviderInstanceUpsertOne) UpdateSupportedTypes() *PaymentProviderInstanceUpsertOne {
 	return u.Update(func(s *PaymentProviderInstanceUpsert) {
 		s.UpdateSupportedTypes()
+	})
+}
+
+// SetFeeRate sets the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertOne) SetFeeRate(v float64) *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetFeeRate(v)
+	})
+}
+
+// AddFeeRate adds v to the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertOne) AddFeeRate(v float64) *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.AddFeeRate(v)
+	})
+}
+
+// UpdateFeeRate sets the "fee_rate" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertOne) UpdateFeeRate() *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateFeeRate()
+	})
+}
+
+// ClearFeeRate clears the value of the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertOne) ClearFeeRate() *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.ClearFeeRate()
+	})
+}
+
+// SetMethodFeeRates sets the "method_fee_rates" field.
+func (u *PaymentProviderInstanceUpsertOne) SetMethodFeeRates(v map[string]float64) *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetMethodFeeRates(v)
+	})
+}
+
+// UpdateMethodFeeRates sets the "method_fee_rates" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertOne) UpdateMethodFeeRates() *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateMethodFeeRates()
 	})
 }
 
@@ -1044,6 +1157,48 @@ func (u *PaymentProviderInstanceUpsertBulk) SetSupportedTypes(v string) *Payment
 func (u *PaymentProviderInstanceUpsertBulk) UpdateSupportedTypes() *PaymentProviderInstanceUpsertBulk {
 	return u.Update(func(s *PaymentProviderInstanceUpsert) {
 		s.UpdateSupportedTypes()
+	})
+}
+
+// SetFeeRate sets the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertBulk) SetFeeRate(v float64) *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetFeeRate(v)
+	})
+}
+
+// AddFeeRate adds v to the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertBulk) AddFeeRate(v float64) *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.AddFeeRate(v)
+	})
+}
+
+// UpdateFeeRate sets the "fee_rate" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertBulk) UpdateFeeRate() *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateFeeRate()
+	})
+}
+
+// ClearFeeRate clears the value of the "fee_rate" field.
+func (u *PaymentProviderInstanceUpsertBulk) ClearFeeRate() *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.ClearFeeRate()
+	})
+}
+
+// SetMethodFeeRates sets the "method_fee_rates" field.
+func (u *PaymentProviderInstanceUpsertBulk) SetMethodFeeRates(v map[string]float64) *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetMethodFeeRates(v)
+	})
+}
+
+// UpdateMethodFeeRates sets the "method_fee_rates" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertBulk) UpdateMethodFeeRates() *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateMethodFeeRates()
 	})
 }
 

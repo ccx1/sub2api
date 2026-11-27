@@ -5,6 +5,7 @@ import BulkEditAccountModal from '../BulkEditAccountModal.vue'
 import ModelWhitelistSelector from '../ModelWhitelistSelector.vue'
 import CodexTicketProxySettings from '../CodexTicketProxySettings.vue'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
+import OpenAIUploadTimeoutSettings from '../OpenAIUploadTimeoutSettings.vue'
 vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
 vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
 import { adminAPI } from '@/api/admin'
@@ -97,6 +98,207 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
 }
 
 describe('BulkEditAccountModal', () => {
+  it.each(['selected', 'filtered'])('changes only participating adopted settings for %s targets', async mode => {
+    vi.mocked(adminAPI.accounts.checkMixedChannelRisk).mockResolvedValue({has_risk:false} as any)
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockResolvedValue({success:2,failed:0} as any)
+    const wrapper = mountModal({selectedPlatforms:['anthropic'],selectedTypes:['apikey'],target:{mode,filters:{platform:'anthropic'}}})
+    expect(wrapper.find('[data-testid="request-cache-ttl"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="bulk-adopted-options"]').setValue(true)
+    await wrapper.get('[data-testid="request-cache-ttl"]').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as {extra:Record<string,unknown>}
+    expect(adminAPI.accounts.bulkUpdate,JSON.stringify(showError.mock.calls)).toHaveBeenCalled()
+    expect(payload().extra).toEqual({cache_ttl_billing_from_request:true})
+    await wrapper.get('[data-testid="request-cache-ttl"]').setValue(false)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({cache_ttl_billing_from_request:false})
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('applies identity headers only to complete API-key %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'], target: { mode, filters: { platform: 'openai' } } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0]
+    await wrapper.get('#bulk-edit-header-override-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-header-override-body > button').trigger('click')
+    await wrapper.get('[data-testid="header-override-variable-user_id"]').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()?.credentials).toEqual({ header_override_enabled: true, header_overrides: { 'x-gateway-user-id': '{{user_id}}' } })
+    await wrapper.get('#bulk-edit-header-override-body > button').trigger('click')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()?.credentials).toEqual({ header_override_enabled: false, header_overrides: {} })
+    await wrapper.get('#bulk-edit-header-override-enabled').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()?.credentials ?? {}).not.toHaveProperty('header_overrides')
+    wrapper.unmount()
+  })
+
+  it.each([{ selectedTypes: ['oauth'] }, { selectedTypes: ['apikey', 'oauth'] }])('rejects identity templates for full Grok targets containing $selectedTypes', async ({ selectedTypes }) => {
+    const wrapper = mountModal({ selectedPlatforms: ['grok'], selectedTypes: ['apikey'],
+      target: { mode: 'selected', selectedPlatforms: ['grok'], selectedTypes } })
+    await wrapper.get('#bulk-edit-header-override-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-header-override-body > button').trigger('click')
+    expect(wrapper.find('[data-testid="header-override-variables"]').exists()).toBe(false)
+    const add = wrapper.findAll('button').find(button => button.text() === 'admin.accounts.headerOverride.addRow')!
+    await add.trigger('click')
+    await wrapper.get('input[placeholder="admin.accounts.headerOverride.namePlaceholder"]').setValue('x-user')
+    await wrapper.get('[data-testid="header-override-value"]').setValue('{{user_id}}')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('admin.accounts.headerOverride.variableNotAllowed')
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('patches group sync only when configured for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'], target: { mode, filters: { platform: 'openai' }, selectedUpstreamGroupSyncEligible: true } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0]
+    await wrapper.get('[data-testid="bulk-group-sync-configured"]').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()).toMatchObject({ upstream_billing_group_sync_enabled: true, upstream_billing_probe_enabled: true })
+    await wrapper.get('[data-testid="bulk-group-sync-mode"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()).toMatchObject({ upstream_billing_group_sync_enabled: false })
+    expect(payload()).not.toHaveProperty('upstream_billing_probe_enabled')
+    await wrapper.get('[data-testid="bulk-group-sync-configured"]').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload()).not.toHaveProperty('upstream_billing_group_sync_enabled')
+    wrapper.unmount()
+  })
+
+  it('keeps explicit probe disable dominant over group sync and hides it for OAuth targets', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'], target: { mode: 'selected', selectedUpstreamGroupSyncEligible: true } })
+    await wrapper.get('[data-testid="bulk-group-sync-configured"]').setValue(true)
+    await wrapper.get('#bulk-edit-upstream-billing-auto-probe-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-upstream-billing-auto-probe-select"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[1]).toMatchObject({ upstream_billing_probe_enabled: false, upstream_billing_group_sync_enabled: false })
+    wrapper.unmount()
+    const oauth = mountModal({ selectedPlatforms: ['grok'], selectedTypes: ['oauth'] })
+    expect(oauth.find('[data-testid="bulk-group-sync-configured"]').exists()).toBe(false)
+    oauth.unmount()
+  })
+  it.each([undefined, false])('hides group sync without verified complete target eligibility (%s)', eligible => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'],
+      target: { mode: 'selected', selectedUpstreamGroupSyncEligible: eligible } })
+    expect(wrapper.find('[data-testid="bulk-group-sync-configured"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('patches native OpenAI RPM for complete %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode, filters: { platform: 'openai' }, selectedOpenAIRPMEligible: true } })
+    await wrapper.get('[data-testid="openai-rpm-limit"]').setValue('0')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0]
+    expect(payload).toMatchObject({ extra: { base_rpm: 0 } })
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('patches only selected Qwen cache fields for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['qwen'], selectedTypes: ['apikey'], target: { mode, filters: { platform: 'qwen' } } })
+    await wrapper.get('[data-testid="qwen-session-cache"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { credentials: Record<string, unknown> }
+    expect(payload.credentials).toEqual({ qwen_session_cache_enabled: false })
+    expect(payload.credentials).not.toHaveProperty('qwen_strict_session_affinity')
+    wrapper.unmount()
+  })
+  it('hides Qwen switches for mixed and unsupported target sets', () => {
+    for (const props of [{ selectedPlatforms: ['qwen', 'openai'] }, { selectedPlatforms: ['qwen'], selectedTypes: ['oauth'] }]) {
+      const wrapper = mountModal(props)
+      expect(wrapper.find('[data-testid="qwen-cache-settings"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+  it.each(['selected', 'filtered'])('submits search and cache patches independently for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['gemini'], selectedTypes: ['apikey'], target: { mode, filters: { platform: 'gemini' } } })
+    expect(wrapper.find('[data-testid="gateway-search-mode"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="gateway-cache-mode"]').setValue('enabled')
+    await wrapper.get('[data-testid="gateway-cache-ttl"]').setValue('7200')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { credentials: Record<string, unknown>; extra?: Record<string, unknown> }
+    expect(payload().credentials).toEqual({ explicit_cache_upstream: true, explicit_cache_upstream_max_ttl_seconds: 7200 })
+    expect(payload().extra).toBeUndefined()
+    await wrapper.get('[data-testid="gateway-cache-mode"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().credentials).toEqual({ explicit_cache_upstream: false, explicit_cache_upstream_max_ttl_seconds: null })
+    wrapper.unmount()
+  })
+  it('offers search emulation only to compatible API key targets', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('[data-testid="gateway-search-mode"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[1]).toMatchObject({ extra: { web_search_emulation: 'disabled' } })
+    wrapper.unmount()
+    const oauth = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
+    expect(oauth.find('[data-testid="gateway-search-mode"]').exists()).toBe(false)
+    oauth.unmount()
+  })
+  it.each(['selected', 'filtered'])('applies only checked Vertex quota fields for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['gemini'], selectedTypes: ['service_account'], target: { mode, filters: { platform: 'gemini' } } })
+    await wrapper.get('[data-testid="bulk-quota-participate"]').setValue(true)
+    await wrapper.get('[data-testid="quota-select-quota_daily_limit"]').setValue(true)
+    await wrapper.get('[data-testid="quota-value-quota_daily_limit"]').setValue('12')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra?: Record<string, unknown> }
+    expect(payload().extra).toEqual({ quota_daily_limit: 12 })
+    await wrapper.get('[data-testid="quota-value-quota_daily_limit"]').setValue('0')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ quota_daily_limit: 0 })
+    await wrapper.get('[data-testid="quota-select-quota_daily_limit"]').setValue(false)
+    await wrapper.get('[data-testid="quota-select-quota_notify_daily_enabled"]').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ quota_notify_daily_enabled: false })
+    wrapper.unmount()
+  })
+
+  it('hides quota patch for mixed or unsupported account types', () => {
+    const wrapper = mountModal({ selectedTypes: ['service_account', 'oauth'] })
+    expect(wrapper.find('[data-testid="bulk-quota-participate"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('patches the Anthropic identity switch independently for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['anthropic'], selectedTypes: ['apikey'], target: { mode, filters: { platform: 'anthropic' } } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra?: Record<string, unknown> }
+    await wrapper.get('[data-testid="bulk-strip-identity-participate"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-strip-identity-enabled"]').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ anthropic_strip_claude_code_identity: true })
+    await wrapper.get('[data-testid="bulk-strip-identity-enabled"]').setValue(false)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ anthropic_strip_claude_code_identity: false })
+    await wrapper.get('[data-testid="bulk-strip-identity-participate"]').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toBeUndefined()
+    wrapper.unmount()
+  })
+  it('keeps the frozen target IDs when the live selection changes', async () => {
+    const wrapper = mountModal({ accountIds: [1, 2], target: { mode: 'selected', accountIds: [1] } })
+    await wrapper.setProps({ accountIds: [1, 2, 3] })
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[0]).toEqual([1])
+    wrapper.unmount()
+  })
+  it.each(['selected', 'filtered'])('only switches SIWC and upload limits when participating for %s targets', async mode => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode, selectedPrismEligible: true, filters: { platform: 'openai' }, previewCount: 25 } })
+    const payload = () => vi.mocked(adminAPI.accounts.bulkUpdate).mock.lastCall?.[mode === 'selected' ? 1 : 0] as { extra?: Record<string, unknown> }
+    await wrapper.get('[data-testid="bulk-siwc-participate"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-siwc-enabled"]').setValue(true)
+    await wrapper.get('[data-testid="bulk-upload-timeout-enabled"]').setValue(true)
+    wrapper.getComponent(OpenAIUploadTimeoutSettings).vm.$emit('update:modelValue', 90)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ openai_siwc: true, openai_upload_timeout_seconds: 90 })
+    await wrapper.get('[data-testid="bulk-siwc-enabled"]').setValue(false)
+    wrapper.getComponent(OpenAIUploadTimeoutSettings).vm.$emit('update:modelValue', null)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toEqual({ openai_siwc: false, openai_upload_timeout_seconds: null })
+    await wrapper.get('[data-testid="bulk-siwc-participate"]').setValue(false)
+    await wrapper.get('[data-testid="bulk-upload-timeout-enabled"]').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(payload().extra).toBeUndefined()
+    await wrapper.setProps({ target: { mode, selectedPrismEligible: false } })
+    expect(wrapper.find('[data-testid="bulk-siwc-participate"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
   it.each(['selected', 'filtered'])('applies VM policy independently for %s targets and clears local execution', async mode => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'], target: { mode, filters: { platform: 'openai' }, previewCount: 2 } })
     await wrapper.get('[data-testid="bulk-execution-enabled"]').setValue(true)
@@ -953,10 +1155,10 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('OpenAI 账号批量编辑可开启自动透传', async () => {
+  it.each(['oauth', 'apikey'])('OpenAI %s 仅开启自动透传时保留原有模型筛选设置', async (type) => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
-      selectedTypes: ['oauth']
+      selectedTypes: [type]
     })
 
     await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
@@ -1170,6 +1372,53 @@ describe('BulkEditAccountModal', () => {
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       extra: { openai_long_context_billing_enabled: false }
     })
+  })
+
+  it('生图尺寸档位独立启用，全选时提交空列表表示不限', async () => {
+    const restricted = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth', 'apikey']
+    })
+    await restricted.get('#bulk-edit-openai-image-size-tiers-enabled').setValue(true)
+    await restricted.get('[data-testid="bulk-edit-openai-image-size-tier-4K"]').setValue(false)
+    await restricted.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: { openai_image_size_tiers: ['1K', '2K'] }
+    })
+    restricted.unmount()
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    const unrestricted = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    await unrestricted.get('#bulk-edit-openai-image-size-tiers-enabled').setValue(true)
+    await unrestricted.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_image_size_tiers: [] }
+    })
+    unrestricted.unmount()
+
+    const mixed = mountModal({
+      selectedPlatforms: ['openai', 'anthropic'],
+      selectedTypes: ['apikey']
+    })
+    expect(mixed.find('#bulk-edit-openai-image-size-tiers-enabled').exists()).toBe(false)
+  })
+
+  it('only submits cooldown rules when the bulk field participates', async () => {
+    const wrapper = mountModal({selectedPlatforms: ['openai'], selectedTypes: ['oauth']})
+    await wrapper.get('[data-testid="bulk-error-rules-participate"]').setValue(true)
+    await wrapper.get('[data-testid="temp-rules-enabled"]').setValue(true)
+    const add = wrapper.findAll('button').find(button => button.text() === 'admin.accounts.errorRules.add')
+    expect(add).toBeDefined(); await add!.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent'); await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1,2], {credentials: {temp_unschedulable_enabled: true, temp_unschedulable_rules: [{error_code:503,keywords:['overloaded'],duration_minutes:5,description:'',scope:'model'}]}})
+    wrapper.unmount()
   })
 
   it('端点能力默认值提交 null，表示恢复两个默认端点', async () => {
@@ -1536,10 +1785,10 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('OpenAI 账号批量编辑可关闭自动透传', async () => {
+  it.each(['oauth', 'apikey'])('OpenAI %s 仅关闭自动透传时保留原有模型筛选设置', async (type) => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
-      selectedTypes: ['apikey']
+      selectedTypes: [type]
     })
 
     await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
@@ -1555,7 +1804,7 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('开启 OpenAI 自动透传时不再同时提交模型限制', async () => {
+  it('明确关闭模型筛选并开启 OpenAI 自动透传时不再同时提交模型限制', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
       selectedTypes: ['oauth']
@@ -1563,6 +1812,7 @@ describe('BulkEditAccountModal', () => {
 
     await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
     await wrapper.get('#bulk-edit-openai-passthrough-toggle').trigger('click')
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
     await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
@@ -1570,10 +1820,145 @@ describe('BulkEditAccountModal', () => {
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledTimes(1)
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       extra: {
-        openai_passthrough: true
+        openai_passthrough: true,
+        openai_passthrough_model_filter: false
       }
     })
     expect(wrapper.text()).toContain('admin.accounts.openai.modelRestrictionDisabledByPassthrough')
+  })
+
+  it('can bulk-enable passthrough model filtering and submit an explicit whitelist', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-openai-passthrough-toggle').trigger('click')
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    wrapper.findComponent({ name: 'ModelWhitelistSelector' }).vm.$emit('update:modelValue', ['qwen3.8-max'])
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_passthrough: true, openai_passthrough_model_filter: true },
+      credentials: { model_mapping: { 'qwen3.8-max': 'qwen3.8-max' } }
+    })
+  })
+
+  it.each([
+    ['oauth', true],
+    ['oauth', false],
+    ['apikey', true],
+    ['apikey', false]
+  ])('can set model filtering to %s/%s without changing passthrough', async (type, enabled) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: [type] })
+    const filter = wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]')
+    expect(filter.attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await filter.setValue(enabled)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledTimes(1)
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_passthrough_model_filter: enabled }
+    })
+  })
+
+  it('can update a whitelist while preserving existing passthrough model filtering', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
+    await wrapper.get('#bulk-edit-openai-passthrough-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-openai-passthrough-toggle').trigger('click')
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    wrapper.findComponent(ModelWhitelistSelector).vm.$emit('update:modelValue', ['qwen3.8-max'])
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_passthrough: true },
+      credentials: { model_mapping: { 'qwen3.8-max': 'qwen3.8-max' } }
+    })
+    expect(wrapper.text()).not.toContain('admin.accounts.openai.modelRestrictionDisabledByPassthrough')
+  })
+
+  it('can independently disable model filtering for filtered results', async () => {
+    const wrapper = mountModal({
+      accountIds: [],
+      target: {
+        mode: 'filtered',
+        filters: { platform: 'openai', status: 'active' },
+        previewCount: 12,
+        selectedPlatforms: ['openai'],
+        selectedTypes: ['oauth', 'apikey']
+      }
+    })
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { platform: 'openai', status: 'active' },
+      extra: { openai_passthrough_model_filter: false }
+    })
+  })
+
+  it('omits model filtering after its modification checkbox is cleared', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { status: 'active' })
+  })
+
+  it('resets model filtering and its modification checkbox when reopened', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect((wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]').element as HTMLInputElement).checked).toBe(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { status: 'active' })
+  })
+
+  it('omits model filtering when the target changes to mixed platforms', async () => {
+    const wrapper = mountModal({
+      accountIds: [],
+      target: {
+        mode: 'filtered',
+        filters: { platform: 'openai' },
+        previewCount: 12,
+        selectedPlatforms: ['openai'],
+        selectedTypes: ['apikey']
+      }
+    })
+    await wrapper.get('#bulk-edit-openai-passthrough-model-filter-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-openai-passthrough-model-filter"]').setValue(true)
+    await wrapper.setProps({
+      target: {
+        mode: 'filtered',
+        filters: { status: 'active' },
+        previewCount: 20,
+        selectedPlatforms: ['openai', 'anthropic'],
+        selectedTypes: ['apikey']
+      }
+    })
+    expect(wrapper.find('#bulk-edit-openai-passthrough-model-filter-enabled').exists()).toBe(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: { status: 'active' },
+      status: 'active'
+    })
   })
 
   it('filtered-results 模式下应提交 filters 而不是 account_ids', async () => {

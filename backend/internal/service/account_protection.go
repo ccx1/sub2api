@@ -188,6 +188,16 @@ func BoundAccountProtectionConcurrency(a *Account) {
 
 func ValidateAccountProtectionConfiguration(a *Account) error {
 	if a != nil {
+		if err := validateAnthropicStripIdentityExtra(a.Platform, a.Type, a.Extra); err != nil {
+			return err
+		}
+	}
+	if a != nil {
+		if err := ValidateOpenAIUploadTimeoutExtra(a.Platform, a.Extra); err != nil {
+			return err
+		}
+	}
+	if a != nil {
 		if err := ValidateOpenAIRequestTimezoneExtra(a.Platform, a.Extra); err != nil {
 			return err
 		}

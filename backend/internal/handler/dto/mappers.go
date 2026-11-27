@@ -92,6 +92,10 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		Status:             k.Status,
 		IPWhitelist:        k.IPWhitelist,
 		IPBlacklist:        k.IPBlacklist,
+		ModelMapping:       k.ModelMapping,
+		ReasoningEffort:    k.ReasoningEffort,
+		AllowLongContext:   k.AllowLongContext,
+		ContextTokenLimit:  k.ContextTokenLimit,
 		LastUsedAt:         k.LastUsedAt,
 		LastUsedIP:         k.LastUsedIP,
 		Quota:              k.Quota,
@@ -150,26 +154,29 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 		return nil
 	}
 	out := &AdminGroup{
-		Group:                       groupFromServiceBase(g),
-		ForceOpenAIFast:             g.ForceOpenAIFast,
-		FreeOpenAIFast:              g.FreeOpenAIFast,
-		StreamOnly:                  g.StreamOnly,
-		ProfitControlEnabled:        g.ProfitControlEnabled,
-		ProfitMinMargin:             g.ProfitMinMargin,
-		ProfitSafetyBuffer:          g.ProfitSafetyBuffer,
-		ModelPricing:                g.ModelPricing,
-		ModelRouting:                g.ModelRouting,
-		ModelRoutingEnabled:         g.ModelRoutingEnabled,
-		MCPXMLInject:                g.MCPXMLInject,
-		DefaultMappedModel:          g.DefaultMappedModel,
-		MessagesDispatchModelConfig: g.MessagesDispatchModelConfig,
-		ModelAllowlist:              g.ModelAllowlist,
-		CodexModelsManifestConfig:   g.CodexModelsManifestConfig,
-		SupportedModelScopes:        g.SupportedModelScopes,
-		AccountCount:                g.AccountCount,
-		ActiveAccountCount:          g.ActiveAccountCount,
-		RateLimitedAccountCount:     g.RateLimitedAccountCount,
-		SortOrder:                   g.SortOrder,
+		Group:                          groupFromServiceBase(g),
+		ForceOpenAIFast:                g.ForceOpenAIFast,
+		ForceOpenAIUltrafast:           g.ForceOpenAIUltrafast,
+		FreeOpenAIFast:                 g.FreeOpenAIFast,
+		FreeOpenAIUltrafast:            g.FreeOpenAIUltrafast,
+		BillOpenAIHeaderTimeoutRetries: g.BillOpenAIHeaderTimeoutRetries,
+		StreamOnly:                     g.StreamOnly,
+		ProfitControlEnabled:           g.ProfitControlEnabled,
+		ProfitMinMargin:                g.ProfitMinMargin,
+		ProfitSafetyBuffer:             g.ProfitSafetyBuffer,
+		ModelPricing:                   g.ModelPricing,
+		ModelRouting:                   g.ModelRouting,
+		ModelRoutingEnabled:            g.ModelRoutingEnabled,
+		MCPXMLInject:                   g.MCPXMLInject,
+		DefaultMappedModel:             g.DefaultMappedModel,
+		MessagesDispatchModelConfig:    g.MessagesDispatchModelConfig,
+		ModelAllowlist:                 g.ModelAllowlist,
+		CodexModelsManifestConfig:      g.CodexModelsManifestConfig,
+		SupportedModelScopes:           g.SupportedModelScopes,
+		AccountCount:                   g.AccountCount,
+		ActiveAccountCount:             g.ActiveAccountCount,
+		RateLimitedAccountCount:        g.RateLimitedAccountCount,
+		SortOrder:                      g.SortOrder,
 	}
 	if len(g.AccountGroups) > 0 {
 		out.AccountGroups = make([]AccountGroup, 0, len(g.AccountGroups))
@@ -189,6 +196,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		ID:                              g.ID,
 		Name:                            g.Name,
 		Description:                     g.Description,
+		I18n:                            g.I18n,
 		Platform:                        g.Platform,
 		RateMultiplier:                  g.RateMultiplier,
 		IsExclusive:                     g.IsExclusive,
@@ -202,6 +210,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		LongContextPricingEnabled:       g.LongContextPricingEnabled,
 		AllowImageGeneration:            g.AllowImageGeneration,
 		AllowBatchImageGeneration:       g.AllowBatchImageGeneration,
+		ImageCountBilling:               g.ImageCountBilling,
 		ImageRateIndependent:            g.ImageRateIndependent,
 		ImageRateMultiplier:             g.ImageRateMultiplier,
 		BatchImageDiscountMultiplier:    g.BatchImageDiscountMultiplier,
@@ -297,6 +306,10 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		ParentAccountID:         a.ParentAccountID,
 		QuotaDimension:          a.QuotaDimension,
 	}
+	if a.IsOpenAIOAuthLike() && !a.IsShadow() {
+		enabled := service.OpenAICodexTicketAccountEnabled(a)
+		out.CodexTicketEnabled = &enabled
+	}
 
 	// 提取 5h 窗口费用控制和会话数量控制配置（仅 Anthropic OAuth/SetupToken 账号有效）
 	if a.IsAnthropicOAuthOrSetupToken() {
@@ -355,7 +368,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	}
 
 	// 提取账号配额限制（apikey / bedrock 类型有效）
-	if a.IsAPIKeyOrBedrock() {
+	if a.SupportsAccountQuota() {
 		if limit := a.GetQuotaLimit(); limit > 0 {
 			out.QuotaLimit = &limit
 			used := a.GetQuotaUsed()
@@ -742,11 +755,14 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		CacheReadTokens:           l.CacheReadTokens,
 		CacheCreation5mTokens:     l.CacheCreation5mTokens,
 		CacheCreation1hTokens:     l.CacheCreation1hTokens,
+		CacheCreation30mTokens:    l.CacheCreation30mTokens,
+		CacheCreation12hTokens:    l.CacheCreation12hTokens,
 		InputCost:                 l.InputCost,
 		OutputCost:                l.OutputCost,
 		CacheCreationCost:         l.CacheCreationCost,
 		CacheReadCost:             l.CacheReadCost,
 		TotalCost:                 l.TotalCost,
+		CustomerCostDetails:       l.CustomerCostDetails,
 		ActualCost:                l.ActualCost,
 		RateMultiplier:            l.RateMultiplier,
 		LongContextBillingApplied: l.LongContextBillingApplied,

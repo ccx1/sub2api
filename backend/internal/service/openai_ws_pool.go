@@ -103,20 +103,23 @@ type openAIWSAcquireRequest struct {
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
-	anchorScope         string
-	codexTicket         openAICodexTicketWSIdentity
-	cookieMode          string
-	proxyIdentity       [32]byte
-	tlsProfile          string
-	betaFeatures        string
-	codexInstallationID string
-	sessionIDHyphen     string
-	sessionIDUnderscore string
-	threadID            string
-	clientRequestID     string
-	codexWindowID       string
-	strictRoute         string
-	strictRoutingHint   string
+	anchorScope   string
+	codexTicket   openAICodexTicketWSIdentity
+	cookieMode    string
+	proxyIdentity [32]byte
+	tlsProfile    string
+	// 会话握手身份独立于指纹开关，防止跨会话复用上游绑定的连接。
+	apiKeySessionHeaders [6]string
+	betaFeatures         string
+	codexInstallationID  string
+	sessionIDHyphen      string
+	sessionIDUnderscore  string
+	threadID             string
+	clientRequestID      string
+	codexWindowID        string
+	strictRoute          string
+	strictRoutingHint    string
+	reportedIdentity     string
 }
 
 type openAIWSConnLease struct {
@@ -305,8 +308,9 @@ func (l *openAIWSConnLease) Release() {
 }
 
 type openAIWSConn struct {
-	id string
-	ws openAIWSClientConn
+	agentRecoveryHeaders http.Header
+	id                   string
+	ws                   openAIWSClientConn
 
 	handshakeHeaders       http.Header
 	turnBinding            *openAIWSTurnBinding
@@ -323,6 +327,9 @@ type openAIWSConn struct {
 
 	readMu  sync.Mutex
 	writeMu sync.Mutex
+	// The subscription backend fixes hosted-search support on the first create.
+	responseCreateSent bool // guarded by writeMu
+	initialWebSearch   bool // guarded by writeMu
 
 	// readerLoopResults 非 nil 表示池为该连接常驻了读循环：coder/websocket 只在
 	// 阻塞读期间应答上游 ping，空闲连接没有读循环会被上游按保活超时关闭。
@@ -644,6 +651,9 @@ func (c *openAIWSConn) writeJSON(value any, writeCtx context.Context) error {
 	}
 	if err := c.ws.WriteJSON(writeCtx, value); err != nil {
 		return err
+	}
+	if !c.responseCreateSent {
+		c.recordInitialWebSearch(value)
 	}
 	c.touch()
 	return nil
@@ -2377,6 +2387,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 		cpsState = req.CPSResponseState(handshakeHeaders)
 	}
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders, cpsState)
+	pooledConn.agentRecoveryHeaders = cloneHeader(headers)
 	accountID := req.Account.ID
 	evict := func() { p.evictConn(accountID, id) }
 	pooledConn.onPeerClosed.Store(&evict)
@@ -2632,7 +2643,13 @@ func normalizeOpenAIWSBetaFeatures(headers http.Header) string {
 
 func normalizeOpenAIWSHandshakeCompatibility(account *Account, headers http.Header) openAIWSHandshakeCompatibilityKey {
 	key := openAIWSHandshakeCompatibilityKey{
-		betaFeatures: normalizeOpenAIWSBetaFeatures(headers),
+		betaFeatures:     normalizeOpenAIWSBetaFeatures(headers),
+		reportedIdentity: account.headerOverrideReportedIdentity(headers),
+	}
+	if account != nil && account.Type == AccountTypeAPIKey {
+		for i, name := range [...]string{"session-id", "session_id", "thread-id", "thread_id", "conversation_id", "conversation-id"} {
+			key.apiKeySessionHeaders[i] = normalizeOpenAIWSStableIdentityHeader(headers, name)
+		}
 	}
 	mode := activeCodexFingerprintMode(account)
 	if mode == codexFingerprintOff {

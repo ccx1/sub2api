@@ -6,6 +6,25 @@
     @close="handleClose"
   >
     <form id="bulk-edit-account-form" class="space-y-5" @submit.prevent="() => handleSubmit()">
+      <section v-if="targetSelectedPlatforms.length === 1 && targetSelectedTypes.length === 1" class="space-y-2">
+        <label class="text-sm"><input v-model="participateAdoptedOptions" type="checkbox" data-testid="bulk-adopted-options" /> {{ t('common.edit') }} {{ t('ranxiManagement.domesticProbe') }} / {{ t('ranxiManagement.clientTTL') }} / Videos</label>
+        <AccountAdoptedOptions v-if="participateAdoptedOptions" v-model="adoptedOptions" :platform="targetSelectedPlatforms[0]" :type="targetSelectedTypes[0]" :disabled="submitting" />
+      </section>
+      <BatchWhitelistSync :account-ids="targetAccountIds" :disabled="submitting" />
+      <AccountGatewayOptionsFields
+        v-if="gatewaySearchEligible || gatewayCacheEligible" v-model="gatewayOptions"
+        :allow-search="gatewaySearchEligible" :allow-cache="gatewayCacheEligible" :disabled="submitting"
+      />
+      <QwenCacheSettings v-if="qwenCacheEligible" v-model="qwenCacheOptions" allow-preserve :disabled="submitting" />
+      <OpenAIRPMSettings v-if="target?.selectedOpenAIRPMEligible" v-model="openAIRPMLimit" :disabled="submitting" />
+      <section class="space-y-3">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableErrorRules" type="checkbox" :disabled="submitting" data-testid="bulk-error-rules-participate" />{{ t('admin.accounts.errorRules.bulk') }}</label>
+        <TempUnschedRulesFields v-if="enableErrorRules" v-model="errorRules" :disabled="submitting" />
+      </section>
+      <section v-if="allQuotaEligible" class="space-y-3">
+        <label class="input-label flex items-center gap-2"><input v-model="enableQuota" type="checkbox" data-testid="bulk-quota-participate" />{{ t('admin.accounts.quotaPatch.bulkTitle') }}</label>
+        <AccountQuotaPatchFields v-if="enableQuota" v-model="quotaPatch" :disabled="submitting" />
+      </section>
       <div class="space-y-3">
         <label class="flex items-center gap-2 text-sm"><input v-model="enableExecution" type="checkbox" :disabled="submitting" data-testid="bulk-execution-enabled" />{{ t('vm2api.applyBulk') }}</label>
         <AccountExecutionSettings v-if="enableExecution" v-model="execution" :disabled="submitting" />
@@ -21,7 +40,7 @@
               d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
             />
           </svg>
-          {{ t('admin.accounts.bulkEdit.selectionInfo', { count: targetMode === 'filtered' ? targetPreviewCount : accountIds.length }) }}
+          {{ t('admin.accounts.bulkEdit.selectionInfo', { count: targetMode === 'filtered' ? targetPreviewCount : targetAccountIds.length }) }}
         </p>
       </div>
 
@@ -37,10 +56,17 @@
 
       <!-- Excel / BPS protocol (ChatGPT OAuth only) -->
       <div v-if="allOpenAIPassthroughCapable" class="space-y-2">
+          <label class="flex items-center gap-2 text-sm"><input v-model="enableUploadTimeout" type="checkbox" data-testid="bulk-upload-timeout-enabled" />{{ t('openaiHTTPBudget.title') }}</label>
+          <OpenAIUploadTimeoutSettings v-if="enableUploadTimeout" v-model="uploadTimeout" />
         <label class="flex items-center gap-2 text-sm"><input v-model="enableRequestTimezone" type="checkbox" data-testid="bulk-request-timezone-enabled" />{{ t('admin.accounts.requestTimezone') }}</label>
         <input v-if="enableRequestTimezone" v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="bulk-request-timezone" />
         <p class="input-hint">{{ t('admin.accounts.requestTimezoneBulkHint') }}</p>
         <p v-if="allOpenAIOAuthOnly" class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
+      </div>
+      <div v-if="allPrismEligible" class="space-y-2">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableSIWC" type="checkbox" data-testid="bulk-siwc-participate" />{{ t('siwc.bulkTitle') }}</label>
+        <label v-if="enableSIWC" class="flex items-center gap-2 text-sm"><input v-model="siwcEnabled" type="checkbox" data-testid="bulk-siwc-enabled" />{{ t('siwc.siwc') }}</label>
+        <p v-if="enableSIWC" class="input-hint">{{ t('siwc.bulkHint') }}</p>
       </div>
       <div v-if="allPrismEligible" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="flex items-center gap-2 text-sm">
@@ -212,6 +238,51 @@
         </div>
       </div>
 
+      <!-- OpenAI passthrough model filtering -->
+      <div
+        v-if="allOpenAIPassthroughCapable"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="mb-3 flex items-center justify-between">
+          <div class="flex-1 pr-4">
+            <label
+              id="bulk-edit-openai-passthrough-model-filter-label"
+              class="input-label mb-0"
+              for="bulk-edit-openai-passthrough-model-filter-enabled"
+            >
+              {{ t('admin.accounts.openai.passthroughModelFilter') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.passthroughModelFilterDesc') }}
+            </p>
+          </div>
+          <input
+            v-model="enableOpenAIPassthroughModelFilter"
+            id="bulk-edit-openai-passthrough-model-filter-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-passthrough-model-filter-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-passthrough-model-filter-body"
+          :class="!enableOpenAIPassthroughModelFilter && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-openai-passthrough-model-filter-label"
+        >
+          <label class="flex items-center gap-2 text-sm">
+            <input
+              v-model="openaiPassthroughModelFilterEnabled"
+              type="checkbox"
+              data-testid="bulk-openai-passthrough-model-filter"
+              :disabled="!enableOpenAIPassthroughModelFilter"
+              class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            {{ t('common.enabled') }}
+          </label>
+        </div>
+      </div>
+
       <div v-if="allOpenAICPSEligible" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
           <div class="flex-1 pr-4">
@@ -359,6 +430,43 @@
         >
           {{ t('admin.accounts.bulkEdit.longContextShadowHint') }}
         </p>
+      </div>
+
+      <!-- OpenAI images: size tier routing -->
+      <div
+        v-if="allOpenAIPassthroughCapable"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <label
+            id="bulk-edit-openai-image-size-tiers-label"
+            class="input-label mb-0"
+            for="bulk-edit-openai-image-size-tiers-enabled"
+          >
+            {{ t('admin.accounts.openai.imageSizeTiers') }}
+          </label>
+          <input
+            v-model="enableOpenAIImageSizeTiers"
+            id="bulk-edit-openai-image-size-tiers-enabled"
+            data-testid="bulk-edit-openai-image-size-tiers-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-image-size-tiers-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-image-size-tiers-body"
+          :class="!enableOpenAIImageSizeTiers && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-openai-image-size-tiers-label"
+        >
+          <OpenAIImageSizeTiersField
+            v-model="openAIImageSizeTiers"
+            :disabled="!enableOpenAIImageSizeTiers"
+            hide-label
+            test-id-prefix="bulk-edit-openai-image-size-tier"
+          />
+        </div>
       </div>
 
       <!-- Base URL (API Key only) -->
@@ -729,6 +837,11 @@
         </div>
       </div>
 
+      <div v-if="allAnthropicAPIKey" class="space-y-2">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableAnthropicStripIdentity" type="checkbox" data-testid="bulk-strip-identity-participate" />{{ t('admin.accounts.anthropic.stripClaudeCodeIdentity') }}</label>
+        <label v-if="enableAnthropicStripIdentity" class="flex items-center gap-2 text-sm"><input v-model="anthropicStripIdentity" type="checkbox" data-testid="bulk-strip-identity-enabled" />{{ t('admin.accounts.anthropic.stripClaudeCodeIdentity') }}</label>
+        <p class="input-hint">{{ t('admin.accounts.anthropic.stripClaudeCodeIdentityDesc') }}</p>
+      </div>
       <!-- Intercept warmup requests (Anthropic only) -->
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="flex items-center justify-between">
@@ -825,6 +938,7 @@
 
             <HeaderOverrideEditor
               :rows="headerOverrideRows"
+              :allow-variables="headerOverrideAllowVariables"
               @update:rows="headerOverrideRows = $event"
             />
           </div>
@@ -1274,6 +1388,19 @@
       </div>
 
       <!-- OpenAI API Key endpoint capabilities -->
+      <div v-if="allUpstreamGroupSyncCapable" class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="enableUpstreamGroupSync" type="checkbox" data-testid="bulk-group-sync-configured" />
+          {{ t('admin.accounts.upstreamBilling.autoSyncGroup') }}
+        </label>
+        <p class="input-hint">{{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}</p>
+        <Select v-if="enableUpstreamGroupSync" v-model="upstreamGroupSyncMode"
+          :options="upstreamBillingAutoProbeOptions" data-testid="bulk-group-sync-mode"
+          :disabled="enableUpstreamBillingAutoProbe && upstreamBillingAutoProbeMode === 'disabled'"
+          :aria-label="t('admin.accounts.upstreamBilling.autoSyncGroup')" />
+      </div>
+
+      <!-- OpenAI API Key endpoint capabilities -->
       <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between gap-4">
           <div class="flex-1">
@@ -1715,10 +1842,23 @@
 </template>
 
 <script setup lang="ts">
+import TempUnschedRulesFields from '@/components/account/TempUnschedRulesFields.vue'
+import QwenCacheSettings from './QwenCacheSettings.vue'
+import OpenAIRPMSettings from './OpenAIRPMSettings.vue'
+import { validOpenAIRPM } from '@/utils/openaiRPM'
+import { applyQwenCacheSettings, type QwenCacheOptions } from './qwenCacheSettings'
+import type { TempUnschedulableRule } from '@/types'
 import AccountExecutionSettings from './AccountExecutionSettings.vue'
+import OpenAIUploadTimeoutSettings from './OpenAIUploadTimeoutSettings.vue'
+import AccountQuotaPatchFields from './AccountQuotaPatchFields.vue'
+import { supportsAccountQuota, accountQuotaPatchError } from '@/utils/accountQuota'
+import { OPENAI_UPLOAD_TIMEOUT_KEY, openAIUploadTimeoutError } from '@/utils/openaiHTTPBudget'
 import { applyExecutionSelection, executionSelectionError, readAccountExecution } from '@/utils/accountExecution'
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BatchWhitelistSync from './BatchWhitelistSync.vue'
+import AccountAdoptedOptions from './AccountAdoptedOptions.vue'
+import { applyAdoptedOptions } from '@/utils/accountAdoptedOptions'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
@@ -1766,6 +1906,15 @@ import {
   type HeaderOverrideRow
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
+import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
+import { applyGatewayOptionsToMaps, type AccountGatewayOptionsPatch } from '@/utils/accountGatewayOptions'
+import {
+  OPENAI_IMAGE_SIZE_TIERS,
+  OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY,
+  openAIImageSizeTiersPayload,
+  type OpenAIImageSizeTier
+} from '@/components/account/openaiImageSizeTiers'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -1783,6 +1932,7 @@ interface Props {
   selectedPlanTypes?: string[]
   target?: {
     mode: 'selected' | 'filtered'
+    accountIds?: number[]
     filters?: Record<string, unknown>
     previewCount?: number
     selectedPlatforms?: AccountPlatform[]
@@ -1791,6 +1941,8 @@ interface Props {
     selectedExcelBPSEligible?: boolean
     selectedPrismEligible?: boolean
     selectedCPSEligible?: boolean
+    selectedOpenAIRPMEligible?: boolean
+    selectedUpstreamGroupSyncEligible?: boolean
   }
   proxies: ProxyConfig[]
   groups: AdminGroup[]
@@ -1803,13 +1955,38 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const adoptedOptions = ref<Record<string, unknown>>({})
+const participateAdoptedOptions = ref(false)
+watch(() => props.show, () => { adoptedOptions.value = {}; participateAdoptedOptions.value = false })
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const enableRequestTimezone = ref(false)
+const enableErrorRules = ref(false)
+const gatewayOptions = ref<AccountGatewayOptionsPatch>({})
+const qwenCacheOptions = ref<QwenCacheOptions>({})
+const openAIRPMLimit = ref<number | null>(null)
+watch(() => props.show, () => { openAIRPMLimit.value = null })
+const qwenCacheEligible = computed(() => targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => type === 'apikey') && targetSelectedPlatforms.value.length === 1 && targetSelectedPlatforms.value[0] === 'qwen')
+watch(() => props.show, () => { qwenCacheOptions.value = {} })
+const gatewaySearchEligible = computed(() => targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => type === 'apikey') && targetSelectedPlatforms.value.length > 0 && targetSelectedPlatforms.value.every(platform => platform === 'anthropic' || platform === 'openai'))
+const gatewayCacheEligible = computed(() => targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => type === 'apikey') && targetSelectedPlatforms.value.length === 1 && targetSelectedPlatforms.value[0] === 'gemini')
+const errorRules = ref<{enabled: boolean; rules: TempUnschedulableRule[]}>({enabled: false, rules: []})
 const openaiRequestTimezone = ref('')
+const enableUploadTimeout = ref(false)
+const uploadTimeout = ref<number | null>(null)
+const enableSIWC = ref(false)
+const siwcEnabled = ref(false)
+const enableAnthropicStripIdentity = ref(false)
+const anthropicStripIdentity = ref(false)
+const allAnthropicAPIKey = computed(() => targetSelectedPlatforms.value.length === 1 && targetSelectedPlatforms.value[0] === 'anthropic' && targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => type === 'apikey'))
+const enableQuota = ref(false)
+const quotaPatch = ref<Record<string, unknown>>({})
+const allQuotaEligible = computed(() => targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => supportsAccountQuota(type)))
+watch(() => props.show, () => { enableQuota.value = false; quotaPatch.value = {} })
 
 // Platform awareness
 const targetMode = computed(() => props.target?.mode ?? 'selected')
+const targetAccountIds = computed(() => props.target?.mode === 'selected' ? props.target.accountIds ?? props.accountIds : props.accountIds)
 const targetPreviewCount = computed(() => props.target?.previewCount ?? props.accountIds.length)
 const targetSelectedPlatforms = computed(() => props.target?.selectedPlatforms ?? props.selectedPlatforms)
 const targetSelectedTypes = computed(() => props.target?.selectedTypes ?? props.selectedTypes)
@@ -1873,6 +2050,9 @@ const allBillingProbeCapable = computed(() => {
     targetSelectedTypes.value.every(t => t === 'apikey')
   )
 })
+const allUpstreamGroupSyncCapable = computed(() =>
+  allBillingProbeCapable.value && props.target?.selectedUpstreamGroupSyncEligible === true
+)
 
 // 是否全部为支持请求头覆写的平台/账号类型
 // 所选平台 × 所选类型的全组合均需具备覆写资格（实际选中账号是该组合的子集，
@@ -1924,6 +2104,12 @@ const enableBaseUrl = ref(false)
 const enableModelRestriction = ref(false)
 const enableCustomErrorCodes = ref(false)
 const enableInterceptWarmup = ref(false)
+// 身份上报变量仅 api_key 账号可用：所选账号里只要混有其它类型就不开放
+const headerOverrideAllowVariables = computed(
+  () =>
+    targetSelectedTypes.value.length > 0 &&
+    targetSelectedTypes.value.every((type) => type === 'apikey')
+)
 const enableHeaderOverride = ref(false)
 const enableProxy = ref(false)
 const enableProxyRegion = ref(false)
@@ -1941,8 +2127,10 @@ const prismBrowserEnabled = ref(false)
 const prismBrowserOptions = ref(defaultPrismBrowserOptions())
 const enableExcelBPS = ref(false)
 const enableOpenAIPassthrough = ref(false)
+const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAILongContextBilling = ref(false)
+const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
@@ -2007,6 +2195,7 @@ const excelBPS403GroupOptions = computed(() => [
     .map(group => ({ value: group.id, label: group.name }))
 ])
 const openaiPassthroughEnabled = ref(false)
+const openaiPassthroughModelFilterEnabled = ref(false)
 const enableOpenAICPS = ref(false)
 const enableOpenAICPSTicket = ref(false)
 const openaiCPSModeEnabled = ref(false)
@@ -2025,6 +2214,7 @@ const handleRandomProxyChange = (enabled: boolean) => {
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
   'embeddings'
@@ -2033,6 +2223,8 @@ const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
+const enableUpstreamGroupSync = ref(false)
+const upstreamGroupSyncMode = ref<'enabled' | 'disabled'>('enabled')
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
@@ -2080,7 +2272,9 @@ const isOpenAIModelRestrictionDisabled = computed(
   () =>
     allOpenAIPassthroughCapable.value &&
     enableOpenAIPassthrough.value &&
-    openaiPassthroughEnabled.value
+    openaiPassthroughEnabled.value &&
+    enableOpenAIPassthroughModelFilter.value &&
+    !openaiPassthroughModelFilterEnabled.value
 )
 
 const openAIWSModeOptions = computed(() => [
@@ -2254,6 +2448,15 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   const updates: Record<string, unknown> = {}
   const credentials: Record<string, unknown> = {}
   let credentialsChanged = false
+  if (qwenCacheEligible.value && Object.keys(qwenCacheOptions.value).length > 0) {
+    applyQwenCacheSettings(credentials, qwenCacheOptions.value)
+    credentialsChanged = true
+  }
+  if (enableErrorRules.value) {
+    credentials.temp_unschedulable_enabled = errorRules.value.enabled
+    credentials.temp_unschedulable_rules = errorRules.value.rules
+    credentialsChanged = true
+  }
   const applyOpenAILongContextBilling =
     enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value
   const applyOpenAIEndpointCapabilities =
@@ -2264,6 +2467,19 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       updates.extra = {}
     }
     return updates.extra as Record<string, unknown>
+  }
+  if (participateAdoptedOptions.value && targetSelectedPlatforms.value.length === 1 && targetSelectedTypes.value.length === 1) {
+    applyAdoptedOptions(targetSelectedPlatforms.value[0], targetSelectedTypes.value[0], adoptedOptions.value, ensureExtra(), credentials)
+    if (adoptedOptions.value.videos_modified === true) credentials.openai_capabilities = {videos: adoptedOptions.value.videos === true}
+    credentialsChanged = Object.keys(credentials).length > 0 || credentialsChanged
+  }
+  if (props.target?.selectedOpenAIRPMEligible && openAIRPMLimit.value !== null) ensureExtra().base_rpm = openAIRPMLimit.value
+  if (gatewaySearchEligible.value && gatewayOptions.value.web_search_emulation !== undefined) {
+    ensureExtra().web_search_emulation = gatewayOptions.value.web_search_emulation
+  }
+  if (gatewayCacheEligible.value && gatewayOptions.value.explicit_cache_upstream !== undefined) {
+    applyGatewayOptionsToMaps(gatewayOptions.value, {}, credentials)
+    credentialsChanged = true
   }
 
   if (enableProxy.value) {
@@ -2279,6 +2495,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
 
   if (enableProxyRegion.value) Object.assign(ensureExtra(), accountProxyRegionExtra(proxyRegion.value))
+  if (enableQuota.value && allQuotaEligible.value) Object.assign(ensureExtra(), quotaPatch.value)
 
   if (enableDailyCooldown.value) {
     updates.extra = withDailyCooldownExtra(ensureExtra(), dailyCooldown.value)
@@ -2355,6 +2572,17 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
     ensureExtra().openai_request_timezone = timezone
   }
+  if (enableUploadTimeout.value && allOpenAIPassthroughCapable.value) {
+    const error = openAIUploadTimeoutError(uploadTimeout.value)
+    if (error) { appStore.showError(t(error)); return null }
+    ensureExtra()[OPENAI_UPLOAD_TIMEOUT_KEY] = uploadTimeout.value
+  }
+  if (enableSIWC.value && allPrismEligible.value) {
+    ensureExtra().openai_siwc = siwcEnabled.value
+  }
+  if (enableAnthropicStripIdentity.value && allAnthropicAPIKey.value) {
+    ensureExtra().anthropic_strip_claude_code_identity = anthropicStripIdentity.value
+  }
   if (enablePrismBrowser.value && allPrismEligible.value) {
     const extra = ensureExtra()
     extra.openai_prism_browser = prismBrowserEnabled.value
@@ -2376,6 +2604,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     if (enableOpenAICPSTLS.value) ensureExtra().openai_cps_tls_strategy = openaiCPSTLSStrategy.value
   }
 
+  // extra 按键合并；未勾选修改时省略该键，保留各账号原有的筛选设置。
+  if (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) {
+    ensureExtra().openai_passthrough_model_filter = openaiPassthroughModelFilterEnabled.value
+  }
+
   // 同时校验可见性：勾选后又改了目标筛选条件时，不应把该键写到非 OAuth 账号上
   if (enableOpenAIFlattenNamespaces.value && allOpenAIOAuthOnly.value) {
     const extra = ensureExtra()
@@ -2385,6 +2618,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   if (applyOpenAILongContextBilling) {
     const extra = ensureExtra()
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
+  }
+
+  if (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) {
+    // extra 按 JSONB 合并写入，不限档位用空列表覆盖旧值。
+    ensureExtra()[OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY] = openAIImageSizeTiersPayload(openAIImageSizeTiers.value) ?? []
   }
 
   if (applyOpenAIEndpointCapabilities) {
@@ -2463,6 +2701,12 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
 
   if (enableUpstreamBillingAutoProbe.value) {
     updates.upstream_billing_probe_enabled = upstreamBillingAutoProbeMode.value === 'enabled'
+  }
+  if (enableUpstreamGroupSync.value && allUpstreamGroupSyncCapable.value) {
+    const enabled = upstreamGroupSyncMode.value === 'enabled' &&
+      !(enableUpstreamBillingAutoProbe.value && upstreamBillingAutoProbeMode.value === 'disabled')
+    updates.upstream_billing_group_sync_enabled = enabled
+    if (enabled) updates.upstream_billing_probe_enabled = true
   }
 
   if (enableCodexCLIOnly.value) {
@@ -2593,9 +2837,14 @@ const preCheckMixedChannelRisk = async (built: Record<string, unknown>): Promise
 }
 
 const handleSubmit = async () => {
+  if (!validOpenAIRPM(openAIRPMLimit.value)) { appStore.showError(t('common.openaiRPM.invalid')); return }
+  if (enableQuota.value) {
+    const error = !allQuotaEligible.value || accountQuotaPatchError(quotaPatch.value)
+    if (error) { appStore.showError(t(typeof error === 'string' ? error : 'admin.accounts.quotaPatch.invalid')); return }
+  }
   if (enableExecution.value && execution.value.mode === 'vm2api') {
     enableProxy.value = false; enableProxyRegion.value = false; enableCodexTicketProxy.value = false
-    enableExcelBPS.value = false; enablePrismBrowser.value = false; enableOpenAICPSProfile.value = false
+    enableExcelBPS.value = false; enablePrismBrowser.value = false; enableSIWC.value = false; enableOpenAICPSProfile.value = false
     openaiCPSProfileError.value = null
   }
   if (enableOpenAICPSProfile.value && openaiCPSProfileError.value) { appStore.showError(t(openaiCPSProfileError.value)); return }
@@ -2625,7 +2874,7 @@ const handleSubmit = async () => {
     appStore.showError(t(randomProxyGroupError.value || 'accountProxyGroups.required'))
     return
   }
-  if (targetMode.value === 'selected' && props.accountIds.length === 0) {
+  if (targetMode.value === 'selected' && targetAccountIds.value.length === 0) {
     appStore.showError(t('admin.accounts.bulkEdit.noSelection'))
     return
   }
@@ -2635,6 +2884,8 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
+    (participateAdoptedOptions.value && Object.keys(adoptedOptions.value).length > 0) ||
+    (enableQuota.value && allQuotaEligible.value && Object.keys(quotaPatch.value).length > 0) ||
     enableExecution.value ||
     enableProxyRegion.value ||
     enableCodexTicketProxy.value ||
@@ -2642,17 +2893,26 @@ const handleSubmit = async () => {
     enableBaseUrl.value ||
     (enableExcelBPS.value && allOpenAIExcelBPSEligible.value) ||
     (enableRequestTimezone.value && allOpenAIPassthroughCapable.value) ||
+    (enableUploadTimeout.value && allOpenAIPassthroughCapable.value) ||
     (enablePrismBrowser.value && allPrismEligible.value) ||
+    (enableSIWC.value && allPrismEligible.value) ||
+    (enableAnthropicStripIdentity.value && allAnthropicAPIKey.value) ||
     enableOpenAIPassthrough.value ||
     (allOpenAICPSEligible.value && (enableOpenAICPS.value || enableOpenAICPSTicket.value || enableOpenAICPSProfile.value || enableOpenAICPSTLS.value)) ||
+    (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
+    (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
+    enableErrorRules.value || Object.keys(gatewayOptions.value).length > 0 ||
+    (qwenCacheEligible.value && Object.keys(qwenCacheOptions.value).length > 0) ||
+    (props.target?.selectedOpenAIRPMEligible === true && openAIRPMLimit.value !== null) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
     enableInterceptWarmup.value ||
     enableHeaderOverride.value ||
+    (enableUpstreamGroupSync.value && allUpstreamGroupSyncCapable.value) ||
     enableProxy.value ||
     enableConcurrency.value ||
     enableLoadFactor.value ||
@@ -2703,7 +2963,9 @@ const handleSubmit = async () => {
       appStore.showError(t('admin.accounts.headerOverride.bulkEmptyRows'))
       return
     }
-    const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+    const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+      allowVariables: headerOverrideAllowVariables.value
+    })
     if (headerError) {
       appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
       return
@@ -2736,7 +2998,7 @@ const submitBulkUpdate = async (baseUpdates: Record<string, unknown>) => {
         filters: props.target.filters,
         ...updates
       })
-      : await adminAPI.accounts.bulkUpdate(props.accountIds, updates)
+      : await adminAPI.accounts.bulkUpdate([...targetAccountIds.value], updates)
     const success = res.success || 0
     const failed = res.failed || 0
     const inherited = res.long_context_inherited_count || 0
@@ -2808,6 +3070,12 @@ watch(
       // Reset all enable flags
       enableBaseUrl.value = false
       enableRequestTimezone.value = false
+      enableUploadTimeout.value = false
+      uploadTimeout.value = null
+      enableSIWC.value = false
+      siwcEnabled.value = false
+      enableAnthropicStripIdentity.value = false
+      anthropicStripIdentity.value = false
       openaiRequestTimezone.value = ''
       enableModelRestriction.value = false
       enableCustomErrorCodes.value = false
@@ -2829,8 +3097,13 @@ watch(
       prismBrowserEnabled.value = false
       prismBrowserOptions.value = defaultPrismBrowserOptions()
       enableOpenAIPassthrough.value = false
+      enableOpenAIPassthroughModelFilter.value = false
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAILongContextBilling.value = false
+      enableOpenAIImageSizeTiers.value = false
+      enableErrorRules.value = false
+      gatewayOptions.value = {}
+      errorRules.value = {enabled: false, rules: []}
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
@@ -2867,6 +3140,7 @@ watch(
       excelBPSAutoMoveOn403.value = false
       excelBPS403TargetGroupID.value = ''
       openaiPassthroughEnabled.value = false
+      openaiPassthroughModelFilterEnabled.value = false
       enableOpenAICPS.value = false
       enableOpenAICPSTicket.value = false
       openaiCPSModeEnabled.value = false
@@ -2878,6 +3152,7 @@ watch(
       openaiCPSTLSStrategy.value = 'compat'
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
+      openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'
       modelRestrictionMode.value = 'whitelist'
@@ -2898,6 +3173,8 @@ watch(
       openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       upstreamBillingAutoProbeMode.value = 'enabled'
+      enableUpstreamGroupSync.value = false
+      upstreamGroupSyncMode.value = 'enabled'
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
       openAICompactMode.value = 'auto'

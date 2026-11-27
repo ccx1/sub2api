@@ -1,0 +1,347 @@
+--- a/src/lib/oauth/openai-quota.mjs
++++ b/src/lib/oauth/openai-quota.mjs
+@@ -12,6 +12,7 @@
+ import { buildCodexUsageView, extraToCodexSnapshot, normalizeCodexLimits } from '../protocol/codex-usage.mjs'
+ import { CODEX_OAUTH_ORIGINATOR, makeProxyFetch, refreshCodexAccessToken } from '../protocol/codex-models.mjs'
+ import { openaiIdentityFromJwt } from './openai-jwt.mjs'
++import { runOpenaiResetOperation, unknownOpenaiReset } from './openai-reset-operation.mjs'
+ 
+ export const CHATGPT_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
+ export const CHATGPT_RESET_CREDITS_URL = 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits'
+@@ -263,15 +264,24 @@
+   const fetchFn = fetchImpl || makeProxyFetch(proxyUrl, timeoutMs || OPENAI_QUOTA_TIMEOUT_MS)
+   if (!fetchImpl && !proxyUrl && !direct)
+     return { ok: false, error: 'proxy_required', message: 'GPT 槽未绑定 SOCKS5', status: 400 }
++  const controller = new AbortController()
++  let timer
++  const timeout = new Promise((_, reject) => {
++    timer = setTimeout(() => {
++      controller.abort()
++      reject(Object.assign(new Error('quota request aborted'), { name: 'AbortError' }))
++    }, timeoutMs || OPENAI_QUOTA_TIMEOUT_MS)
++  })
+   try {
+-    const res = await fetchFn(url, {
+-      method,
+-      headers,
+-      ...(body === undefined ? {} : { body }),
+-    })
+-    const status = Number(res?.status) || 0
+-    const payload = await readJson(res)
+-    return { ok: status > 0 && status < 400, status, payload }
++    return await Promise.race([timeout, (async () => {
++      const res = await fetchFn(url, {
++        method, headers, signal: controller.signal,
++        ...(body === undefined ? {} : { body }),
++      })
++      const status = Number(res?.status) || 0
++      const payload = await readJson(res)
++      return { ok: status > 0 && status < 400, status, payload }
++    })()])
+   } catch (e) {
+     const aborted = e?.name === 'AbortError' || /aborted/i.test(String(e?.message || e))
+     return {
+@@ -280,6 +290,8 @@
+       message: aborted ? '上游超时' : '上游请求失败',
+       status: 502,
+     }
++  } finally {
++    clearTimeout(timer)
+   }
+ }
+ 
+@@ -313,7 +325,7 @@
+   }
+ }
+ 
+-async function queryUpstream(slot, { fetchImpl, rotate = true, projectRoot, vmId, policy = null } = {}) {
++async function queryUpstream(slot, { fetchImpl, rotate = true, projectRoot, vmId, policy = null, deadline } = {}) {
+   if (!slot.proxyUrl && !fetchImpl && !slot.direct) {
+     return fail('proxy_required', 'GPT 槽未绑定 SOCKS5', 400)
+   }
+@@ -321,7 +333,9 @@
+   const headersOf = (access) => buildOpenaiQuotaHeaders({ accessToken: access, accountId: current.accountId })
+ 
+   const run = async (access) => {
++    const remaining = () => deadline ? Math.max(1, Math.min(OPENAI_QUOTA_TIMEOUT_MS, deadline - Date.now())) : OPENAI_QUOTA_TIMEOUT_MS
+     const usage = await quotaFetch(CHATGPT_USAGE_URL, {
++      timeoutMs: remaining(),
+       headers: headersOf(access),
+       proxyUrl: current.proxyUrl,
+       fetchImpl,
+@@ -337,6 +351,7 @@
+       })
+     }
+     const details = await quotaFetch(CHATGPT_RESET_CREDITS_URL, {
++      timeoutMs: remaining(),
+       headers: headersOf(access),
+       proxyUrl: current.proxyUrl,
+       fetchImpl,
+@@ -397,9 +412,14 @@
+   return queryUpstream(slot, { fetchImpl, rotate, projectRoot, vmId, policy })
+ }
+ 
+-export async function resetOpenaiQuota({ projectRoot, vmId, fetchImpl, rotate = true, policy = null } = {}) {
++export async function resetOpenaiQuota(options = {}) {
++  const { projectRoot, vmId } = options
+   const slot = await loadSlot(projectRoot, vmId)
+   if (!slot.ok) return slot
++  return runOpenaiResetOperation(options, (id, confirm) => consumeOpenaiQuota(slot, { ...options, redeemRequestID: id, confirm }))
++}
++
++async function consumeOpenaiQuota(slot, { projectRoot, vmId, fetchImpl, rotate = true, policy = null, redeemRequestID, confirm } = {}) {
+   if (!slot.proxyUrl && !fetchImpl && !slot.direct) return fail('proxy_required', 'GPT 槽未绑定 SOCKS5', 400)
+ 
+   let current = slot
+@@ -407,7 +427,7 @@
+     ...buildOpenaiQuotaHeaders({ accessToken: access, accountId: current.accountId }),
+     'content-type': 'application/json',
+   })
+-  const redeemId = redeemRequestId()
++  const redeemId = redeemRequestID
+ 
+   const consume = async (access) =>
+     quotaFetch(CHATGPT_RESET_CONSUME_URL, {
+@@ -434,23 +454,26 @@
+     })
+   }
+   if (!res.ok) {
++    if (res.status >= 500 || res.error === 'timeout' || res.error === 'fetch_failed') return unknownOpenaiReset()
+     return fail('upstream_error', `消费重置券失败（${res.status || 0}）`, mapUpstreamStatus(res.status || 502), {
+       upstream_status: res.status,
+     })
+   }
+ 
+-  const after = await queryUpstream(current, { fetchImpl, rotate: false, projectRoot, vmId, policy })
++  const consumed = {
++    ok: true, code: res.payload?.code || 'ok',
++    windows_reset: int(res.payload?.windows_reset ?? res.payload?.windowsReset) || 0,
++    warning: 'reset_credit_cache_refresh_failed', reset_credits: null, usage: null, quota: null, windows: [],
++  }
++  confirm(consumed)
++  let after
++  try {
++    after = await queryUpstream(current, { fetchImpl, rotate: false, projectRoot, vmId, policy, deadline: Date.now() + 8_000 })
++  } catch {
++    after = { ok: false }
++  }
+   if (!after.ok) {
+-    return {
+-      ok: true,
+-      warning: 'reset_credit_cache_refresh_failed',
+-      code: res.payload?.code || 'ok',
+-      windows_reset: int(res.payload?.windows_reset ?? res.payload?.windowsReset) || 0,
+-      reset_credits: null,
+-      usage: null,
+-      quota: null,
+-      windows: [],
+-    }
++    return consumed
+   }
+   return {
+     ok: true,
+--- /dev/null
++++ b/src/lib/oauth/openai-reset-operation.mjs
+@@ -0,0 +1,48 @@
++import crypto from 'node:crypto'
++import fs from 'node:fs'
++import path from 'node:path'
++import { atomicWriteJson, readJsonCached, withVmLock } from '../vm/vm-file.mjs'
++
++export const unknownOpenaiReset = () => ({
++  ok: true, outcome: 'unknown', code: 'reset_unconfirmed', windows_reset: 0,
++  warning: 'reset_unconfirmed',
++})
++
++// 先持久化待确认状态再发出消费；进程重启或响应丢失也不能用同一标识再次扣券。
++export async function runOpenaiResetOperation({ projectRoot, vmId, redeemRequestID }, execute) {
++  const id = redeemRequestID || crypto.randomUUID()
++  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
++    return { ok: false, error: 'invalid_redeem_request_id', message: '重置操作标识无效', status: 400 }
++  }
++  const dir = path.join(projectRoot, 'vms', vmId, 'openai-reset-operations')
++  const file = path.join(dir, `${crypto.createHash('sha256').update(id).digest('hex')}.json`)
++  return withVmLock(dir, async () => {
++    let reserving = false
++    try {
++      const saved = readJsonCached(file)
++      if (saved) return { ...saved, replayed: true }
++      fs.mkdirSync(dir, { recursive: true })
++      reserving = true
++      const fd = fs.openSync(file, 'wx', 0o600)
++      reserving = false
++      try {
++        fs.writeFileSync(fd, JSON.stringify(unknownOpenaiReset()))
++        fs.fsyncSync(fd)
++      } finally { fs.closeSync(fd) }
++    } catch (error) {
++      if (reserving && error.code === 'EEXIST') return { ...unknownOpenaiReset(), replayed: true }
++      return { ok: false, error: 'reset_store_unavailable', message: '重置状态存储不可用，未发起消费', status: 503 }
++    }
++    let result
++    let confirmed
++    const confirm = result => {
++      confirmed = result
++      try { atomicWriteJson(file, result, { mode: 0o600 }) } catch { /* 保留待确认记录，禁止重扣。 */ }
++    }
++    try { result = await execute(id, confirm) } catch { result = confirmed || unknownOpenaiReset() }
++    try { atomicWriteJson(file, result, { mode: 0o600 }) } catch {
++      // 当前请求仍返回已确认结果；磁盘上的待确认记录阻止后续重复消费。
++    }
++    return result
++  })
++}
+--- a/src/lib/admin/panel-api.mjs
++++ b/src/lib/admin/panel-api.mjs
+@@ -827,8 +827,9 @@
+   })
+ }
+ 
+-export async function buildOpenaiQuotaReset({ cfg, id, rotate = true, routingConfig = {} } = {}) {
++export async function buildOpenaiQuotaReset({ cfg, id, rotate = true, routingConfig = {}, redeemRequestID } = {}) {
+   const result = await resetOpenaiQuota({
++    redeemRequestID,
+     projectRoot: cfg.paths.project,
+     vmId: id,
+     rotate,
+--- a/src/lib/admin/panel-routes.mjs
++++ b/src/lib/admin/panel-routes.mjs
+@@ -2668,7 +2668,9 @@
+       }
+       if (req.method === 'POST' && /^\/api\/panel\/vms\/[^/]+\/openai-quota\/reset$/.test(p)) {
+         const id = p.split('/')[4]
+-        const result = await panel.buildOpenaiQuotaReset({ cfg, id, routingConfig: ctx.routingConfig })
++        const body = await readBody(req, 4096)
++        const redeemRequestID = body?.redeem_request_id || req.headers['idempotency-key']
++        const result = await panel.buildOpenaiQuotaReset({ cfg, id, routingConfig: ctx.routingConfig, redeemRequestID })
+         if (result.status) return json(res, result.status, result.body)
+         return json(res, 200, result)
+       }
+--- a/src/lib/protocol/codex-models.mjs
++++ b/src/lib/protocol/codex-models.mjs
+@@ -181,7 +181,7 @@
+     const agent = px ? createProxyAgent(px) : undefined
+     const ac = new AbortController()
+     const timer = setTimeout(() => ac.abort(), ms)
+-    const opts = { ...init, signal: ac.signal }
++    const opts = { ...init, signal: init.signal ? AbortSignal.any([init.signal, ac.signal]) : ac.signal }
+     if (agent) opts.agent = agent
+     return fetch(url, opts).finally(() => clearTimeout(timer))
+   }
+--- /dev/null
++++ b/test/unit/openai-quota-reset-recovery.test.mjs
+@@ -0,0 +1,114 @@
++import { test } from 'node:test'
++import assert from 'node:assert/strict'
++import crypto from 'node:crypto'
++import fs from 'node:fs'
++import os from 'node:os'
++import path from 'node:path'
++import { resetOpenaiQuota, CHATGPT_RESET_CONSUME_URL, CHATGPT_USAGE_URL } from '../../src/lib/oauth/openai-quota.mjs'
++
++function fixture(t) {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-reset-recovery-'))
++  const vmId = 'vm-codex-01'
++  const dir = path.join(root, 'vms', vmId)
++  fs.mkdirSync(dir, { recursive: true })
++  fs.writeFileSync(path.join(root, 'vms', `${vmId}.json`), JSON.stringify({
++    id: vmId, platform: 'openai', family: 'codex', proxy: { url: 'socks5h://127.0.0.1:1080' },
++    codex: { has_access: true, chatgpt_account_id: 'test-account' },
++  }))
++  fs.writeFileSync(path.join(dir, 'codex-credentials.json'), JSON.stringify({ accounts: [{ access_token: 'test-token' }] }))
++  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
++  return { projectRoot: root, vmId, redeemRequestID: crypto.randomUUID() }
++}
++
++function successfulFetch(calls) {
++  return async (url, init) => {
++    calls.push({ url, init })
++    if (url === CHATGPT_RESET_CONSUME_URL) return { status: 200, json: async () => ({ code: 'ok', windows_reset: 2 }) }
++    if (url === CHATGPT_USAGE_URL) return { status: 200, json: async () => ({ rate_limit: {}, rate_limit_reset_credits: { available_count: 0 } }) }
++    return { status: 200, json: async () => ({ available_count: 0, credits: [] }) }
++  }
++}
++
++test('same confirmation replays across concurrent calls and module reload', async t => {
++  const options = fixture(t), calls = []
++  const results = await Promise.all([1, 2].map(() => resetOpenaiQuota({ ...options, fetchImpl: successfulFetch(calls) })))
++  assert.equal(results[0].code, 'ok')
++  assert.equal(results[1].replayed, true)
++  const reload = await import(`../../src/lib/oauth/openai-quota.mjs?reload=${Date.now()}`)
++  const replay = await reload.resetOpenaiQuota({ ...options, fetchImpl: () => { throw new Error('must not consume again') } })
++  assert.equal(replay.replayed, true)
++  const consumed = calls.filter(c => c.url === CHATGPT_RESET_CONSUME_URL)
++  assert.equal(consumed.length, 1)
++  assert.equal(JSON.parse(consumed[0].init.body).redeem_request_id, options.redeemRequestID)
++})
++
++test('snapshot write exception preserves success and replay never spends again', async t => {
++  const options = fixture(t), calls = []
++  const rename = fs.renameSync
++  t.mock.method(fs, 'renameSync', (from, to) => {
++    if (to === path.join(options.projectRoot, 'vms', `${options.vmId}.json`)) throw new Error('snapshot write failed')
++    return rename(from, to)
++  })
++  const first = await resetOpenaiQuota({ ...options, fetchImpl: successfulFetch(calls) })
++  assert.equal(first.code, 'ok')
++  assert.equal(first.warning, 'reset_credit_cache_refresh_failed')
++  const replay = await resetOpenaiQuota({ ...options, fetchImpl: successfulFetch(calls) })
++  assert.equal(replay.code, 'ok')
++  assert.equal(calls.filter(c => c.url === CHATGPT_RESET_CONSUME_URL).length, 1)
++})
++
++test('consume connection loss stores unknown outcome and does not replay mutation', async t => {
++  const options = fixture(t)
++  let attempts = 0
++  const fetchImpl = async () => { attempts++; throw new Error('connection reset after send') }
++  const first = await resetOpenaiQuota({ ...options, fetchImpl })
++  assert.equal(first.outcome, 'unknown')
++  const replay = await resetOpenaiQuota({ ...options, fetchImpl })
++  assert.equal(replay.outcome, 'unknown')
++  assert.equal(replay.replayed, true)
++  assert.equal(attempts, 1)
++})
++
++test('hanging post-reset read has one bounded budget and preserves confirmed success', async t => {
++  const options = fixture(t)
++  let consumption = 0, querySignal
++  const started = Date.now()
++  const result = await resetOpenaiQuota({ ...options, fetchImpl: async (url, init) => {
++    if (url === CHATGPT_RESET_CONSUME_URL) {
++      consumption++
++      return { status: 200, json: async () => ({ code: 'ok', windows_reset: 2 }) }
++    }
++    querySignal = init.signal
++    return new Promise(() => {})
++  } })
++  assert.equal(result.code, 'ok')
++  assert.equal(result.warning, 'reset_credit_cache_refresh_failed')
++  assert.equal(querySignal.aborted, true)
++  assert.equal(consumption, 1)
++  assert.ok(Date.now() - started < 10_000)
++})
++
++test('cannot persist pre-send marker means no credit consumption', async t => {
++  const options = fixture(t)
++  fs.writeFileSync(path.join(options.projectRoot, 'vms', options.vmId, 'openai-reset-operations'), 'blocked')
++  let calls = 0
++  const result = await resetOpenaiQuota({ ...options, fetchImpl: async () => { calls++ } })
++  assert.equal(result.error, 'reset_store_unavailable')
++  assert.equal(calls, 0)
++})
++
++test('another process reserving the same operation blocks duplicate consumption', async t => {
++  const options = fixture(t)
++  const open = fs.openSync
++  t.mock.method(fs, 'openSync', (file, ...args) => {
++    if (String(file).includes('openai-reset-operations') && args[0] === 'wx') {
++      throw Object.assign(new Error('reserved by another process'), { code: 'EEXIST' })
++    }
++    return open(file, ...args)
++  })
++  let calls = 0
++  const result = await resetOpenaiQuota({ ...options, fetchImpl: async () => { calls++ } })
++  assert.equal(result.outcome, 'unknown')
++  assert.equal(result.replayed, true)
++  assert.equal(calls, 0)
++})

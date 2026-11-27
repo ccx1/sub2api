@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -169,7 +170,11 @@ func normalizeAccountOpsGroupRules(c *AccountOpsConfig, accounts map[int64]*Acco
 	}
 	// Rules of ungrouped accounts no longer participate in the group-only
 	// threshold page or scanner, so drop them instead of exposing orphan rows.
-	if !reflect.DeepEqual(c.BalanceThresholds, newBalance) || !reflect.DeepEqual(c.QuotaThresholds, newQuota) {
+	if !slices.EqualFunc(c.BalanceThresholds, newBalance, func(a, b AccountOpsBalanceRule) bool {
+		return reflect.DeepEqual(a, b)
+	}) || !slices.EqualFunc(c.QuotaThresholds, newQuota, func(a, b AccountOpsQuotaRule) bool {
+		return reflect.DeepEqual(a, b)
+	}) {
 		changed = true
 		c.BalanceThresholds = newBalance
 		c.QuotaThresholds = newQuota
@@ -246,13 +251,13 @@ func (s *AccountOpsService) reconcileAccountOpsGroups(ctx context.Context, c *Ac
 	legacyGroupsToRemove := make(map[string]bool)
 	for i := range accounts {
 		account := &accounts[i]
-		desired := s.legacyAccountOpsGroupAssignment(ctx, account, AccountOpsConfig{})
 		legacyID := legacyManualAccountOpsAccountGroupID(account.ID)
-		if desired.ID == "account:"+strconv.FormatInt(account.ID, 10) {
-			continue
-		}
 		legacyIndex := accountOpsGroupMemberIndex(groups, legacyID)
 		if legacyIndex < 0 {
+			continue
+		}
+		desired := s.legacyAccountOpsGroupAssignment(ctx, account, AccountOpsConfig{})
+		if desired.ID == "account:"+strconv.FormatInt(account.ID, 10) {
 			continue
 		}
 		group := &groups[legacyIndex]
@@ -373,7 +378,7 @@ func (s *AccountOpsService) reconcileAccountOpsGroups(ctx context.Context, c *Ac
 			newUngrouped = append(newUngrouped, account.ID)
 		}
 	}
-	if !reflect.DeepEqual(c.UngroupedAccountIDs, newUngrouped) {
+	if !slices.Equal(c.UngroupedAccountIDs, newUngrouped) {
 		c.UngroupedAccountIDs = newUngrouped
 		changed = true
 	}
@@ -386,37 +391,47 @@ func (s *AccountOpsService) reconcileAccountOpsGroups(ctx context.Context, c *Ac
 	return changed, nil
 }
 
-func (s *AccountOpsService) persistReconciledAccountOpsConfig(ctx context.Context, c AccountOpsConfig) error {
-	update := func(lockedCtx context.Context) error { return s.saveConfig(lockedCtx, c) }
-	if lock, ok := s.repo.(accountOpsConfigLocker); ok {
-		return lock.WithAccountOpsConfigLock(ctx, update)
+func (s *AccountOpsService) persistReconciledAccountOpsConfig(ctx context.Context) (AccountOpsConfig, error) {
+	result := &opsConfigResult{}
+	ctx = context.WithValue(ctx, opsConfigResultKey{}, result)
+	update := func(lockedCtx context.Context) error {
+		c, err := s.loadConfig(lockedCtx)
+		if err != nil {
+			return err
+		}
+		// Accounts may already be stale before the first config read; refresh
+		// under the lock before deciding which rules still exist.
+		accounts, err := s.listAccountOpsAccounts(lockedCtx)
+		if err != nil {
+			return err
+		}
+		if changed, reconcileErr := s.reconcileAccountOpsGroups(lockedCtx, &c, accounts); reconcileErr != nil {
+			return reconcileErr
+		} else if changed {
+			return s.saveConfig(lockedCtx, c)
+		}
+		result.cfg, result.set = c, true
+		return nil
 	}
-	return update(ctx)
+	var err error
+	if lock, ok := s.repo.(accountOpsConfigLocker); ok {
+		err = lock.WithAccountOpsConfigLock(ctx, update)
+	} else {
+		err = update(ctx)
+	}
+	if err != nil {
+		return AccountOpsConfig{}, err
+	}
+	return result.cfg, nil
 }
 
 func (s *AccountOpsService) ensureManualAccountOpsGroups(ctx context.Context) (AccountOpsConfig, error) {
 	if s.accounts == nil {
 		return s.currentConfig(), nil
 	}
-	accounts, err := s.accounts.ListAllWithFilters(ctx, "", "", "", "", 0, "")
+	accounts, err := s.listAccountOpsAccounts(ctx)
 	if err != nil {
 		return AccountOpsConfig{}, err
 	}
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-	c, err := s.loadConfig(ctx)
-	if err != nil {
-		return AccountOpsConfig{}, err
-	}
-	changed, err := s.reconcileAccountOpsGroups(ctx, &c, accounts)
-	if err != nil {
-		return AccountOpsConfig{}, err
-	}
-	if changed {
-		if err := s.persistReconciledAccountOpsConfig(ctx, c); err != nil {
-			return AccountOpsConfig{}, err
-		}
-	}
-	s.config.Store(c)
-	return c, nil
+	return s.ensureManualAccountOpsGroupsFromAccounts(ctx, accounts)
 }

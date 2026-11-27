@@ -29,10 +29,11 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import Toggle from '@/components/common/Toggle.vue'
-import { getVM2APIFeatureSettings, saveVM2APIFeatureSettings } from '@/api/admin/vm2apiFeature'
+import { useVM2APIFeatureStore } from '@/stores/vm2apiFeature'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const { t } = useI18n()
+const vm2apiFeatureStore = useVM2APIFeatureStore()
 const enabled = ref(false), savedEnabled = ref(false)
 const loaded = ref(false), loading = ref(false), saving = ref(false)
 const error = ref(''), message = ref('')
@@ -43,7 +44,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const settings = await getVM2APIFeatureSettings()
+    const settings = await vm2apiFeatureStore.fetch(true)
     if (!active) return
     enabled.value = savedEnabled.value = settings.enabled
     loaded.value = true
@@ -59,7 +60,7 @@ async function save() {
   saving.value = true
   error.value = message.value = ''
   try {
-    const settings = await saveVM2APIFeatureSettings({ enabled: enabled.value })
+    const settings = await vm2apiFeatureStore.save({ enabled: enabled.value })
     if (!active) return
     enabled.value = savedEnabled.value = settings.enabled
     message.value = t('vm2api.featureSaved')

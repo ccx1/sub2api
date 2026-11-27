@@ -21,6 +21,10 @@ const (
 	FieldConfig = "config"
 	// FieldSupportedTypes holds the string denoting the supported_types field in the database.
 	FieldSupportedTypes = "supported_types"
+	// FieldFeeRate holds the string denoting the fee_rate field in the database.
+	FieldFeeRate = "fee_rate"
+	// FieldMethodFeeRates holds the string denoting the method_fee_rates field in the database.
+	FieldMethodFeeRates = "method_fee_rates"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
 	// FieldPaymentMode holds the string denoting the payment_mode field in the database.
@@ -48,6 +52,8 @@ var Columns = []string{
 	FieldName,
 	FieldConfig,
 	FieldSupportedTypes,
+	FieldFeeRate,
+	FieldMethodFeeRates,
 	FieldEnabled,
 	FieldPaymentMode,
 	FieldSortOrder,
@@ -79,6 +85,8 @@ var (
 	DefaultSupportedTypes string
 	// SupportedTypesValidator is a validator for the "supported_types" field. It is called by the builders before save.
 	SupportedTypesValidator func(string) error
+	// DefaultMethodFeeRates holds the default value on creation for the "method_fee_rates" field.
+	DefaultMethodFeeRates map[string]float64
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
 	// DefaultPaymentMode holds the default value on creation for the "payment_mode" field.
@@ -127,6 +135,11 @@ func ByConfig(opts ...sql.OrderTermOption) OrderOption {
 // BySupportedTypes orders the results by the supported_types field.
 func BySupportedTypes(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSupportedTypes, opts...).ToFunc()
+}
+
+// ByFeeRate orders the results by the fee_rate field.
+func ByFeeRate(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFeeRate, opts...).ToFunc()
 }
 
 // ByEnabled orders the results by the enabled field.

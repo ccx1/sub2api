@@ -150,6 +150,18 @@ func qualityModelUnsupported(message string) bool {
 }
 
 func qualityRoundOutcome(results []*ScheduledTestResult) string {
+	if len(results) == 1 {
+		r := results[0]
+		if r != nil && r.PelicanConfig != nil && r.PelicanConfig.Quality != nil && r.PelicanConfig.Quality.Action == QualityActionOpenAITwoFAAdmission {
+			if r.Status == "success" && strings.TrimSpace(r.ResponseText) == "21" {
+				return "passed"
+			}
+			if r.ErrorMessage == "answer_mismatch" && strings.TrimSpace(r.ResponseText) == "29" {
+				return "answer_29"
+			}
+			return "inconclusive"
+		}
+	}
 	effective := make([]*ScheduledTestResult, 0, len(results))
 	for _, result := range results {
 		if result == nil || result.Status != "skipped" {

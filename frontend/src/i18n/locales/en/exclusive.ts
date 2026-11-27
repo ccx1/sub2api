@@ -4,6 +4,7 @@ export default {
   ownerEnabled: 'Allow owner access', ownerEnabledHint: 'Only changes administrative suspension. Does not enable sharing or extend the entitlement.', protectedGroups: 'Private membership is protected. Quality-stage membership is managed by the quality rule.',
   pauseGroup: 'Disable private group', resumeGroup: 'Enable private group',
   title: 'Exclusive hosting', onlyMe: 'Use only my account', pending: 'Activation required', active: 'Exclusive hosting active', expired: 'Exclusive hosting expired', revoked: 'Exclusive hosting revoked',
+  hostingPending: 'Waiting for hosting', hostingSyncing: 'Syncing hosting status', hostingReady: 'Hosted', hostingStopped: 'Hosting paused', hostingError: 'Hosting error; contact an administrator',
   pendingHint: 'The account will not serve shared traffic. After saving, redeem an exclusive code and use your private group. Sharing remains the default when this is off.',
   activate: 'Activate exclusive hosting', code: 'Exclusive code', preview: 'Preview', confirm: 'Activate',
   expiry: 'Expires at', expiring: 'Expires within 3 days. Prepare a new code and activate it after expiry.',

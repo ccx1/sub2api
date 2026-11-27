@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,10 @@ type PaymentProviderInstance struct {
 	Config string `json:"config,omitempty"`
 	// SupportedTypes holds the value of the "supported_types" field.
 	SupportedTypes string `json:"supported_types,omitempty"`
+	// FeeRate holds the value of the "fee_rate" field.
+	FeeRate *float64 `json:"fee_rate,omitempty"`
+	// MethodFeeRates holds the value of the "method_fee_rates" field.
+	MethodFeeRates map[string]float64 `json:"method_fee_rates,omitempty"`
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
 	// PaymentMode holds the value of the "payment_mode" field.
@@ -49,8 +54,12 @@ func (*PaymentProviderInstance) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case paymentproviderinstance.FieldMethodFeeRates:
+			values[i] = new([]byte)
 		case paymentproviderinstance.FieldEnabled, paymentproviderinstance.FieldRefundEnabled, paymentproviderinstance.FieldAllowUserRefund:
 			values[i] = new(sql.NullBool)
+		case paymentproviderinstance.FieldFeeRate:
+			values[i] = new(sql.NullFloat64)
 		case paymentproviderinstance.FieldID, paymentproviderinstance.FieldSortOrder:
 			values[i] = new(sql.NullInt64)
 		case paymentproviderinstance.FieldProviderKey, paymentproviderinstance.FieldName, paymentproviderinstance.FieldConfig, paymentproviderinstance.FieldSupportedTypes, paymentproviderinstance.FieldPaymentMode, paymentproviderinstance.FieldLimits:
@@ -101,6 +110,21 @@ func (_m *PaymentProviderInstance) assignValues(columns []string, values []any) 
 				return fmt.Errorf("unexpected type %T for field supported_types", values[i])
 			} else if value.Valid {
 				_m.SupportedTypes = value.String
+			}
+		case paymentproviderinstance.FieldFeeRate:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field fee_rate", values[i])
+			} else if value.Valid {
+				_m.FeeRate = new(float64)
+				*_m.FeeRate = value.Float64
+			}
+		case paymentproviderinstance.FieldMethodFeeRates:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field method_fee_rates", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.MethodFeeRates); err != nil {
+					return fmt.Errorf("unmarshal field method_fee_rates: %w", err)
+				}
 			}
 		case paymentproviderinstance.FieldEnabled:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -197,6 +221,14 @@ func (_m *PaymentProviderInstance) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("supported_types=")
 	builder.WriteString(_m.SupportedTypes)
+	builder.WriteString(", ")
+	if v := _m.FeeRate; v != nil {
+		builder.WriteString("fee_rate=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("method_fee_rates=")
+	builder.WriteString(fmt.Sprintf("%v", _m.MethodFeeRates))
 	builder.WriteString(", ")
 	builder.WriteString("enabled=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))

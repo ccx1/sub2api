@@ -148,6 +148,7 @@ type upstreamErrorRetryState struct {
 	policy    *upstreamErrorRetryPolicy
 	mu        sync.Mutex
 	used      int
+	disabled  bool
 }
 
 func WithUpstreamErrorRetry(ctx context.Context, settings *SettingService) context.Context {
@@ -180,18 +181,31 @@ func (s *upstreamErrorRetryState) getPolicy() *upstreamErrorRetryPolicy {
 }
 
 func (s *upstreamErrorRetryState) claim(status int, body []byte) (time.Duration, bool) {
+	if isOpenAIEncryptedFunctionOutputError(body) {
+		s.disable()
+		return 0, false
+	}
 	policy := s.getPolicy()
 	if s == nil || policy == nil || s.clientCtx.Err() != nil || !policy.matches(status, body) {
 		return 0, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.used >= policy.settings.MaxRetries {
+	if s.disabled || s.used >= policy.settings.MaxRetries {
 		return 0, false
 	}
 	s.used++
 	slog.Info("gateway.upstream_error_retry", "upstream_status", status, "retry", s.used, "max_retries", policy.settings.MaxRetries)
 	return time.Duration(policy.settings.DelayMS) * time.Millisecond, true
+}
+
+func (s *upstreamErrorRetryState) disable() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.disabled = true
+	s.mu.Unlock()
 }
 
 func (s *upstreamErrorRetryState) wait(ctx context.Context, delay time.Duration) error {
@@ -217,6 +231,9 @@ func (s *upstreamErrorRetryState) wait(ctx context.Context, delay time.Duration)
 // failover error. Existing credential, 429 and output/usage guards remain in
 // control; callers should continue their existing failover loop on success.
 func TryConfiguredUpstreamErrorRetry(ctx context.Context, failure *UpstreamFailoverError) (bool, error) {
+	if failure != nil && failure.Reason == openAIEncryptedFunctionOutputReason {
+		return false, nil
+	}
 	if ctx == nil || failure == nil || !failure.ShouldRetryNextAccount() || failure.IsCredentialFailure() || failure.ConfiguredRetryUnsafe || failure.StatusCode == http.StatusTooManyRequests || ctx.Err() != nil {
 		return false, nil
 	}
@@ -259,6 +276,9 @@ func upstreamErrorRetryHasUsage(body []byte) bool {
 // error into a failover error only while the request is still replay-safe.
 // The caller must invoke this before writing the failed event downstream.
 func configuredOpenAIStreamRetryFailure(ctx context.Context, payload []byte, message string, usage *OpenAIUsage) *UpstreamFailoverError {
+	if isOpenAIEncryptedFunctionOutputError(payload) {
+		return nil
+	}
 	state := upstreamErrorRetryFromContext(ctx)
 	if state == nil || ctx == nil || ctx.Err() != nil || state.clientCtx.Err() != nil || openAIUsageHasTokens(usage) {
 		return nil

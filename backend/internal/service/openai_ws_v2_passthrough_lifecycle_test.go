@@ -251,6 +251,7 @@ func TestPassthroughLifecycle_LaterTurnPreOutputRateLimitRequestsReconnect(t *te
 	require.Equal(t, "response.create", gjson.GetBytes(secondRequest, "type").String())
 
 	resetAt := time.Now().Add(90 * time.Minute).Unix()
+	rateLimitedSince := time.Now()
 	upstream.Send(fmt.Sprintf(`{"type":"error","error":{"code":"rate_limit_exceeded","type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":%d}}`, resetAt))
 	_, err = readPassthroughLifecycleFrame(t, clientConn, time.Second)
 	var websocketCloseErr coderws.CloseError
@@ -258,7 +259,9 @@ func TestPassthroughLifecycle_LaterTurnPreOutputRateLimitRequestsReconnect(t *te
 	require.Equal(t, coderws.StatusTryAgainLater, websocketCloseErr.Code)
 	require.Equal(t, "upstream rate limit exceeded; please reconnect", websocketCloseErr.Reason)
 	require.Len(t, repo.rateLimitCalls, 1)
-	require.WithinDuration(t, time.Unix(resetAt, 0), repo.rateLimitCalls[0], 2*time.Second)
+	cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
+	require.False(t, repo.rateLimitCalls[0].Before(rateLimitedSince.Add(cooldown)))
+	require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
 
 	select {
 	case err := <-serverErr:
@@ -625,7 +628,7 @@ func TestOpenAIWSPassthroughBareErrorAuthoritativeUsageSettlesOnce(t *testing.T)
 			require.Equal(t, "resp_recovered", result.RequestID)
 			if completed {
 				require.Equal(t, "response.completed", result.UpstreamTerminalEvent)
-				require.Equal(t, OpenAIUsage{InputTokens: 9, OutputTokens: 4, CacheReadInputTokens: 3, CacheCreationInputTokens: 2}, result.Usage)
+				require.Equal(t, OpenAIUsage{InputTokens: 9, OutputTokens: 4, CacheReadInputTokens: 3, CacheCreationInputTokens: 2, CacheReadKnown: true}, result.Usage)
 			} else {
 				require.Empty(t, result.UpstreamTerminalEvent, "bare error is not normalized to a response terminal")
 				require.Equal(t, OpenAIUsage{InputTokens: 2, OutputTokens: 1}, result.Usage)

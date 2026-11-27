@@ -61,6 +61,7 @@ type qualityState struct {
 // Lease/version checks, account mutation, ownership and scheduler invalidation
 // commit together. A paused, edited, deleted or expired run cannot change accounts.
 func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, plan *service.ScheduledTestPlan, until time.Time, outcome string) (string, error) {
+	plan.QualityRestoreDiagnostic = nil
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -74,6 +75,13 @@ func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, p
 	}
 	if err != nil {
 		return "", err
+	}
+	if plan.PelicanConfig.Quality.Action == service.QualityActionOpenAITwoFAAdmission {
+		action, err := applyOpenAITwoFAAdmissionOutcome(ctx, tx, plan, until, outcome)
+		if err != nil {
+			return "", err
+		}
+		return action, tx.Commit()
 	}
 	var version time.Time
 	var schedulable bool
@@ -100,9 +108,13 @@ func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, p
 		return "stale_run", nil
 	}
 	q := plan.PelicanConfig.Quality
+	restoreConflict := func(reason string) (string, error) {
+		plan.QualityRestoreDiagnostic = &service.QualityRestoreDiagnostic{Reason: reason, Disposition: "manual_review", Scope: state.Action, OwnershipRetained: true, AccountStatus: status, Schedulable: &schedulable, AccountVersion: &version}
+		return "restore_conflict", nil
+	}
 	if state.Action == service.QualityActionRemoveModel || state.Action == "" && q.Action == service.QualityActionRemoveModel {
 		if status != "active" || !schedulable {
-			return "restore_conflict", nil
+			return restoreConflict("account_not_schedulable")
 		}
 		var otherOwner bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_quality_states s JOIN scheduled_test_plans p ON p.id=s.plan_id WHERE p.account_id=$1 AND p.id<>$2 AND COALESCE(s.state->>'action','')<>'')`, plan.AccountID, plan.ID).Scan(&otherOwner); err != nil {
@@ -187,7 +199,7 @@ func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, p
 		// membership edits must not turn an enabled auto-restore rule into a
 		// manual cleanup task. A non-active account is not safe to reactivate.
 		if status != "active" {
-			return "restore_conflict", nil
+			return restoreConflict("account_not_active")
 		}
 		switch state.Action {
 		case "disable_scheduling":
@@ -196,7 +208,7 @@ func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, p
 				var enabled bool
 				err = tx.QueryRowContext(ctx, `SELECT schedulable FROM accounts WHERE id=$1`, plan.AccountID).Scan(&enabled)
 				if err == nil && !enabled {
-					return "restore_conflict", nil
+					return restoreConflict("account_expired")
 				}
 			}
 		case "remove_groups":
@@ -206,7 +218,7 @@ func (r *scheduledTestPlanRepository) ApplyQualityOutcome(ctx context.Context, p
 					return "", err
 				}
 				if !exists {
-					return "restore_conflict", nil
+					return restoreConflict("group_deleted")
 				}
 				var allowed any
 				if len(group.AllowedModels) > 0 && string(group.AllowedModels) != "null" {

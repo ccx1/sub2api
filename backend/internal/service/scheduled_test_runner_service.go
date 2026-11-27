@@ -99,6 +99,7 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 		logger.LegacyPrintf("service.scheduled_test_runner", "pelican history cleanup failed: %v", err)
 	}
 	s.scheduledSvc.showcase.Cleanup(ctx, now)
+	s.runDomesticRouteProbes(ctx)
 	plans, err := s.planRepo.ListDue(ctx, now)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] ListDue error: %v", err)

@@ -87,6 +87,10 @@ func excelBPSAccessModelsBody(raw []byte) ([]byte, error) {
 // FetchExcelBPSModelsList uses a separate fresh-only cache scoped by bearer,
 // account and proxy identity. Expired permissions are never served stale.
 func (s *OpenAIGatewayService) FetchExcelBPSModelsList(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
+	return s.fetchExcelBPSModelsListReadPolicy(ctx, account, false)
+}
+
+func (s *OpenAIGatewayService) fetchExcelBPSModelsListReadPolicy(ctx context.Context, account *Account, readOnly bool) (*OpenAIModelsResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -95,11 +99,19 @@ func (s *OpenAIGatewayService) FetchExcelBPSModelsList(ctx context.Context, acco
 	}
 	requestAccount := *account
 	if err := ResolveRandomProxyFromSource(ctx, &requestAccount, s.accountRepo); err != nil {
-		_ = DisableRandomProxyAccountOnUnavailable(ctx, &requestAccount, s.accountRepo, err)
+		if !readOnly {
+			_ = DisableRandomProxyAccountOnUnavailable(ctx, &requestAccount, s.accountRepo, err)
+		}
 		return nil, err
 	}
 	account = &requestAccount
-	token, err := s.getExcelBPSAccessToken(ctx, account)
+	var token string
+	var err error
+	if readOnly {
+		token, err = s.getExcelBPSAccessTokenReadOnly(ctx, account)
+	} else {
+		token, err = s.getExcelBPSAccessToken(ctx, account)
+	}
 	if err != nil {
 		if IsExcelAuthorizationError(err) {
 			return nil, err
@@ -118,22 +130,40 @@ func (s *OpenAIGatewayService) FetchExcelBPSModelsList(ctx context.Context, acco
 	request.Body = nil
 	request.ContentLength = 0
 	request.Header.Set("Accept", "application/json")
+	if readOnly {
+		request.Header.Set("Cache-Control", "no-cache")
+	}
 	request.URL.Path = "/basispoints/api/responses/access"
 	request.URL.RawQuery = "include_models=true"
 	proxy := upstreamModelsProxyURL(account)
 	identity := openAIModelsRequest{url: request.URL.String(), headers: request.Header, proxyURL: proxy, accountID: account.ID, credentialAccountID: account.ID, standardModelsList: true}
 	key := buildOpenAIModelsCacheKey(identity)
-	if cached, state := s.excelBPSModelsCache.get(key, time.Now()); state == openAIModelsCacheFresh {
+	if cached, state := s.excelBPSModelsCache.get(key, time.Now()); !readOnly && state == openAIModelsCacheFresh {
 		return openAIModelsResponseForClient(cached, ""), nil
 	}
 	fetch := func(fetchCtx context.Context) (*OpenAIModelsResponse, error) {
-		if cached, state := s.excelBPSModelsCache.get(key, time.Now()); state == openAIModelsCacheFresh {
+		if cached, state := s.excelBPSModelsCache.get(key, time.Now()); !readOnly && state == openAIModelsCacheFresh {
 			return cached, nil
 		}
 		fetchCtx, cancel := context.WithTimeout(fetchCtx, 5*time.Second)
 		defer cancel()
 		req := request.Clone(WithHTTPUpstreamRedirectsDisabled(WithHTTPUpstreamProfile(fetchCtx, HTTPUpstreamProfileLongStream)))
-		response, err := s.doExcelBPSUpstream(req, proxy, account)
+		var response *http.Response
+		var err error
+		if readOnly {
+			req = req.WithContext(WithRegionalEgressBypass(withOpenAIPluginBypass(req.Context())))
+			profile, profileErr := resolveMode1TLSProfile(account)
+			if profileErr != nil {
+				return nil, profileErr
+			}
+			if profile != nil && (s.cfg == nil || s.cfg.Gateway.TLSFingerprint.Enabled) {
+				response, err = s.httpUpstream.DoWithTLS(req, proxy, account.ID, account.Mode1EffectiveConcurrency(), profile)
+			} else {
+				response, err = s.httpUpstream.Do(req, proxy, account.ID, account.Mode1EffectiveConcurrency())
+			}
+		} else {
+			response, err = s.doExcelBPSUpstream(req, proxy, account)
+		}
 		if err != nil {
 			if response != nil && response.Body != nil {
 				_ = response.Body.Close()
@@ -161,8 +191,13 @@ func (s *OpenAIGatewayService) FetchExcelBPSModelsList(ctx context.Context, acco
 			return nil, err
 		}
 		manifest := &OpenAIModelsResponse{Body: body, ETag: codexModelsManifestBodyETag(body)}
-		s.excelBPSModelsCache.set(key, manifest, time.Now())
+		if !readOnly {
+			s.excelBPSModelsCache.set(key, manifest, time.Now())
+		}
 		return manifest, nil
+	}
+	if readOnly {
+		return fetch(ctx)
 	}
 	if HasAPIKeyAdmissionOwner(ctx) {
 		result, err := fetch(ctx)
@@ -276,21 +311,27 @@ func applyExcelBPSEffortsToManifest(body, access []byte, account *Account) ([]by
 // Independent BPS discovery applies to the actual selected model route. Native
 // models keep their own source; a native source failure cannot invent BPS access.
 func (s *OpenAIGatewayService) fetchExcelBPSAccountModels(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
-	access, accessErr := s.FetchExcelBPSModelsList(ctx, account)
+	return s.fetchExcelBPSAccountModelsWithPolicy(ctx, account, false)
+}
+
+func (s *OpenAIGatewayService) fetchExcelBPSAccountModelsWithPolicy(ctx context.Context, account *Account, requireComplete bool) (*OpenAIModelsResponse, error) {
+	access, accessErr := s.fetchExcelBPSModelsListReadPolicy(ctx, account, requireComplete)
 	if accessErr != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if account.IsExcelOAuth() || account.isExcelBPSAllModelsEnabled() {
+		if requireComplete || account.IsExcelOAuth() || account.isExcelBPSAllModelsEnabled() {
 			return nil, accessErr
 		}
 		access = &OpenAIModelsResponse{Body: []byte(`{"object":"list","data":[]}`)}
 	}
 	var native []byte
 	if !account.IsExcelOAuth() && !account.isExcelBPSAllModelsEnabled() {
-		response, err := s.fetchNativeOpenAIModelsList(ctx, account)
+		response, err := s.fetchNativeOpenAIModelsListWithPolicy(ctx, account, requireComplete)
 		if err == nil {
 			native = response.Body
+		} else if requireComplete {
+			return nil, err
 		} else if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

@@ -168,7 +168,7 @@ func denyOpenAITurn(reason string) error { return &OpenAITurnAdmissionError{Reas
 
 func IsOpenAIModelCapabilityRejection(err error) bool {
 	var denied *OpenAITurnAdmissionError
-	return errors.As(err, &denied) && denied.Reason == "model_not_supported"
+	return errors.As(err, &denied) && (denied.Reason == "model_not_supported" || denied.Reason == "image_model_not_supported")
 }
 
 func denyOpenAITicket() error {
@@ -193,7 +193,7 @@ func openAITurnRouteFingerprint(a *Account) [32]byte {
 	for _, key := range []string{
 		AccountExecutionModeExtraKey, VM2APIConnectionIDExtraKey, "vm2api_vm_id", "vm2api_state",
 		codexFingerprintSeedExtraKey, codexFingerprintModeExtraKey,
-		"openai_passthrough", "openai_oauth_passthrough", "openai_cps_enabled", "openai_cps_ticket_enabled", OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey, "openai_excel_bps", "openai_excel_bps_models", "openai_prism_browser", PrismBrowserModelsKey,
+		OpenAISIWCEnabledKey, "openai_passthrough", "openai_oauth_passthrough", "openai_cps_enabled", "openai_cps_ticket_enabled", OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey, "openai_excel_bps", "openai_excel_bps_models", "openai_prism_browser", PrismBrowserModelsKey,
 		"openai_oauth_responses_websockets_v2_mode", "openai_apikey_responses_websockets_v2_mode",
 		"openai_oauth_responses_websockets_v2_enabled", "openai_apikey_responses_websockets_v2_enabled",
 		"responses_websockets_v2_enabled", "openai_ws_enabled", "openai_ws_force_http",
@@ -318,6 +318,9 @@ func (s *OpenAIGatewayService) latestOpenAITurnAccountForGroup(
 	}
 	// A new local block installed before its DB write must not be cleared by an
 	// older snapshot. Unlike the scheduler fast path, this is a pure read.
+	if s.isOpenAIEncryptedFunctionOutputCoolingDown(latest) {
+		return nil, denyOpenAITurn("account_runtime_blocked")
+	}
 	if raw, ok := s.openaiAccountRuntimeBlockUntil.Load(latest.ID); ok {
 		if until, valid := raw.(time.Time); valid && time.Now().Before(until) {
 			return nil, denyOpenAITurn("account_runtime_blocked")
@@ -356,7 +359,10 @@ func carryOpenAITurnRuntimeProxy(selected, latest *Account) *Account {
 
 // Check every actual send, including retries and skipBeforeTurn paths. This is
 // an admission point, not an atomic transaction spanning SQL and network I/O.
-func (s *OpenAIGatewayService) admitOpenAITurn(ctx context.Context, c *gin.Context, selected *Account, outboundModel string) (*Account, error) {
+func (s *OpenAIGatewayService) admitOpenAITurn(ctx context.Context, c *gin.Context, selected *Account, outboundModel string, payload ...[]byte) (*Account, error) {
+	if len(payload) > 0 {
+		ctx = WithOpenAIImageGenerationRequest(ctx, outboundModel, payload[0])
+	}
 	groupID, enforceGroup := openAITurnAdmissionGroupFromContext(c)
 	return s.admitOpenAITurnWithGroup(ctx, selected, outboundModel, groupID, enforceGroup)
 }
@@ -370,8 +376,9 @@ func (s *OpenAIGatewayService) admitOpenAITurnForGroup(
 	groupID int64,
 	selected *Account,
 	outboundModel string,
+	payload ...[]byte,
 ) (*Account, error) {
-	return s.admitOpenAITurnWithGroup(ctx, selected, outboundModel, groupID, true)
+	return s.admitOpenAITurnWithGroup(ctx, selected, outboundModel, groupID, true, payload...)
 }
 
 func (s *OpenAIGatewayService) admitOpenAITurnWithGroup(
@@ -380,10 +387,17 @@ func (s *OpenAIGatewayService) admitOpenAITurnWithGroup(
 	outboundModel string,
 	groupID int64,
 	enforceGroup bool,
+	payload ...[]byte,
 ) (*Account, error) {
+	if len(payload) > 0 {
+		ctx = WithOpenAIImageGenerationRequest(ctx, outboundModel, payload[0])
+	}
 	latest, err := s.latestOpenAITurnAccountForGroup(ctx, selected, groupID, enforceGroup)
 	if err != nil {
 		return nil, err
+	}
+	if latest.IsOpenAIOAuth() && latest.GetBaseRPM() > 0 && !latest.SupportsOpenAIRPMLimit() {
+		return nil, denyOpenAITurn("unsupported_rpm_route")
 	}
 	// 会话中途被收窄了分组内的可用模型、或后续 turn 换成了不允许的模型时，要求客户端重连重新选号。
 	if enforceGroup && !latest.IsModelAllowedInGroup(&groupID, outboundModel) {
@@ -409,6 +423,9 @@ func (s *OpenAIGatewayService) admitOpenAITurnWithGroup(
 	}
 	if latest.modelCapabilityRejected(outboundModel) {
 		return nil, denyOpenAITurn("model_not_supported")
+	}
+	if reason := openAIImageRequestRejection(ctx, latest, outboundModel); reason != "" {
+		return nil, denyOpenAITurn(reason)
 	}
 	if s.getOpenAIAccountModelTransientState().isBlocked(latest.ID, openAIAccountModelTransientModel(outboundModel), time.Now()) {
 		return nil, denyOpenAITurn("model_runtime_blocked")

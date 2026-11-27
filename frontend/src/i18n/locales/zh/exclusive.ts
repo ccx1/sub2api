@@ -4,6 +4,7 @@ export default {
   ownerEnabled: '允许本人使用', ownerEnabledHint: '仅修改管理员停用状态，不开启共享、不延长权益。', protectedGroups: '独享私有组不可手动移除，质检阶段组由质检规则维护。',
   pauseGroup: '停用私有分组', resumeGroup: '启用私有分组',
   title: '独享托管', onlyMe: '仅自己独享', pending: '待激活独享', active: '独享有效', expired: '独享已到期', revoked: '独享已撤销',
+  hostingPending: '等待托管', hostingSyncing: '同步托管状态中', hostingReady: '已托管', hostingStopped: '托管已暂停', hostingError: '托管异常，请联系管理员',
   pendingHint: '开启后账号不参与共享调度。保存后在账号卡片兑换独享码，仅本人通过私有分组调用。默认关闭时仍参与共享。',
   activate: '激活独享', code: '独享兑换码', preview: '预览规格', confirm: '确认激活',
   expiry: '独享到期', expiring: '独享将在 3 天内到期，请准备新的兑换码；到期后可重新激活。',

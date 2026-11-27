@@ -27,10 +27,10 @@ func TestConfiguredOutputTokensReachConversionsAndLegacyIngress(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 16, *chat.MaxOutputTokens)
-	anthropic, err := anthropicToResponses(cfg, &apicompat.AnthropicRequest{
+	anthropic, err := apicompat.AnthropicToResponsesWithMinOutputTokens(&apicompat.AnthropicRequest{
 		Model: "gpt-4o", MaxTokens: 1,
 		Messages: []apicompat.AnthropicMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
-	})
+	}, configuredMinOutputTokens(cfg))
 	require.NoError(t, err)
 	require.Equal(t, 16, *anthropic.MaxOutputTokens)
 	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":1}`)

@@ -31,6 +31,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/codextickettrace"
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -67,8 +68,6 @@ const (
 	// 上游域名被解析到 443 不可达的 IP 时（DNS 污染/路由异常），单个账号就要卡满
 	// 内核超时；而多账号故障转移是串行的，一次请求会阻塞数分钟且不写中间错误。
 	defaultUpstreamDialTimeout = 10 * time.Second
-	// defaultUpstreamDialKeepAlive: TCP keepalive 探测间隔，与 Go 默认值保持一致
-	defaultUpstreamDialKeepAlive = 30 * time.Second
 	// defaultUpstreamTLSHandshakeTimeout: TLS 握手超时（10秒）
 	// 与建连超时同量级，避免 TCP 已连通但对端不推进握手时无限等待
 	defaultUpstreamTLSHandshakeTimeout = 10 * time.Second
@@ -175,6 +174,7 @@ type httpUpstreamService struct {
 	clients           map[string]*upstreamClientEntry // 客户端缓存池，key 由隔离策略决定
 	// OpenAI 走 HTTP/HTTPS 代理时的 H2->H1 回退状态（key=标准化 proxyKey）
 	openAIHTTP2Fallbacks sync.Map
+	compressionCooldowns sync.Map
 }
 
 // NewHTTPUpstream 创建通用 HTTP 上游服务
@@ -244,10 +244,10 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 
 	// 执行请求
 	client := s.httpClientForUpstreamRequest(entry.client, req)
-	client = httpClientWithGrokAccessDeniedFallback(client)
+	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		lease := applyCPSCookieForExplicitEgress(next, proxyURL)
-		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, profile)
+		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, profile, s.upstreamDrainTimeout())
 		completeCPSCookieForExplicitEgress(next.Context(), lease, response)
 		return response, attemptErr
 	})
@@ -321,10 +321,10 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	}
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
-	client = httpClientWithGrokAccessDeniedFallback(client)
+	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		lease := applyCPSCookieForExplicitEgress(next, proxyURL)
-		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile)
+		response, attemptErr := doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile, s.upstreamDrainTimeout())
 		completeCPSCookieForExplicitEgress(next.Context(), lease, response)
 		return response, attemptErr
 	})
@@ -343,15 +343,26 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	return resp, nil
 }
 
+func (s *httpUpstreamService) upstreamDrainTimeout() time.Duration {
+	if s.cfg != nil && s.cfg.Gateway.StreamDataIntervalTimeout > 0 {
+		return time.Duration(s.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
+	}
+	return pkghttputil.DefaultUpstreamDrainTimeout
+}
+
 // doUpstreamRequest owns cancellation for one attempt, without cancelling the
 // caller's context (which may be detached for billing or reused for retries).
-func doUpstreamRequest(client *http.Client, req *http.Request) (result *http.Response, resultErr error) {
+func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...time.Duration) (result *http.Response, resultErr error) {
 	req, timingTrace := requesttiming.StartTransport(req)
 	defer func() { timingTrace.Response(result, resultErr) }()
 	_, observeCapture := requestcapture.FromContext(req.Context()).ObserveHTTPRequest(req, requestcapture.AccountFromContext(req.Context()))
 	defer func() { observeCapture(result, resultErr) }()
 
-	ctx, cancel := context.WithCancel(req.Context())
+	var drainTimeout time.Duration
+	if len(drainTimeouts) > 0 {
+		drainTimeout = drainTimeouts[0]
+	}
+	ctx, cancel := pkghttputil.NewUpstreamAttemptContext(req.Context(), drainTimeout)
 	tracedReq, finishTrace := codextickettrace.Start(req.WithContext(ctx))
 	resp, err := servertiming.Do(client, tracedReq)
 	// 解压初始化可能等待读取正文，响应头耗时需先完成记录。
@@ -434,7 +445,7 @@ type grokAccessDeniedFallbackTransport struct {
 	base http.RoundTripper
 }
 
-func httpClientWithGrokAccessDeniedFallback(client *http.Client) *http.Client {
+func httpClientWithGrokAccessDeniedFallback(client *http.Client, wrappers ...func(http.RoundTripper) http.RoundTripper) *http.Client {
 	if client == nil {
 		return nil
 	}
@@ -442,6 +453,9 @@ func httpClientWithGrokAccessDeniedFallback(client *http.Client) *http.Client {
 	base := clone.Transport
 	if base == nil {
 		base = http.DefaultTransport
+	}
+	for _, wrap := range wrappers {
+		base = wrap(base)
 	}
 	clone.Transport = &grokAccessDeniedFallbackTransport{base: base}
 	return &clone
@@ -1411,8 +1425,14 @@ func defaultPoolSettings(cfg *config.Config) poolSettings {
 // 建连没有任何超时上限，只能等内核 TCP 重传耗尽（Linux 约 130 秒）。
 func newUpstreamDialer() *net.Dialer {
 	return &net.Dialer{
-		Timeout:   defaultUpstreamDialTimeout,
-		KeepAlive: defaultUpstreamDialKeepAlive,
+		Timeout: defaultUpstreamDialTimeout,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     upstreamKeepAliveIdle,
+			Interval: upstreamKeepAliveInterval,
+			Count:    upstreamKeepAliveCount,
+		},
+		Control: upstreamDialControl,
 	}
 }
 

@@ -30,6 +30,7 @@ export interface UserPricingInterval {
   output_price: number | null
   cache_write_price: number | null
   cache_write_1h_price?: number | null
+  cache_write_12h_price?: number | null
   cache_read_price: number | null
   input_multiplier?: number | null
   output_multiplier?: number | null
@@ -39,11 +40,13 @@ export interface UserPricingInterval {
 }
 
 export interface UserSupportedModelPricing {
+  image_minimum_charge?: number | null
   billing_mode: BillingMode
   input_price: number | null
   output_price: number | null
   cache_write_price: number | null
   cache_write_1h_price?: number | null
+  cache_write_12h_price?: number | null
   cache_read_price: number | null
   reasoning_effort_multipliers?: Record<string, number> | null
   image_input_price: number | null

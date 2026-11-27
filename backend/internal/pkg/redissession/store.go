@@ -8,10 +8,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/rediscompat"
 	"github.com/redis/go-redis/v9"
 )
 
 var ErrNotConfigured = errors.New("redis session store not configured")
+
+// Take 原子消费会话，网络失败时也不能重复兑换授权码。
+func (s *Store) Take(ctx context.Context, id string, dest any) (bool, error) {
+	if s == nil || s.rdb == nil {
+		return false, ErrNotConfigured
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	raw, err := rediscompat.GetDel(ctx, s.rdb, s.dataKey(id))
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(raw, dest); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 // Store persists JSON sessions and single-use markers under one namespace.
 type Store struct {

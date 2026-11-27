@@ -18,7 +18,7 @@ func TestOpenAICPSImageHTTPKeepsOriginalProtocolMappingAndBilling(t *testing.T) 
 	for _, enabled := range []bool{false, true} {
 		s, upstream, account, c, _ := cpsHTTPFixture(t, []byte(cpsScopeImageBody), "data: "+cpsScopeImageFinal+"\n\n")
 		account.Extra[OpenAICPSEnabledExtraKey] = enabled
-		account.Credentials["model_mapping"] = map[string]any{"gpt-5.5": "gpt-5.4"}
+		account.Credentials["model_mapping"] = map[string]any{"gpt-5.5": "gpt-5.4", "gpt-image-2": "gpt-image-2"}
 		result, err := s.Forward(context.Background(), c, account, []byte(cpsScopeImageBody))
 		require.NoError(t, err)
 		if enabled {
@@ -51,11 +51,18 @@ func TestOpenAICPSImageWSFirstTurnUsesOriginalImageBilling(t *testing.T) {
 		}
 	}}
 	account := cpsWSAccount()
+	account.Credentials["model_mapping"] = map[string]any{"gpt-5.5": "gpt-5.5", "gpt-image-2": "gpt-image-2"}
 	server, done := startPassthroughLifecycleServer(t, t.Context(), svc, account, hooks)
 	defer server.Close()
 	client := dialPassthroughLifecycleClientWithPayload(t, server, `{"type":"response.create","model":"gpt-5.5","input":"draw","tools":[{"type":"image_generation","model":"gpt-image-2","size":"1024x1024"}],"tool_choice":{"type":"image_generation"}}`)
 	defer client.CloseNow()
-	requirePassthroughUpstreamWrite(t, upstream, 2*time.Second)
+	select {
+	case <-upstream.writes:
+	case err := <-done:
+		t.Fatalf("image turn was rejected before provider send: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("image turn did not reach provider")
+	}
 	upstream.Send(cpsScopeImageFinal)
 	frame, err := readPassthroughLifecycleFrame(t, client, 3*time.Second)
 	require.NoError(t, err)

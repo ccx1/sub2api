@@ -22,6 +22,7 @@ import (
 // Each settings revision gets a fresh pool. In-flight requests finish against
 // their snapshot; removed candidates cannot re-populate the new pool.
 type astraRoutingUpstream struct {
+	tickets         service.AstraTicketLifecycle
 	rotationCache   astraRotationCache
 	proxyResolver   service.AstraSourceProxyResolver
 	prepareCallMu   sync.Mutex
@@ -36,6 +37,14 @@ type astraRoutingUpstream struct {
 	revision        string
 	pool            *codexGatewayPinUpstream
 	historyRecorder func(service.AstraGatewayHistoryRecord, bool)
+}
+
+func (s *astraRoutingUpstream) SetAstraTicketLifecycle(provider service.AstraTicketLifecycle) {
+	s.tickets = provider
+}
+
+func (s *astraRoutingUpstream) unifiedTickets(ctx context.Context) bool {
+	return s.tickets != nil && s.tickets.UnifiedAstraTicketsEnabled(ctx)
 }
 
 func (s *astraRoutingUpstream) SetAstraGatewayHistoryRecorder(fn func(service.AstraGatewayHistoryRecord, bool)) {
@@ -73,6 +82,9 @@ func (s *astraRoutingUpstream) DoWithTLS(r *http.Request, p string, a int64, n i
 	}
 	if r != nil && service.IsNativeQualityProbe(r.Context()) {
 		return s.delegate.DoWithTLS(r, p, a, n, f)
+	}
+	if r != nil && s.unifiedTickets(r.Context()) && !service.IsOpenAICodexStateProbeRequest(r.Context()) && codexGatewayPinRequest(r) {
+		return s.doStoredAstraTicket(r, p, a, n, f)
 	}
 	if r != nil && service.IsCodexTicketProbeRequest(r.Context()) && codexGatewayPinRequest(r) && codexGatewayPinAstra(r) {
 		if pool := s.current(r.Context()); pool != nil && slices.Contains(pool.config.TargetAccountIDs, a) && !pool.config.ReplaceTicketCookieEnabled() {
@@ -152,6 +164,9 @@ func (s *astraRoutingUpstream) SetAstraGatewayPreparer(fn func(context.Context, 
 	s.prepareMu.Unlock()
 }
 func (s *astraRoutingUpstream) PrepareAstraGateway(ctx context.Context) error {
+	if s.unifiedTickets(ctx) {
+		return s.tickets.PrepareStoredAstraSources(ctx)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -251,6 +266,9 @@ func (s *astraRoutingUpstream) prepareAstraGateway(ctx context.Context) error {
 	return errors.New("no_qualified_source_route")
 }
 func (s *astraRoutingUpstream) AstraGatewaySnapshot(ctx context.Context) service.AstraGatewayRuntime {
+	if s.unifiedTickets(ctx) {
+		return s.tickets.StoredAstraSnapshot(ctx)
+	}
 	settings := s.cfg.AstraRouting(ctx)
 	result := service.AstraGatewayRuntime{GeneratedAt: time.Now(), Revision: settings.Revision, Sources: []service.AstraRouteStatus{}, Targets: []service.AstraRouteStatus{}, WS: []service.AstraWSStatus{}, Preparing: s.preparing.Load()}
 	pool := s.current(ctx)

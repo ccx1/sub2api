@@ -18,6 +18,7 @@ var OpsModelCapabilityRejectionNeedles = []string{
 }
 
 var OpsContextLimitRejectionNeedles = []string{
+	"request payload is too large",
 	"prompt is too long",
 	"context length exceeded",
 	"context_length_exceeded",
@@ -26,8 +27,14 @@ var OpsContextLimitRejectionNeedles = []string{
 }
 
 func IsOpsContextLimitRejection(status, upstreamStatus int, message string) bool {
+	if status == 400 && strings.Contains(strings.ToLower(message), "context_length_exceeded") {
+		return true
+	}
 	if upstreamStatus > 0 {
 		status = upstreamStatus
+	}
+	if status == 502 {
+		return strings.Contains(strings.ToLower(message), "context_length_exceeded")
 	}
 	if status != 400 && status != 413 && status != 422 {
 		return false

@@ -80,10 +80,10 @@ func TestAdminServiceBulkUpdateAccounts_ExcelBPSSettings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
-				{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-				{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-			}}
+			repo := newBulkOpenAISettingsRepo(
+				&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+				&Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+			)
 			svc := &adminServiceImpl{accountRepo: repo}
 			result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
 				AccountIDs: []int64{1, 2}, Extra: tt.extra,
@@ -121,7 +121,7 @@ func TestAdminServiceBulkUpdateAccounts_RejectsInvalidExcelBPSValues(t *testing.
 		{"openai_excel_bps_models": []any{nil}},
 		{"openai_excel_bps": false, "openai_excel_bps_models": true},
 	} {
-		repo := &accountRepoStubForBulkUpdate{}
+		repo := newBulkOpenAISettingsRepo(&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth})
 		svc := &adminServiceImpl{accountRepo: repo}
 		result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
 			AccountIDs: []int64{1}, Extra: extra,
@@ -138,7 +138,7 @@ func TestAdminServiceBulkUpdateAccounts_RejectsInvalidExcelBPSTargets(t *testing
 		name    string
 		account *Account
 	}{
-		{"missing", nil},
+		{"missing from batch snapshot", nil},
 		{"other platform", &Account{ID: 2, Platform: PlatformAnthropic, Type: AccountTypeOAuth}},
 		{"API key", &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}},
 		{"setup token", &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeSetupToken}},
@@ -157,11 +157,15 @@ func TestAdminServiceBulkUpdateAccounts_RejectsInvalidExcelBPSTargets(t *testing
 				{"openai_excel_bps_auto_disable_on_403": true},
 				{ExcelBPSAutoMoveOn403Key: true, ExcelBPS403TargetGroupIDKey: 0},
 			} {
-				repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
-					{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-				}}
+				repo := newBulkOpenAISettingsRepo(
+					&Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+				)
 				if target.account != nil {
 					repo.getByIDsAccounts = append(repo.getByIDsAccounts, target.account)
+					repo.getByIDAccounts[2] = target.account
+				} else {
+					// 前置读取后账号消失，后续批量快照必须继续拒绝部分写入。
+					repo.getByIDAccounts[2] = &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 				}
 				svc := &adminServiceImpl{accountRepo: repo}
 				result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
@@ -185,6 +189,7 @@ func TestAdminServiceBulkUpdateAccounts_ExcelBPSFilteredTargets(t *testing.T) {
 			listData:         []Account{{ID: 7}},
 			listResult:       &pagination.PaginationResult{Total: 1},
 			getByIDsAccounts: []*Account{account},
+			getByIDAccounts:  map[int64]*Account{7: account},
 		}
 		svc := &adminServiceImpl{accountRepo: repo}
 		result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
@@ -202,4 +207,15 @@ func TestAdminServiceBulkUpdateAccounts_ExcelBPSFilteredTargets(t *testing.T) {
 			require.Zero(t, repo.bulkUpdateCalls)
 		}
 	}
+}
+
+func newBulkOpenAISettingsRepo(accounts ...*Account) *accountRepoStubForBulkUpdate {
+	repo := &accountRepoStubForBulkUpdate{
+		getByIDsAccounts: accounts,
+		getByIDAccounts:  make(map[int64]*Account, len(accounts)),
+	}
+	for _, account := range accounts {
+		repo.getByIDAccounts[account.ID] = account
+	}
+	return repo
 }

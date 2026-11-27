@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"io"
 	"net/http"
 	"testing"
@@ -28,6 +29,10 @@ func TestOpenAICPSOpeningMissRemainsFailureAfterBackgroundSuccess(t *testing.T) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	require.Len(t, r.breakers[req.WSURL].failures, 1, "late preconnect success must not erase the missed fast-path budget")
+}
+
+func (d *cpsRecoveryDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, _ *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	return d.Dial(ctx, endpoint, headers, proxy)
 }
 
 type cpsRecoveryDialer struct {

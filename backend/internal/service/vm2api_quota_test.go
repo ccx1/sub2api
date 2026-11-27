@@ -153,7 +153,11 @@ func TestVM2APIQuotaFailureNeverFallsBackDirect(t *testing.T) {
 			require.Error(t, queryErr)
 			require.Error(t, resetErr)
 			require.ErrorContains(t, queryErr, "vm2api 管理接口返回 HTTP 502")
-			require.ErrorContains(t, resetErr, "vm2api 管理接口返回 HTTP 502")
+			if platform == PlatformOpenAI {
+				require.ErrorIs(t, resetErr, ErrOpenAIQuotaResetUnconfirmed)
+			} else {
+				require.ErrorContains(t, resetErr, "vm2api 管理接口返回 HTTP 502")
+			}
 			require.NotContains(t, queryErr.Error(), "private-oauth-token")
 			require.NotContains(t, resetErr.Error(), "private-oauth-token")
 			require.Equal(t, 2, calls)

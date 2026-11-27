@@ -43,6 +43,11 @@ func checkGroupSecurityPolicy(
 	if verdict == nil || verdict.Allowed {
 		return nil
 	}
+	if service.HasRecoveredContextPrivacy(c.Request.Context()) {
+		copy := *verdict
+		copy.Excerpt, copy.MatchedKeyword = "[Recovered context withheld]", "[Recovered context withheld]"
+		verdict = &copy
+	}
 
 	record := service.SecurityPolicyHitRecord{
 		RequestID:   c.Writer.Header().Get("X-Request-Id"),
@@ -53,9 +58,13 @@ func checkGroupSecurityPolicy(
 		Verdict:     verdict,
 		SessionMode: mode,
 	}
+	private := service.HasRecoveredContextPrivacy(c.Request.Context())
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if private {
+			ctx = service.WithRecoveredContextPrivacy(ctx)
+		}
 		securityPolicy.RecordHit(ctx, record)
 	}()
 

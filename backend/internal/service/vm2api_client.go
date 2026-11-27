@@ -75,6 +75,8 @@ const (
 
 func vm2apiCallTimeout(stage string) time.Duration {
 	switch stage {
+	case "reset_openai_quota":
+		return 70 * time.Second
 	case "import_credentials", "start_vm":
 		return vm2apiLongCallTimeout
 	case "create_vm", "stop_vm", "delete_vm", "configure_proxy":

@@ -75,6 +75,7 @@ func NormalizeAccountExecutionExtra(extra map[string]any) error {
 }
 
 var vm2APILocalExecutionKeys = []string{
+	OpenAISIWCEnabledKey,
 	OpenAICodexTicketEnabledExtraKey, "openai_cps_enabled",
 	"openai_cps_ticket_enabled", excelBPSExtraKey, PrismBrowserEnabledKey,
 }
@@ -105,7 +106,7 @@ func ValidateAccountExecutionPolicy(account *Account) error {
 		return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 托管必须选择有效连接")
 	}
 	if hasLocalExecutionStrategy(account.Extra) {
-		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 托管不能同时开启打票、借票、CPS、Excel / BPS 或 Prism")
+		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 托管不能同时开启打票、借票、CPS、Excel / BPS、Prism 或 SIWC")
 	}
 	return nil
 }

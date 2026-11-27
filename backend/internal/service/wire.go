@@ -74,6 +74,7 @@ func ProvideAuthService(
 	defaultSubAssigner DefaultSubscriptionAssigner,
 	affiliateService *AffiliateService,
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
+	mcpOAuthService *MCPOAuthService,
 ) *AuthService {
 	svc := NewAuthService(
 		entClient,
@@ -92,6 +93,9 @@ func ProvideAuthService(
 	)
 	svc.SetTencentCaptchaService(tencentCaptchaService)
 	svc.SetAliyunCaptchaService(aliyunCaptchaService)
+	if mcpOAuthService != nil {
+		svc.SetMCPGrantRevoker(mcpOAuthService)
+	}
 	return svc
 }
 
@@ -359,8 +363,11 @@ func ProvideCNProviderQuotaService(
 	proxyRepo ProxyRepository,
 	httpUpstream HTTPUpstream,
 	cfg *config.Config,
+	tlsProfiles *TLSFingerprintProfileService,
 ) *CNProviderQuotaService {
-	return NewCNProviderQuotaService(accountRepo, proxyRepo, httpUpstream, cfg)
+	svc := NewCNProviderQuotaService(accountRepo, proxyRepo, httpUpstream, cfg)
+	svc.SetTLSFingerprintProfileService(tlsProfiles)
+	return svc
 }
 
 // ProvideCNProviderBalanceService 构造国产供应商余额探测服务。
@@ -369,8 +376,11 @@ func ProvideCNProviderBalanceService(
 	proxyRepo ProxyRepository,
 	httpUpstream HTTPUpstream,
 	cfg *config.Config,
+	tlsProfiles *TLSFingerprintProfileService,
 ) *CNProviderBalanceService {
-	return NewCNProviderBalanceService(accountRepo, proxyRepo, httpUpstream, cfg)
+	svc := NewCNProviderBalanceService(accountRepo, proxyRepo, httpUpstream, cfg)
+	svc.SetTLSFingerprintProfileService(tlsProfiles)
+	return svc
 }
 
 // ProvideCNProviderBalanceCheckService 构造并启动周期余额/额度检测任务。
@@ -571,9 +581,11 @@ func ProvideRateLimitService(
 	tokenCacheInvalidator TokenCacheInvalidator,
 	ollamaCloudUsage *OllamaCloudUsageService,
 	accountOps *AccountOpsService,
+	tempUnschedTriggerCounter TempUnschedTriggerCounter,
 ) *RateLimitService {
 	svc := NewRateLimitService(accountRepo, usageRepo, cfg, geminiQuotaService, tempUnschedCache)
 	svc.accountOps = accountOps
+	svc.SetTempUnschedTriggerCounter(tempUnschedTriggerCounter)
 	if healthCache, ok := tempUnschedCache.(OpenAIAPIKeyHealthCache); ok {
 		svc.SetOpenAIAPIKeyHealthCache(healthCache)
 	}
@@ -699,6 +711,13 @@ func ProvideSystemOperationLockService(repo IdempotencyRepository, cfg *config.C
 
 func ProvideIdempotencyCleanupService(repo IdempotencyRepository, cfg *config.Config) *IdempotencyCleanupService {
 	svc := NewIdempotencyCleanupService(repo, cfg)
+	svc.Start()
+	return svc
+}
+
+// ProvideGeminiCachedContentService creates GeminiCachedContentService and starts its mutation recovery loop.
+func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compat *GeminiMessagesCompatService, cfg *config.Config) *GeminiCachedContentService {
+	svc := NewGeminiCachedContentService(repo, compat, cfg)
 	svc.Start()
 	return svc
 }
@@ -855,9 +874,10 @@ func ProvideOpsIngressRejectAggregator(opsRepo OpsRepository, opsService *OpsSer
 }
 
 // ProvideSettingService wires SettingService with group reader and proxy repo.
-func ProvideSettingService(settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config, vm2api *VM2APIService) *SettingService {
+func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config, vm2api *VM2APIService) *SettingService {
 	svc := NewSettingService(settingRepo, cfg)
 	svc.SetVM2APIService(vm2api)
+	svc.scopedAdminKeyRepo = scopedKeys
 	svc.SetDefaultSubscriptionGroupReader(groupRepo)
 	svc.SetProxyRepository(proxyRepo)
 	if err := svc.LoadForwardedClientIPSettings(context.Background()); err != nil {
@@ -896,8 +916,11 @@ func ProvideBillingCacheService(
 	rateRepo UserGroupRateRepository,
 	cfg *config.Config,
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
+	balanceNotifyService *BalanceNotifyService,
 ) *BillingCacheService {
-	return NewBillingCacheService(cache, userRepo, subRepo, apiKeyRepo, rpmCache, rateRepo, cfg, userPlatformQuotaRepo)
+	svc := NewBillingCacheService(cache, userRepo, subRepo, apiKeyRepo, rpmCache, rateRepo, cfg, userPlatformQuotaRepo)
+	svc.SetBalanceRejectionNotifier(balanceNotifyService)
+	return svc
 }
 
 // ProvideAPIKeyService wires APIKeyService and connects rate-limit cache invalidation.
@@ -911,10 +934,15 @@ func ProvideAPIKeyService(
 	cfg *config.Config,
 	billingCacheService *BillingCacheService,
 	concurrencyService *ConcurrencyService,
+	groupProtection *GroupAntiDistillationService,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
+	if billingCacheService != nil {
+		svc.SetBalanceRejectionNotifier(billingCacheService.balanceRejectionNotifier)
+	}
 	svc.SetConcurrencyService(concurrencyService)
+	svc.SetGroupAntiDistillationService(groupProtection)
 	return svc
 }
 
@@ -937,6 +965,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAuthService,
 	NewPasskeyService,
 	NewUserService,
+	NewMCPOAuthService,
 	ProvideAPIKeyService,
 	ProvideAPIKeyAuthCacheInvalidator,
 	ProvideAuthCacheInvalidationWorker,
@@ -956,6 +985,7 @@ var ProviderSet = wire.NewSet(
 	NewGatewayService,
 	NewOpenAIGatewayService,
 	ProvideOpenAIGatewayOptions,
+	NewGroupAntiDistillationService,
 	ProvideImageStorageSettingService,
 	ProvideImageTaskService,
 	ProvideBatchImageModelPricingResolver,
@@ -967,12 +997,15 @@ var ProviderSet = wire.NewSet(
 	NewOAuthService,
 	ProvideClaudeResetCreditService,
 	ProvideOpenAIOAuthService,
-	NewOpenAIExcelOAuthService,
+	ProvideOpenAIExcelOAuthService,
+	ProvideOpenAIOAuthReauthService,
+	ProvideAccountTokenGuardV2Service,
 	NewChannelMonitorV3ProbeRunner,
 	ProvideChannelMonitorV3Prober,
 	ProvideGrokOAuthService,
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
 	NewGeminiOAuthService,
+	ProvideGeminiCachedContentService,
 	NewGeminiQuotaService,
 	NewCompositeTokenCacheInvalidator,
 	wire.Bind(new(TokenCacheInvalidator), new(*CompositeTokenCacheInvalidator)),
@@ -1064,7 +1097,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(ChannelCacheInvalidator), new(*ChannelService)),
 	NewModelPricingResolver,
 	NewModelPlazaService,
-	NewContentModerationService,
+	ProvideContentModerationService,
 	wire.Bind(new(SecurityPolicyModelReviewer), new(*ContentModerationService)),
 	NewSecurityPolicyService,
 	NewAffiliateService,
@@ -1080,6 +1113,8 @@ var ProviderSet = wire.NewSet(
 	ProvideChannelMonitorV3Service,
 	NewChannelMonitorRequestTemplateService,
 	ProvideUserPlatformQuotaUsageFlusher,
+	NewUsageBillingLaneCombiner,
+	ProvideUsageBillingRepository,
 )
 
 // ProvideAntiDegradeService wires account protection with the administrator
@@ -1090,8 +1125,16 @@ func ProvideAntiDegradeService(admin AdminService, cfg *config.Config, plugins *
 	return svc
 }
 
-func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService) []OpenAIGatewayOption {
-	return []OpenAIGatewayOption{func(s *OpenAIGatewayService) { s.excelGrant = excel }}
+func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService, rpm RPMCache, groupProtection *GroupAntiDistillationService) []OpenAIGatewayOption {
+	return []OpenAIGatewayOption{func(s *OpenAIGatewayService) {
+		s.excelGrant = excel
+		s.rpmCache = rpm
+		s.SetGroupAntiDistillationService(groupProtection)
+	}}
+}
+
+func ProvideContentModerationService(settings SettingRepository, repo ContentModerationRepository, hashes ContentModerationHashCache, groups GroupRepository, users UserRepository, proxies ProxyRepository, keys APIKeyAuthCacheInvalidator, email *EmailService, accounts AccountRepository) *ContentModerationService {
+	return NewContentModerationService(settings, repo, hashes, groups, users, proxies, keys, email, accounts)
 }
 
 func ProvideChannelMonitorV3Prober(repo ChannelMonitorV3Repository, runner *ChannelMonitorV3ProbeRunner, settings *SettingService, cfg *config.Config) *ChannelMonitorV3Prober {
@@ -1104,6 +1147,11 @@ func ProvideChannelMonitorV3Prober(repo ChannelMonitorV3Repository, runner *Chan
 
 func ProvideChannelMonitorV3Service(repo ChannelMonitorV3Repository, groups GroupRepository) *ChannelMonitorV3Service {
 	return NewChannelMonitorV3Service(repo, groups)
+}
+
+// ProvideUsageBillingRepository 以按用户合并结算的通道作为各服务使用的计费仓储。
+func ProvideUsageBillingRepository(lanes *UsageBillingLaneCombiner) UsageBillingRepository {
+	return lanes
 }
 
 // ProvideUserPlatformQuotaUsageFlusher 创建并启动 UserPlatformQuotaUsageFlusher。

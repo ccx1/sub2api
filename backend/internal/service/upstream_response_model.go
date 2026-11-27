@@ -241,6 +241,7 @@ func applyObservedUpstreamResponseModel(c *gin.Context, result *OpenAIForwardRes
 	}
 	result.UpstreamResponseModel = observedUpstreamResponseModel(c)
 	result.UpstreamResponseModelConflict = observedUpstreamResponseModelConflict(c)
+	result.UpstreamResponseServiceTier = observedUpstreamResponseServiceTier(c)
 }
 
 func applyObservedGatewayResponseModel(c *gin.Context, result *ForwardResult) {
@@ -249,6 +250,7 @@ func applyObservedGatewayResponseModel(c *gin.Context, result *ForwardResult) {
 	}
 	result.UpstreamResponseModel = observedUpstreamResponseModel(c)
 	result.UpstreamResponseModelConflict = observedUpstreamResponseModelConflict(c)
+	result.UpstreamResponseServiceTier = observedUpstreamResponseServiceTier(c)
 }
 
 func observedUpstreamResponseModelConflict(c *gin.Context) bool {

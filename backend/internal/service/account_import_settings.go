@@ -16,12 +16,19 @@ import (
 const SettingKeyAccountImportSettings = "account_import_settings"
 
 type AccountImportSettings struct {
-	Enabled            bool   `json:"enabled"`
-	ProtectionEnabled  bool   `json:"protection_enabled"`
-	CodexTicketEnabled bool   `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled    bool   `json:"excel_bps_enabled"`
-	ExecutionMode      string `json:"execution_mode"`
-	VM2APIConnectionID string `json:"vm2api_connection_id"`
+	JSONImportAutoSchedule map[string]bool          `json:"json_import_auto_schedule,omitempty"`
+	TwoFALoginAutoSchedule map[string]bool          `json:"two_fa_login_auto_schedule,omitempty"`
+	ProbeEnabled           bool                     `json:"upstream_billing_probe_enabled"`
+	GroupSyncEnabled       bool                     `json:"upstream_billing_group_sync_enabled"`
+	Credentials            map[string]any           `json:"credentials,omitempty"`
+	OpenAIRPMLimit         *int                     `json:"openai_rpm_limit,omitempty"`
+	ErrorRules             *AccountImportErrorRules `json:"error_rules,omitempty"`
+	Enabled                bool                     `json:"enabled"`
+	ProtectionEnabled      bool                     `json:"protection_enabled"`
+	CodexTicketEnabled     bool                     `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled        bool                     `json:"excel_bps_enabled"`
+	ExecutionMode          string                   `json:"execution_mode"`
+	VM2APIConnectionID     string                   `json:"vm2api_connection_id"`
 	// 旧配置缺少该字段时按“对所有模型启用、子选项关闭”读取，与原导入行为一致。
 	ExcelBPSOptions ExcelBPSOptions `json:"excel_bps_options"`
 	ProxyMode       string          `json:"proxy_mode"`
@@ -72,6 +79,7 @@ func (s *SettingService) UpdateAccountImportSettings(ctx context.Context, input 
 		return nil, infraerrors.ServiceUnavailable("ACCOUNT_IMPORT_SETTINGS_UNAVAILABLE", "账号导入默认设置服务不可用")
 	}
 	input.Extra = cloneAccountImportMap(input.Extra)
+	input.Credentials = cloneAccountImportMap(input.Credentials)
 	input.ProxyID = cloneAccountValuePointer(input.ProxyID)
 	if err := normalizeAccountImportSettings(&input); err != nil {
 		return nil, err
@@ -112,6 +120,38 @@ var accountImportCPSKeys = []string{OpenAICPSEnabledExtraKey, OpenAICPSTicketEna
 var accountImportCPSProfileKeys = []string{OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey}
 
 func normalizeAccountImportSettings(settings *AccountImportSettings) error {
+	for _, choices := range []map[string]bool{settings.JSONImportAutoSchedule, settings.TwoFALoginAutoSchedule} {
+		for platform := range choices {
+			if !isKnownAccountImportPlatform(platform) {
+				return infraerrors.BadRequest("INVALID_IMPORT_SCHEDULING", "unknown platform in import scheduling")
+			}
+		}
+	}
+	if settings.GroupSyncEnabled && !settings.ProbeEnabled {
+		return ErrUpstreamBillingGroupSyncRequiresProbe
+	}
+	if settings.OpenAIRPMLimit != nil {
+		if err := ValidateOpenAIRPMLimit(*settings.OpenAIRPMLimit); err != nil {
+			return err
+		}
+	}
+	for key := range settings.Credentials {
+		if key != "openai_capabilities" && key != "qwen_video_protocol" && key != GeminiExplicitCacheUpstreamCredentialKey && key != GeminiExplicitCacheUpstreamMaxTTLCredentialKey && key != qwenSessionCacheCredential && key != qwenStrictSessionCredential && key != credKeyHeaderOverrideEnabled && key != credKeyHeaderOverrides {
+			return invalidGatewayOptions()
+		}
+	}
+	if err := NormalizeHeaderOverrideCredentials(settings.Credentials); err != nil {
+		return err
+	}
+	if err := ValidateHeaderOverrideVariableUsage(AccountTypeAPIKey, settings.Credentials); err != nil {
+		return err
+	}
+	if err := validateAccountGatewayValues(settings.Extra, settings.Credentials); err != nil {
+		return err
+	}
+	if err := validateAccountImportErrorRules(settings.ErrorRules); err != nil {
+		return err
+	}
 	mode, err := normalizeAccountExecutionMode(settings.ExecutionMode)
 	if err != nil {
 		return err
@@ -119,6 +159,9 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 	settings.ExecutionMode = mode
 	settings.VM2APIConnectionID = strings.TrimSpace(settings.VM2APIConnectionID)
 	if mode == AccountExecutionModeVM2API {
+		if settings.ProbeEnabled || settings.GroupSyncEnabled {
+			return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 导入默认不能开启本地上游账单探测或分组同步")
+		}
 		if settings.VM2APIConnectionID == "" {
 			return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 导入默认必须选择有效连接")
 		}
@@ -163,7 +206,47 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 
 func validateAccountImportExtra(extra map[string]any) error {
 	allowed := make(map[string]bool)
+	for _, key := range openAIPassthroughImportKeys {
+		allowed[key] = true
+		if value, exists := extra[key]; exists {
+			if _, valid := value.(bool); !valid {
+				return invalidGatewayOptions()
+			}
+		}
+	}
+	clearDisabledOpenAIPassthroughFilter(extra)
+	allowed[featureKeyWebSearchEmulation] = true
+	allowed[AccountExtraOpenAIImageSizeTiers] = true
+	if err := ValidateOpenAIImageSizeTiersExtra(extra); err != nil {
+		return err
+	}
+	for _, key := range accountQuotaConfigKeys {
+		allowed[key] = true
+	}
+	if err := validateAccountQuotaConfig(extra); err != nil {
+		return err
+	}
+	allowed[anthropicStripClaudeCodeIdentityExtraKey] = true
+	for _, key := range []string{"cache_ttl_billing_from_request", "domestic_route_auto_schedule"} {
+		allowed[key] = true
+		if value, exists := extra[key]; exists {
+			if _, ok := value.(bool); !ok {
+				return infraerrors.BadRequest("INVALID_ACCOUNT_IMPORT_EXTRA", key+" must be boolean")
+			}
+		}
+	}
+	allowed[AccountProbePenaltyExtraKey] = true
+	if err := ValidateAccountProbePenaltyExtra(extra); err != nil {
+		return err
+	}
+	if err := validateAnthropicStripIdentityExtra(PlatformAnthropic, AccountTypeAPIKey, extra); err != nil {
+		return err
+	}
 	allowed[openAIRequestTimezoneExtraKey] = true
+	allowed[OpenAIUploadTimeoutExtraKey] = true
+	if err := ValidateOpenAIUploadTimeoutExtra(PlatformOpenAI, extra); err != nil {
+		return err
+	}
 	if err := ValidateOpenAIRequestTimezoneExtra(PlatformOpenAI, extra); err != nil {
 		return err
 	}

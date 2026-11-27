@@ -37,17 +37,19 @@ func (s *PaymentConfigService) ListProviderInstances(ctx context.Context) ([]*db
 
 // ProviderInstanceResponse is the API response for a provider instance.
 type ProviderInstanceResponse struct {
-	ID              int64             `json:"id"`
-	ProviderKey     string            `json:"provider_key"`
-	Name            string            `json:"name"`
-	Config          map[string]string `json:"config"`
-	SupportedTypes  []string          `json:"supported_types"`
-	Limits          string            `json:"limits"`
-	Enabled         bool              `json:"enabled"`
-	RefundEnabled   bool              `json:"refund_enabled"`
-	AllowUserRefund bool              `json:"allow_user_refund"`
-	SortOrder       int               `json:"sort_order"`
-	PaymentMode     string            `json:"payment_mode"`
+	FeeRate         *float64           `json:"fee_rate"`
+	MethodFeeRates  map[string]float64 `json:"method_fee_rates"`
+	ID              int64              `json:"id"`
+	ProviderKey     string             `json:"provider_key"`
+	Name            string             `json:"name"`
+	Config          map[string]string  `json:"config"`
+	SupportedTypes  []string           `json:"supported_types"`
+	Limits          string             `json:"limits"`
+	Enabled         bool               `json:"enabled"`
+	RefundEnabled   bool               `json:"refund_enabled"`
+	AllowUserRefund bool               `json:"allow_user_refund"`
+	SortOrder       int                `json:"sort_order"`
+	PaymentMode     string             `json:"payment_mode"`
 }
 
 // ListProviderInstancesWithConfig returns provider instances with decrypted config.
@@ -61,6 +63,7 @@ func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Conte
 	for _, inst := range instances {
 		resp := ProviderInstanceResponse{
 			ID: int64(inst.ID), ProviderKey: inst.ProviderKey, Name: inst.Name,
+			FeeRate: inst.FeeRate, MethodFeeRates: inst.MethodFeeRates,
 			SupportedTypes: splitTypes(inst.SupportedTypes), Limits: inst.Limits,
 			Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
 			SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
@@ -111,6 +114,7 @@ var pendingOrderStatuses = []string{
 // Key matching is case-insensitive. Non-listed keys (e.g. appId, notifyUrl,
 // stripe publishableKey) are returned in plaintext by the admin GET API.
 var providerSensitiveConfigFields = map[string]map[string]struct{}{
+	payment.TypeBEpusdt:   {"apitoken": {}},
 	payment.TypeEasyPay:   {"pkey": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}},
@@ -123,6 +127,7 @@ var providerSensitiveConfigFields = map[string]map[string]struct{}{
 // all provider identity fields that are snapshotted into orders or used by
 // webhook/refund verification.
 var providerPendingOrderProtectedConfigFields = map[string]map[string]struct{}{
+	payment.TypeBEpusdt:   {"apitoken": {}, "apibase": {}, "currency": {}},
 	payment.TypeEasyPay:   {"pkey": {}, "pid": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}, "appid": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}, "appid": {}, "mpappid": {}, "mchid": {}, "publickeyid": {}, "certserial": {}},
@@ -178,11 +183,21 @@ func (s *PaymentConfigService) countPendingOrdersByPlan(ctx context.Context, pla
 }
 
 var validProviderKeys = map[string]bool{
+	payment.TypeBEpusdt: true,
 	payment.TypeEasyPay: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true,
 }
 
 func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
+	if req.ProviderKey == payment.TypeBEpusdt && (req.RefundEnabled || req.AllowUserRefund) {
+		return nil, infraerrors.BadRequest("VALIDATION_ERROR", "bepusdt refunds are not supported")
+	}
 	typesStr := joinTypes(req.SupportedTypes)
+	if err := validateProviderFeeRate(req.FeeRate); err != nil {
+		return nil, err
+	}
+	if err := validateProviderMethodFeeRates(req.ProviderKey, typesStr, req.MethodFeeRates); err != nil {
+		return nil, err
+	}
 	if err := validateProviderRequest(req.ProviderKey, req.Name, typesStr); err != nil {
 		return nil, err
 	}
@@ -206,6 +221,7 @@ func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req C
 	allowUserRefund := req.AllowUserRefund && req.RefundEnabled
 	return s.entClient.PaymentProviderInstance.Create().
 		SetProviderKey(req.ProviderKey).SetName(req.Name).SetConfig(enc).
+		SetNillableFeeRate(req.FeeRate).SetMethodFeeRates(req.MethodFeeRates).
 		SetSupportedTypes(typesStr).SetEnabled(req.Enabled).SetPaymentMode(req.PaymentMode).
 		SetSortOrder(req.SortOrder).SetLimits(req.Limits).SetRefundEnabled(req.RefundEnabled).
 		SetAllowUserRefund(allowUserRefund).
@@ -218,6 +234,13 @@ func validateProviderRequest(providerKey, name, supportedTypes string) error {
 	}
 	if !validProviderKeys[providerKey] {
 		return infraerrors.BadRequest("VALIDATION_ERROR", fmt.Sprintf("invalid provider key: %s", providerKey))
+	}
+	if providerKey == payment.TypeBEpusdt {
+		for _, method := range splitTypes(supportedTypes) {
+			if !payment.IsBEpusdtTradeType(method) {
+				return infraerrors.BadRequest("VALIDATION_ERROR", "unsupported bepusdt payment network")
+			}
+		}
 	}
 	// supported_types can be empty (provider accepts no payment types until configured)
 	return nil
@@ -313,6 +336,24 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.SupportedTypes != nil {
 		nextSupportedTypes = joinTypes(req.SupportedTypes)
 	}
+	if current.ProviderKey == payment.TypeBEpusdt {
+		if err := validateProviderRequest(current.ProviderKey, current.Name, nextSupportedTypes); err != nil {
+			return nil, err
+		}
+		if (req.RefundEnabled != nil && *req.RefundEnabled) || (req.AllowUserRefund != nil && *req.AllowUserRefund) {
+			return nil, infraerrors.BadRequest("VALIDATION_ERROR", "bepusdt refunds are not supported")
+		}
+	}
+	if req.FeeRate.Set {
+		if err := validateProviderFeeRate(req.FeeRate.Value); err != nil {
+			return nil, err
+		}
+	}
+	if req.MethodFeeRates != nil {
+		if err := validateProviderMethodFeeRatesUpdate(current.ProviderKey, nextSupportedTypes, req.MethodFeeRates, current.MethodFeeRates); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.validateVisibleMethodEnablementConflicts(ctx, id, current.ProviderKey, nextSupportedTypes, nextEnabled); err != nil {
 		return nil, err
 	}
@@ -372,6 +413,16 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 		}
 	}
 	u := s.entClient.PaymentProviderInstance.UpdateOneID(id)
+	if req.FeeRate.Set {
+		if req.FeeRate.Value == nil {
+			u.ClearFeeRate()
+		} else {
+			u.SetFeeRate(*req.FeeRate.Value)
+		}
+	}
+	if req.MethodFeeRates != nil {
+		u.SetMethodFeeRates(req.MethodFeeRates)
+	}
 	if req.Name != nil {
 		u.SetName(*req.Name)
 	}

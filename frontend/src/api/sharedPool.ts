@@ -33,6 +33,9 @@ export interface SharedPoolOverview extends SharedPoolCapacity {
   updated_at: string; tiers: SharedPoolTier[]
 }
 export interface SharedAccount {
+	openai_rpm_limit?: number
+	web_search_emulation?: 'default' | 'enabled' | 'disabled'
+	openai_image_size_tiers?: string[]
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
   vm2api?: VM2APIStatus | null
@@ -72,6 +75,9 @@ export interface SharedExclusiveState {
 }
 export interface ExclusiveUserGroup { id: number; name: string; platform: SharedPlatform; exclusive_owner_user_id: number }
 export interface SharedAccountInput {
+	openai_rpm_limit?: number
+	web_search_emulation?: 'default' | 'enabled' | 'disabled'
+	openai_image_size_tiers?: string[]
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
   openai_request_timezone?: string
@@ -90,8 +96,11 @@ export interface SharedAccountInput {
 export interface SharedAccountAllocationInput {
   group_ids?: number[]; admin_disabled?: boolean; enabled?: boolean; subscription_tier?: string; priority?: number
 }
-export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
+export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'openai_rpm_limit' | 'web_search_emulation' | 'openai_image_size_tiers' | 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
 export interface SharedAccountImportDefaults {
+	openai_rpm_limit?: number
+	web_search_emulation?: 'default' | 'enabled' | 'disabled'
+	openai_image_size_tiers?: string[]
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
   openai_request_timezone?: string
@@ -106,6 +115,9 @@ export interface SharedConfig extends SharedSettlementPolicy {
   import_defaults?: SharedAccountImportDefaults
 }
 export interface SharedImportDefaults {
+	openai_rpm_limit?: number
+	web_search_emulation?: 'default' | 'enabled' | 'disabled'
+	openai_image_size_tiers?: string[]
   execution_mode?: AccountExecutionMode
   vm2api_connection_id?: string
   openai_request_timezone?: string
@@ -200,7 +212,7 @@ export const sharedPoolAPI = {
   getAvailableModels: async (id: number) => (await apiClient.get<ClaudeModel[]>(`${userPath}/accounts/${id}/models`)).data,
   getUsage: async (id: number, source: 'passive' | 'active' = 'active', signal?: AbortSignal, force = false) => (await apiClient.get<SharedAccountUsageInfo>(`${userPath}/accounts/${id}/usage`, { params: { source, ...(force ? { force: true } : {}) }, signal })).data,
   refreshQuota: async (id: number) => (await apiClient.post<SharedQuotaRefreshResult>(`${userPath}/accounts/${id}/quota/refresh`)).data,
-  resetQuota: async (id: number) => (await apiClient.post<SharedQuotaResetResult>(`${userPath}/accounts/${id}/reset-quota`, undefined, { timeout: 90_000 })).data,
+  resetQuota: async (id: number, operationKey?: string) => (await apiClient.post<SharedQuotaResetResult>(`${userPath}/accounts/${id}/reset-quota`, undefined, { timeout: 90_000, headers: operationKey ? { 'Idempotency-Key': operationKey } : undefined })).data,
   remove: async (id: number) => { await apiClient.delete(`${userPath}/accounts/${id}`) },
   enable: async (id: number, enabled: boolean, dispatchConsent?: boolean) => (await apiClient.post<SharedAccount>(`${userPath}/accounts/${id}/enabled`, { enabled, ...(dispatchConsent !== undefined ? { dispatch_consent: dispatchConsent } : {}) })).data,
   protection: async (id: number, enabled: boolean) => (await apiClient.post<SharedAccount>(`${userPath}/accounts/${id}/protection`, { enabled, confirm_disable: !enabled })).data,

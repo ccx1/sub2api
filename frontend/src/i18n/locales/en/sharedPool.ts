@@ -109,6 +109,6 @@ export default {
   adminStop: 'Disable as administrator', userId: 'User ID', inherit: 'Inherit default rules', userRateHint: 'A user multiplier overrides tier rates for all their authorized accounts. A blank multiplier follows tier and global defaults; blank shares inherit global settings. Zero is valid. Historical earnings stay unchanged.',
   noEarnings: 'No earnings yet', userEarningsTitle: 'User earnings', userEarningsHint: 'Aggregate shared account earnings by contributor, including consumer charges, contributor earnings, and platform earnings.', accountsCount: 'Accounts', accountTiers: 'Account tiers', entriesCount: 'Ledger entries', time: 'Time', billed: 'Actual consumer charge', ownerAmount: 'Contributor earnings', platformAmount: 'Platform share earnings',
   sharedGroup: 'Use as shared pool', sharedGroupHint: 'Public to all users while accounts are available. Requires a standard, non-exclusive group.',
-  sharedOnly: 'User shared accounts', platformOnly: 'Platform accounts', allAccounts: 'All accounts', sharedBadge: 'Shared',
+  exclusiveOnly: 'Exclusive accounts', sharedOnly: 'Shared accounts', platformOnly: 'Platform-owned accounts', allAccounts: 'All accounts', exclusiveBadge: 'Exclusive', sharedBadge: 'Shared', platformBadge: 'Platform-owned',
   status: { active: 'Active', inactive: 'Inactive', error: 'Error', expired: 'Expired', disabled: 'Disabled', unavailable: 'Unavailable', rate_limited: 'Rate limited', overloaded: 'Busy', paused: 'Paused' }
 }

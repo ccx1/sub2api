@@ -93,7 +93,7 @@ func TestOpenAIQuotaRecoverySnapshotGuards(t *testing.T) {
 			updates := zeroQuotaUpdates()
 			tc.change(updates)
 			recoverOpenAIQuotaRateLimit(context.Background(), repo, observeOpenAIQuotaRecovery(&repo.account, time.Now()), updates)
-			require.Equal(t, tc.want, repo.account.RateLimitResetAt == nil)
+			require.Equal(t, tc.want, repo.account.RateLimitResetAt == nil, "updates=%v; now=%s; clock=%s; clears=%d", updates, time.Now().Format(time.RFC3339Nano), time.Unix(0, codexObservationClock.Load()).UTC().Format(time.RFC3339Nano), repo.clears)
 			if !tc.want {
 				require.Zero(t, repo.clears)
 			}
@@ -267,7 +267,7 @@ func TestOpenAIQuotaRecoveryProbeResponse(t *testing.T) {
 			require.Equal(t, 1, repo.writes)
 			require.NotEmpty(t, updates)
 			require.Contains(t, repo.account.Extra, "codex_usage_updated_at")
-			require.Equal(t, tc.want, repo.account.RateLimitResetAt == nil)
+			require.Equal(t, tc.want, repo.account.RateLimitResetAt == nil, "updates=%v; now=%s; clock=%s; clears=%d", updates, time.Now().Format(time.RFC3339Nano), time.Unix(0, codexObservationClock.Load()).UTC().Format(time.RFC3339Nano), repo.clears)
 			require.Equal(t, tc.want, repo.clears == 1)
 		})
 	}
@@ -280,4 +280,33 @@ func TestOpenAIQuotaRecoveryUnblocksRuntimeScheduling(t *testing.T) {
 	require.True(t, gateway.isOpenAIAccountRequestRuntimeBlocked(&repo.account, "gpt-5", false))
 	recoverOpenAIQuotaRateLimit(context.Background(), repo, observeOpenAIQuotaRecovery(&repo.account, time.Now()), zeroQuotaUpdates())
 	require.False(t, gateway.isOpenAIAccountRequestRuntimeBlocked(&repo.account, "gpt-5", false))
+}
+
+func TestOpenAIQuotaRecoveryLocalLogicalClockWaitIsBounded(t *testing.T) {
+	local := nextCodexObservationTime()
+	before := local.Add(-time.Nanosecond)
+	actual, ok := waitForLocalOpenAIQuotaObservation(context.Background(), local, before)
+	require.True(t, ok)
+	require.False(t, actual.Before(local), "必须真正跨过逻辑版本的壁钟时间")
+	_, ok = waitForLocalOpenAIQuotaObservation(context.Background(), local.Add(time.Hour), before)
+	require.False(t, ok, "真正未来时间仍拒绝")
+	_, ok = waitForLocalOpenAIQuotaObservation(context.Background(), local.Add(time.Nanosecond), before)
+	require.False(t, ok, "非本进程当前版本即使只超前数纳秒也拒绝")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, ok = waitForLocalOpenAIQuotaObservation(ctx, local, before)
+	require.False(t, ok, "取消期间不得解除保护")
+}
+
+func TestOpenAIQuotaRecoveryHeaderValidationDoesNotAdvanceObservationClock(t *testing.T) {
+	headers := make(http.Header)
+	headers.Set("x-codex-primary-used-percent", "0")
+	headers.Set("x-codex-primary-window-minutes", "10080")
+	headers.Set("x-codex-secondary-used-percent", "0")
+	headers.Set("x-codex-secondary-window-minutes", "300")
+	observed := ParseCodexRateLimitHeaders(headers)
+	require.NotNil(t, observed)
+	clock := codexObservationClock.Load()
+	require.True(t, hasCompleteOpenAIQuotaRecoveryHeaders(headers))
+	require.Equal(t, clock, codexObservationClock.Load(), "校验同一次响应不能创建第二份逻辑采样")
 }

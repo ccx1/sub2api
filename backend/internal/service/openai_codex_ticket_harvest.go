@@ -37,7 +37,7 @@ func (s *OpenAIGatewayService) probeOnceOpenAICodexTicket(ctx context.Context, a
 	_, _ = execute()
 }
 
-func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Context, account *Account, model string) {
+func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicketAttempt(ctx context.Context, account *Account, model string) {
 	ctx = withCodexTicketHarvestProbe(ctx)
 	account = s.reloadOpenAICodexTicketProbeAccount(ctx, account)
 	if account == nil || !isOpenAICodexTicketAccount(account, model) {
@@ -53,7 +53,9 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 	now := time.Now()
 	// 自动任务只补不足或临期的库存，主票仍然服务当前业务。
 	if !isCodexTicketManualRetry(ctx) && !s.codexTicketInventoryNeedsRefresh(account, model, cfg, now) {
-		return
+		if !s.UnifiedAstraTicketsEnabled(ctx) || s.storedAstraTicket(ctx, account) != nil {
+			return
+		}
 	}
 	token, _, err := s.GetAccessToken(ctx, account)
 	if err != nil || strings.TrimSpace(token) == "" {
@@ -63,6 +65,7 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 		(s.openAICodexTicketCooling(account, token) || s.openAICodexTicketBackoffActive(account, token, model)) {
 		return
 	}
+	seed, _ := ctx.Value(astraTicketSeedKey{}).(*astraTicketSeed)
 	ctx, proxy, err := s.reserveCodexTicketHarvest(ctx, account, model, cfg)
 	if err != nil || (proxy.url == "" && proxy.policy.mode != CodexTicketProxyModeAccount) {
 		return
@@ -79,13 +82,24 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 		Timeout: time.Duration(cfg.HarvestAttemptTimeoutSeconds) * time.Second, CheckControls: true, Attempt: attempt,
 		Config: &cfg, SubscriptionTier: openAICodexTicketSubscriptionTier(account), HarvestProxyPolicy: &proxy.policy,
 		CookieJar: newOpenAICodexTicketCookieJar(), SessionID: &harvestSessionID, HarvestProxy: &proxy}
+	if s.UnifiedAstraTicketsEnabled(ctx) && (containsAstraAccount(s.cfg.AstraRouting(ctx).CookiePool.SourceAccountIDs, account.ID) ||
+		containsAstraAccount(s.cfg.AstraRouting(ctx).CookiePool.TargetAccountIDs, account.ID)) {
+		input.AstraSelection, input.AstraHeaders = s.astraSelectionKey(ctx), http.Header{}
+	}
+	if seed != nil {
+		input.AstraSeed, input.State = seed, seed.ticket.State
+		input.CookieJar = newOpenAICodexTicketCookieJarFromSnapshot(seed.ticket.Astra.Cookies, seed.ticket.CapturedAt, nil)
+	}
 	responseFailureAccepted := false
 	input.ResponseFailureAccepted = &responseFailureAccepted
 	if schedule := codexTicketScheduleFrom(ctx); schedule != nil {
 		input.SessionEpoch = &schedule.reservation.SessionEpoch
 	}
 	defer s.finishOpenAICodexTicketHarvest(ctx, &input)
-	if !isCodexTicketManualRetry(ctx) && cfg.RefreshStrategy != config.CodexTicketRefreshReplace &&
+	if outcome, _ := ctx.Value(astraHarvestOutcomeKey{}).(*astraHarvestOutcome); outcome != nil {
+		defer func() { outcome.success, outcome.reason = attempt.Success, attempt.Reason }()
+	}
+	if input.AstraSelection == "" && !isCodexTicketManualRetry(ctx) && cfg.RefreshStrategy != config.CodexTicketRefreshReplace &&
 		!(config.CodexTicketUsageAgedEnabled(cfg) && cfg.CookieRefreshMode == config.CodexTicketCookieFreshPerTicket) &&
 		s.revalidateExistingCodexTicket(ctx, &input) {
 		return
@@ -211,6 +225,10 @@ func (s *OpenAIGatewayService) harvestVerifiedOpenAICodexTicket(ctx context.Cont
 			ticket.State, ticket.Length = "", 0
 			ticket.IssuedAt, ticket.StateExpiresAt = time.Time{}, time.Time{}
 		}
+	}
+	if err := s.captureAstraTicketMaterial(ctx, input, ticket); err != nil {
+		attempt.Reason = "borrow_material_invalid"
+		return
 	}
 	// 新采集的票是谱系起点；之后的软复验会刷新 CapturedAt，但谱系时间保持不变。
 	ticket.OriginCapturedAt = ticket.CapturedAt

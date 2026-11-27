@@ -203,6 +203,27 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	if err := applySharedImportTimezone(&entry.input, defaults, object); err != nil {
 		entry.item.Message = "文件中的请求时区配置无效"
 	}
+	if err := applySharedImportRPMLimit(&entry.input, defaults, object); err != nil {
+		entry.item.Message = "文件中的 OpenAI RPM 配置无效"
+	}
+	if err := applySharedImportImageSizes(&entry.input, defaults, object); err != nil {
+		entry.item.Message = "文件中的生图尺寸档位无效"
+	}
+	if objectValue {
+		extra, _ := object["extra"].(map[string]any)
+		if raw, configured := extra["web_search_emulation"]; configured && entry.input.Type == service.AccountTypeAPIKey && (entry.input.Platform == service.PlatformOpenAI || entry.input.Platform == service.PlatformAnthropic) {
+			switch raw {
+			case "default", "enabled", "disabled":
+				entry.input.WebSearchEmulation = new(raw.(string))
+			case true:
+				entry.input.WebSearchEmulation = new("enabled")
+			case false:
+				entry.input.WebSearchEmulation = new("default")
+			default:
+				entry.item.Message = "文件中的搜索仿真配置无效"
+			}
+		}
+	}
 	if objectValue {
 		extra, _ := object["extra"].(map[string]any)
 		for key, target := range map[string]**string{"execution_mode": &entry.input.ExecutionMode, "vm2api_connection_id": &entry.input.VM2APIConnectionID} {

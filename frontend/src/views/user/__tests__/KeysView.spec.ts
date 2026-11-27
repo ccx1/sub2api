@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
-import type { ApiKey } from '@/types'
+import type { ApiKey, Group } from '@/types'
 import { keysAPI } from '@/api'
 import KeysView from '../KeysView.vue'
 
@@ -167,7 +167,7 @@ const TablePageLayoutStub = {
 
 const DataTableStub = {
   name: 'DataTable',
-  props: { columns: Array, data: Array, selectedKeys: Array, selectable: Boolean },
+  props: { columns: Array, data: Array, selectedKeys: Array, selectable: Boolean, loading: Boolean },
   emits: ['sort', 'update:selectedKeys'],
   template: `
     <div>
@@ -184,9 +184,13 @@ const DataTableStub = {
           <slot name="cell-id" :value="row.id" :row="row" />
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
+        <div data-test="key-group"><slot name="cell-group" :row="row" /></div>
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
+        </div>
+        <div data-test="usage">
+          <slot name="cell-usage" :row="row" />
         </div>
         <div
           v-if="columns.some((col) => col.key === 'last_used_ip')"
@@ -259,7 +263,13 @@ const mountView = async () => {
         UseKeyModal: true,
         BulkEditKeysModal: true,
         EndpointPopover: true,
-        GroupBadge: true,
+        UserKeyRiskNotices: true,
+        DateRangePicker: { name: 'DateRangePicker', props: ['startDate', 'endDate', 'showLast24Hours'], emits: ['change'], template: '<div />' },
+        GroupBadge: {
+          name: 'GroupBadge',
+          props: ['name', 'rateMultiplier', 'userRateMultiplier'],
+          template: '<span>{{ name }} {{ userRateMultiplier ?? rateMultiplier }}x</span>',
+        },
         GroupOptionItem: true,
         Teleport: true,
       },
@@ -284,6 +294,9 @@ const getButtonByText = (wrapper: VueWrapper, text: string) => {
   }
   return button
 }
+
+const setKeys = (key: ApiKey) => listKeys.mockResolvedValue({ items: [key], total: 1, page: 1, page_size: 20, pages: 1 })
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 
 describe('user KeysView column settings', () => {
   beforeEach(() => {
@@ -693,6 +706,92 @@ describe('user KeysView column settings', () => {
     )
   })
 
+  describe('group pricing refresh', () => {
+    const group = {
+      id: 42, name: 'Example group', platform: 'openai',
+      rate_multiplier: 0.3, subscription_type: 'standard',
+    } as Group
+
+    const formOption = (wrapper: VueWrapper) => wrapper
+      .getComponent('[data-tour="key-form-group"]').props('options')
+      .find((option: { value: number }) => option.value === group.id)
+
+    beforeEach(() => {
+      setKeys({ ...createApiKey(), group_id: group.id, group })
+      getAvailableGroups.mockResolvedValue([group])
+      getUserGroupRates.mockResolvedValue({ 42: 1.3 })
+    })
+
+    it.each([0.5, 0, null])('refreshes the row after an override changes to %s', async (rate) => {
+      const wrapper = await mountView()
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('1.3x')
+      getUserGroupRates.mockResolvedValue(rate === null ? {} : { 42: rate })
+
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain(`${rate ?? 0.3}x`)
+      expect(getAvailableGroups).toHaveBeenCalledTimes(2)
+    })
+
+    it.each(['create', 'edit'])('refreshes pricing when opening the %s dialog', async (mode) => {
+      const wrapper = await mountView()
+      getAvailableGroups.mockResolvedValue([{ ...group, rate_multiplier: 0.4 }])
+      getUserGroupRates.mockResolvedValue({ 42: 0.5 })
+
+      await getButtonByText(wrapper, mode === 'create' ? 'Create API Key' : 'common.edit').trigger('click')
+      await flushPromises()
+
+      expect(formOption(wrapper)).toMatchObject({ rate: 0.4, userRate: 0.5 })
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('0.5x')
+      expect(getUserGroupRates).toHaveBeenCalledTimes(2)
+    })
+
+    it('refreshes the inline group selector without reloading the page', async () => {
+      const wrapper = await mountView()
+      getUserGroupRates.mockResolvedValue({ 42: 0.5 })
+
+      await wrapper.get('[data-test="key-group"] button').trigger('click')
+      await flushPromises()
+
+      const option = wrapper.findComponent({ name: 'GroupOptionItem' })
+      expect(option.props('userRateMultiplier')).toBe(0.5)
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('0.5x')
+    })
+
+    it('keeps the previous pricing together and reports a failed refresh', async () => {
+      const wrapper = await mountView()
+      getAvailableGroups.mockResolvedValue([{ ...group, rate_multiplier: 0.4 }])
+      getUserGroupRates.mockRejectedValueOnce(new Error('Unavailable'))
+
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+
+      expect(showError).toHaveBeenCalledWith('keys.failedToLoad')
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('1.3x')
+      getUserGroupRates.mockResolvedValue({ 42: 0.5 })
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('0.5x')
+    })
+
+    it('does not let an older refresh overwrite the dialog pricing', async () => {
+      const wrapper = await mountView()
+      const olderRates = deferred<Record<number, number>>()
+      getUserGroupRates.mockReturnValueOnce(olderRates.promise)
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+
+      getUserGroupRates.mockResolvedValue({ 42: 0.5 })
+      await wrapper.get('[data-tour="keys-create-btn"]').trigger('click')
+      await flushPromises()
+      olderRates.resolve({ 42: 1.3 })
+      await flushPromises()
+
+      expect(formOption(wrapper)).toMatchObject({ userRate: 0.5 })
+      expect(wrapper.get('[data-test="key-group"]').text()).toContain('0.5x')
+    })
+  })
+
   describe('create provider selection', () => {
     const platforms = ['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'gemini', 'grok', 'antigravity', 'composite', 'opencode_go', 'typesafe']
     const availableGroups = platforms.map((platform, index) => ({
@@ -810,6 +909,38 @@ describe('user KeysView column settings', () => {
       await getButtonByText(wrapper, 'common.edit').trigger('click')
       expect(wrapper.find('[data-tour="key-form-provider"]').exists()).toBe(false)
       expect(optionIds(wrapper)).toHaveLength(12)
+    })
+  })
+
+  describe('usage stats loading', () => {
+    it('renders the key list without waiting for slow usage stats', async () => {
+      let resolveUsage!: (value: { stats: Record<string, unknown> }) => void
+      getDashboardApiKeysUsage.mockReturnValue(new Promise((resolve) => { resolveUsage = resolve }))
+      const wrapper = await mountView()
+
+      const table = wrapper.findComponent({ name: 'DataTable' })
+      expect(table.props('loading')).toBe(false)
+      expect(table.props('data')).toHaveLength(1)
+      expect(wrapper.find('[data-test="usage-pending"]').exists()).toBe(true)
+
+      resolveUsage({
+        stats: { 1: { api_key_id: 1, today_actual_cost: 0.5, total_actual_cost: 12.25 } },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-test="usage-pending"]').exists()).toBe(false)
+      expect(wrapper.get('[data-test="usage"]').text()).toContain('$12.2500')
+    })
+
+    it('stops showing usage placeholders when the usage request fails', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      getDashboardApiKeysUsage.mockRejectedValue(new Error('timeout'))
+      const wrapper = await mountView()
+
+      expect(wrapper.find('[data-test="usage-pending"]').exists()).toBe(false)
+      expect(wrapper.get('[data-test="usage"]').text()).toContain('—')
+      expect(wrapper.get('[data-test="usage"]').text()).not.toContain('$0.0000')
+      expect(showError).toHaveBeenCalledWith('keys.failedToLoadUsage')
+      consoleError.mockRestore()
     })
   })
 })

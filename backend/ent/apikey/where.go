@@ -105,6 +105,21 @@ func LastUsedAt(v time.Time) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldLastUsedAt, v))
 }
 
+// ReasoningEffort applies equality check predicate on the "reasoning_effort" field. It's identical to ReasoningEffortEQ.
+func ReasoningEffort(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldReasoningEffort, v))
+}
+
+// AllowLongContext applies equality check predicate on the "allow_long_context" field. It's identical to AllowLongContextEQ.
+func AllowLongContext(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldAllowLongContext, v))
+}
+
+// ContextTokenLimit applies equality check predicate on the "context_token_limit" field. It's identical to ContextTokenLimitEQ.
+func ContextTokenLimit(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldContextTokenLimit, v))
+}
+
 // Quota applies equality check predicate on the "quota" field. It's identical to QuotaEQ.
 func Quota(v float64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldQuota, v))
@@ -648,6 +663,131 @@ func IPBlacklistIsNil() predicate.APIKey {
 // IPBlacklistNotNil applies the NotNil predicate on the "ip_blacklist" field.
 func IPBlacklistNotNil() predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotNull(FieldIPBlacklist))
+}
+
+// ModelMappingIsNil applies the IsNil predicate on the "model_mapping" field.
+func ModelMappingIsNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldIsNull(FieldModelMapping))
+}
+
+// ModelMappingNotNil applies the NotNil predicate on the "model_mapping" field.
+func ModelMappingNotNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotNull(FieldModelMapping))
+}
+
+// ReasoningEffortEQ applies the EQ predicate on the "reasoning_effort" field.
+func ReasoningEffortEQ(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortNEQ applies the NEQ predicate on the "reasoning_effort" field.
+func ReasoningEffortNEQ(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortIn applies the In predicate on the "reasoning_effort" field.
+func ReasoningEffortIn(vs ...string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldReasoningEffort, vs...))
+}
+
+// ReasoningEffortNotIn applies the NotIn predicate on the "reasoning_effort" field.
+func ReasoningEffortNotIn(vs ...string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldReasoningEffort, vs...))
+}
+
+// ReasoningEffortGT applies the GT predicate on the "reasoning_effort" field.
+func ReasoningEffortGT(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortGTE applies the GTE predicate on the "reasoning_effort" field.
+func ReasoningEffortGTE(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortLT applies the LT predicate on the "reasoning_effort" field.
+func ReasoningEffortLT(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortLTE applies the LTE predicate on the "reasoning_effort" field.
+func ReasoningEffortLTE(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortContains applies the Contains predicate on the "reasoning_effort" field.
+func ReasoningEffortContains(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldContains(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortHasPrefix applies the HasPrefix predicate on the "reasoning_effort" field.
+func ReasoningEffortHasPrefix(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldHasPrefix(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortHasSuffix applies the HasSuffix predicate on the "reasoning_effort" field.
+func ReasoningEffortHasSuffix(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldHasSuffix(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortEqualFold applies the EqualFold predicate on the "reasoning_effort" field.
+func ReasoningEffortEqualFold(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEqualFold(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortContainsFold applies the ContainsFold predicate on the "reasoning_effort" field.
+func ReasoningEffortContainsFold(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldContainsFold(FieldReasoningEffort, v))
+}
+
+// AllowLongContextEQ applies the EQ predicate on the "allow_long_context" field.
+func AllowLongContextEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldAllowLongContext, v))
+}
+
+// AllowLongContextNEQ applies the NEQ predicate on the "allow_long_context" field.
+func AllowLongContextNEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldAllowLongContext, v))
+}
+
+// ContextTokenLimitEQ applies the EQ predicate on the "context_token_limit" field.
+func ContextTokenLimitEQ(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitNEQ applies the NEQ predicate on the "context_token_limit" field.
+func ContextTokenLimitNEQ(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitIn applies the In predicate on the "context_token_limit" field.
+func ContextTokenLimitIn(vs ...int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldContextTokenLimit, vs...))
+}
+
+// ContextTokenLimitNotIn applies the NotIn predicate on the "context_token_limit" field.
+func ContextTokenLimitNotIn(vs ...int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldContextTokenLimit, vs...))
+}
+
+// ContextTokenLimitGT applies the GT predicate on the "context_token_limit" field.
+func ContextTokenLimitGT(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitGTE applies the GTE predicate on the "context_token_limit" field.
+func ContextTokenLimitGTE(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitLT applies the LT predicate on the "context_token_limit" field.
+func ContextTokenLimitLT(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitLTE applies the LTE predicate on the "context_token_limit" field.
+func ContextTokenLimitLTE(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldContextTokenLimit, v))
 }
 
 // QuotaEQ applies the EQ predicate on the "quota" field.

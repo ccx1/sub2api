@@ -28,8 +28,8 @@ describe('Codex ticket subscription selections', () => {
     ])
     expect(matchingLengths(writeTicketTierSelections(result.rows, result.bindings)))
       .toEqual(matchingLengths(defaults))
-    expect(result.options.find(option => option.value === 'pro')?.label).toBe('Pro 20x')
-    expect(result.options.find(option => option.value === 'team')?.label).toBe('Business Standard')
+    expect(result.options.find(option => option.value === 'pro')?.label).toBe('Pro 200')
+    expect(result.options.find(option => option.value === 'team')?.label).toBe('Business (team)')
   })
 
   it('preserves unknown tiers and exact partial alias coverage without adding known aliases', () => {
@@ -116,7 +116,12 @@ describe('Codex ticket subscription selections', () => {
     expect(writeTicketTierSelections(rows, result.bindings)).toEqual([{
       tier: 'team', aliases: ['chatgptteam', 'business_standard', 'prolite', 'self_serve_business_prolite'], target_length: 332
     }])
-    expect(result.options).toHaveLength(8)
+    expect(result.options.map(option => option.value)).toEqual([
+      'free', 'go', 'plus', 'prolite', 'pro', 'promax', 'team',
+      'self_serve_business_usage_based', 'self_serve_business_prolite', 'business',
+      'enterprise', 'ent26', 'enterprise_cbp_usage_based', 'enterprise_cbp_automation',
+      'edu', 'edu_plus', 'edu_pro'
+    ])
     expect(result.options.find(option => option.value === 'self_serve_business_prolite')?.label).toBe('Business Premium')
   })
 

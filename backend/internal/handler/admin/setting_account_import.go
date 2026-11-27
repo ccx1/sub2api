@@ -23,16 +23,23 @@ func (h *SettingHandler) GetAccountImportSettings(c *gin.Context) {
 
 func (h *SettingHandler) UpdateAccountImportSettings(c *gin.Context) {
 	var req struct {
-		Enabled            *bool                   `json:"enabled" binding:"required"`
-		ProtectionEnabled  *bool                   `json:"protection_enabled" binding:"required"`
-		CodexTicketEnabled *bool                   `json:"codex_ticket_enabled" binding:"required"`
-		ExcelBPSEnabled    bool                    `json:"excel_bps_enabled"`
-		ExecutionMode      string                  `json:"execution_mode"`
-		VM2APIConnectionID string                  `json:"vm2api_connection_id"`
-		ExcelBPSOptions    service.ExcelBPSOptions `json:"excel_bps_options"`
-		ProxyMode          string                  `json:"proxy_mode" binding:"required,oneof=preserve direct fixed random"`
-		ProxyID            *int64                  `json:"proxy_id"`
-		Extra              map[string]any          `json:"extra"`
+		JSONImportAutoSchedule map[string]bool                  `json:"json_import_auto_schedule"`
+		TwoFALoginAutoSchedule map[string]bool                  `json:"two_fa_login_auto_schedule"`
+		Credentials            map[string]any                   `json:"credentials"`
+		OpenAIRPMLimit         *int                             `json:"openai_rpm_limit"`
+		ErrorRules             *service.AccountImportErrorRules `json:"error_rules"`
+		ProbeEnabled           bool                             `json:"upstream_billing_probe_enabled"`
+		GroupSyncEnabled       bool                             `json:"upstream_billing_group_sync_enabled"`
+		Enabled                *bool                            `json:"enabled" binding:"required"`
+		ProtectionEnabled      *bool                            `json:"protection_enabled" binding:"required"`
+		CodexTicketEnabled     *bool                            `json:"codex_ticket_enabled" binding:"required"`
+		ExcelBPSEnabled        bool                             `json:"excel_bps_enabled"`
+		ExecutionMode          string                           `json:"execution_mode"`
+		VM2APIConnectionID     string                           `json:"vm2api_connection_id"`
+		ExcelBPSOptions        service.ExcelBPSOptions          `json:"excel_bps_options"`
+		ProxyMode              string                           `json:"proxy_mode" binding:"required,oneof=preserve direct fixed random"`
+		ProxyID                *int64                           `json:"proxy_id"`
+		Extra                  map[string]any                   `json:"extra"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -43,6 +50,9 @@ func (h *SettingHandler) UpdateAccountImportSettings(c *gin.Context) {
 		return
 	}
 	settings, err := h.settingService.UpdateAccountImportSettings(c.Request.Context(), service.AccountImportSettings{
+		JSONImportAutoSchedule: req.JSONImportAutoSchedule, TwoFALoginAutoSchedule: req.TwoFALoginAutoSchedule,
+		Credentials: req.Credentials, OpenAIRPMLimit: req.OpenAIRPMLimit, ErrorRules: req.ErrorRules,
+		ProbeEnabled: req.ProbeEnabled, GroupSyncEnabled: req.GroupSyncEnabled,
 		Enabled: *req.Enabled, ProtectionEnabled: *req.ProtectionEnabled,
 		CodexTicketEnabled: *req.CodexTicketEnabled, ExcelBPSEnabled: req.ExcelBPSEnabled, ExcelBPSOptions: req.ExcelBPSOptions, ProxyMode: req.ProxyMode,
 		ProxyID: req.ProxyID, Extra: req.Extra,

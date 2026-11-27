@@ -229,6 +229,8 @@ func vm2apiRequestStage(method, path string) string {
 		return "stop_vm"
 	case strings.HasSuffix(path, "/schedulable"):
 		return "set_schedule"
+	case strings.HasSuffix(path, "/openai-quota/reset"):
+		return "reset_openai_quota"
 	case strings.HasPrefix(path, "/vms/"):
 		switch method {
 		case http.MethodDelete:

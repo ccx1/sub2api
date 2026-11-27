@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -35,7 +37,35 @@ const (
 	openAIOAuth429Quota5h
 	openAIOAuth429Quota7d
 	openAIOAuth429QuotaReset
+	openAIOAuth429QuotaExhausted
 )
+
+func isOpenAIQuotaExhaustedResponse(body []byte) bool {
+	if !openAIEncryptedJSONUnambiguous(body) {
+		return false
+	}
+	for _, path := range []string{"error.type", "error.code", "response.error.type", "response.error.code"} {
+		switch gjson.GetBytes(body, path).String() {
+		case "usage_limit_reached", "insufficient_quota", "quota_exceeded":
+			return true
+		}
+	}
+	return false
+}
+
+func isOpenAITerminalQuotaExhaustedResponse(body []byte) bool {
+	if gjson.GetBytes(body, "type").String() != "response.failed" || !openAIEncryptedJSONUnambiguous(body) {
+		return false
+	}
+	switch openAIStreamFailedEventErrorCode(body) {
+	case "usage_limit_reached", "insufficient_quota", "quota_exceeded":
+		return true
+	case "":
+		return isOpenAIQuotaExhaustedResponse(body)
+	default:
+		return false
+	}
+}
 
 // classifyOpenAIOAuth429 区分账号配额耗尽信号与普通瞬时 429。只有窗口达到
 // 100% 或响应体明确给出 reset 时间时，才视为配额限流信号。
@@ -67,6 +97,9 @@ func classifyOpenAIOAuth429(headers http.Header, responseBody []byte) (openAIOAu
 		resetAt := time.Unix(*resetUnix, 0)
 		return openAIOAuth429QuotaReset, &resetAt
 	}
+	if isOpenAIQuotaExhaustedResponse(responseBody) || isOpenAITerminalQuotaExhaustedResponse(responseBody) {
+		return openAIOAuth429QuotaExhausted, nil
+	}
 	return openAIOAuth429Transient, nil
 }
 
@@ -93,6 +126,28 @@ func isOpenAIAccount(account *Account) bool {
 // handleOpenAIAccountUpstreamError expects canonicalModel to be the model used
 // for scheduling after applying account mapping exactly once.
 func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, canonicalModel ...string) bool {
+	if statusCode == http.StatusRequestEntityTooLarge || IsUpstreamContextRejection(statusCode, responseBody) {
+		if s != nil && s.rateLimitService != nil {
+			s.rateLimitService.resetOpenAIIPUnauthorizedStreak(account)
+		}
+		return false
+	}
+	if isOpenAIWrappedConcurrency401(account, statusCode, responseBody) {
+		return false
+	}
+	if isOpenAIEncryptedFunctionOutputError(responseBody) {
+		s.coolDownOpenAIEncryptedFunctionOutput(ctx, account)
+		return true
+	}
+	if statusCode == http.StatusForbidden && isCloudflareBotBlockResponse(responseBody) || isOpenAIRequestScoped403(account, statusCode, responseBody) {
+		return false
+	}
+	if isOpenAIUpstreamSessionBlocked(responseBody) {
+		return false
+	}
+	if account.IsSIWCEnabled() {
+		return false
+	}
 	if s != nil && account != nil && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey && statusCode != http.StatusServiceUnavailable {
 		// 账号级熔断只接受连续 503；即使后续在鉴权、上下文或模型规则分支
 		// 提前返回，也必须打断此前的 503 序列。
@@ -118,10 +173,25 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		if s != nil {
 			s.clearOpenAITransient503Failure(account.ID)
 		}
+		// An explicit model-scoped rule overrides the default retry policy without
+		// turning a request-level overload into an account-wide health failure.
+		model := firstRequestedModel(canonicalModel)
+		if s != nil && s.rateLimitService != nil && model != "" && account.IsTempUnschedulableEnabled() {
+			ruleBody := openAICapacityShedRuleBody(responseBody)
+			matches := matchTempUnschedulableRules(account, statusCode, ruleBody)
+			if len(matches) > 0 && matches[0].rule.Scope == TempUnschedScopeModel {
+				stateCtx, cancel := openAIAccountStateContext(ctx)
+				defer cancel()
+				return s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, ruleBody, model)
+			}
+		}
 		return false
 	}
 	stateCtx, cancel := openAIAccountStateContext(ctx)
 	defer cancel()
+	// Fastpath 和后面的通用错误处理会各自判断临时不可调度。绑在同一次
+	// stateCtx 上，一条上游错误只会计数一次。
+	stateCtx = bindTempUnschedAttempt(stateCtx)
 	if s != nil {
 		stateCtx = s.rateLimitService.observeAccountOps(stateCtx, account, statusCode, headers, responseBody)
 	}
@@ -154,7 +224,9 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// "tool choice not found in 'tools'" 400 means upstream revoked this account's
 	// image capability. Gated on the self-built marker: passthrough clients control
 	// their own tools/tool_choice and could otherwise poison a healthy account.
-	if isOpenAIImagesSelfBuiltRequest(ctx) && isOpenAIImageCapabilityLossError(statusCode, responseBody) {
+	// A structured 403 image-permission denial is authoritative for passthrough too.
+	if isOpenAIImagePermissionError(statusCode, responseBody) ||
+		(isOpenAIImagesSelfBuiltRequest(ctx) && isOpenAIImageCapabilityLossError(statusCode, responseBody)) {
 		if s != nil && s.rateLimitService != nil {
 			_ = s.rateLimitService.HandleOpenAIImageCapabilityLoss(stateCtx, account, statusCode, responseBody)
 		}
@@ -169,13 +241,17 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		s.rateLimitService.maybeHandleOpenAITeamLinkedError(stateCtx, account, statusCode, responseBody)
 	}
 	stateCtx = withTempUnschedulableModel(stateCtx, canonicalModel)
+	if len(canonicalModel) > 0 {
+		stateCtx = context.WithValue(stateCtx, upstreamModelNotFoundCanonicalContextKey{}, strings.TrimSpace(canonicalModel[0]))
+	}
 	if s.rateLimitService != nil && len(canonicalModel) > 0 && s.rateLimitService.HandleUpstreamModelNotFound(stateCtx, account, canonicalModel[0], statusCode, responseBody) {
 		return true
 	}
 	// Isolate a custom temporary-unschedulable match to the known upstream
 	// model before entering the generic account error path. This keeps the
 	// account available to other models and avoids the account runtime blocker.
-	if s.rateLimitService != nil && statusCode != http.StatusUnauthorized && len(canonicalModel) > 0 && strings.TrimSpace(canonicalModel[0]) != "" &&
+	if s.rateLimitService != nil && len(canonicalModel) > 0 && strings.TrimSpace(canonicalModel[0]) != "" &&
+		tempUnschedRulesApply(account, statusCode, responseBody, canonicalModel[0]) &&
 		s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, responseBody, canonicalModel[0]) {
 		s.clearOpenAITransient503Failure(account.ID)
 		return true
@@ -191,7 +267,8 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		return false
 	}
 	shouldDisable := s.rateLimitService.handleUpstreamErrorAfterStreakReset(stateCtx, account, statusCode, headers, responseBody)
-	modelTempMatched := statusCode != http.StatusUnauthorized && tempUnschedulableModel(stateCtx, nil) != "" &&
+	tempModel := tempUnschedulableModel(stateCtx, nil)
+	modelTempMatched := tempModel != "" && tempUnschedRulesApply(account, statusCode, responseBody, tempModel) &&
 		len(matchTempUnschedulableRules(account, statusCode, responseBody)) > 0
 	if shouldDisable && !modelTempMatched {
 		s.BlockAccountScheduling(account, time.Time{}, "upstream_disable")
@@ -596,6 +673,9 @@ func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlocked(account *Acc
 func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlockedContext(ctx context.Context, account *Account, requestedModel string, requireCompact bool) bool {
 	if s == nil {
 		return false
+	}
+	if s.isOpenAIEncryptedFunctionOutputCoolingDown(account) {
+		return true
 	}
 	if s.isExcelBPSModelCoolingDown(account, requestedModel) {
 		return true

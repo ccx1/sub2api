@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"io"
 	"net/http"
 	"strings"
@@ -73,7 +74,7 @@ func TestOpenAICPSHTTPUsesPooledWSAndBindsConnectionLocalContinuation(t *testing
 	conn := &cpsHTTPWSStagedConn{newStagedPassthroughConn(), make(chan []byte, 1)}
 	pool := s.getOpenAIWSConnPool()
 	defer pool.Close()
-	pool.setClientDialerForTest(&openAIWSSingleConnDialer{conn: conn})
+	pool.setClientDialerForTest(&cpsStagedPassthroughDialer{stagedPassthroughDialer: stagedPassthroughDialer{conn: conn}})
 	go func() {
 		select {
 		case <-conn.sent:
@@ -101,7 +102,7 @@ func TestOpenAICPSHTTPWSDisconnectAfterSendDoesNotReplayOverHTTP(t *testing.T) {
 	conn := &cpsHTTPWSStagedConn{newStagedPassthroughConn(), make(chan []byte, 1)}
 	pool := s.getOpenAIWSConnPool()
 	defer pool.Close()
-	pool.setClientDialerForTest(&openAIWSSingleConnDialer{conn: conn})
+	pool.setClientDialerForTest(&cpsStagedPassthroughDialer{stagedPassthroughDialer: stagedPassthroughDialer{conn: conn}})
 	go func() {
 		select {
 		case <-conn.sent:
@@ -207,6 +208,10 @@ type cpsOpeningDialer struct {
 	ready chan struct{}
 	conn  openAIWSClientConn
 	calls atomic.Int32
+}
+
+func (d *cpsOpeningDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, _ *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	return d.Dial(ctx, endpoint, headers, proxy)
 }
 
 func (d *cpsOpeningDialer) Dial(ctx context.Context, _ string, _ http.Header, _ string) (openAIWSClientConn, int, http.Header, error) {

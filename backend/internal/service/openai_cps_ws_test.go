@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -29,7 +30,39 @@ func cpsWSService(upstream *stagedPassthroughConn) *OpenAIGatewayService {
 	cfg := passthroughLifecycleConfig()
 	cfg.Gateway.OpenAIWS.OAuthEnabled = true
 	cfg.Gateway.OpenAIWS.IngressInterTurnIdleTimeoutSeconds = 10
-	return newPassthroughLifecycleService(cfg, upstream)
+	service := newPassthroughLifecycleService(cfg, upstream)
+	service.openaiWSPassthroughDialer = &cpsStagedPassthroughDialer{stagedPassthroughDialer: stagedPassthroughDialer{conn: upstream}}
+	return service
+}
+
+// CPS 默认 compat 画像独立于全局开关，专用假拨号器也必须支持 TLS 契约。
+type cpsStagedPassthroughDialer struct {
+	stagedPassthroughDialer
+	mu       sync.Mutex
+	profiles []*tlsfingerprint.Profile
+}
+
+func (d *cpsStagedPassthroughDialer) DialWithTLS(ctx context.Context, endpoint string, headers http.Header, proxy string, profile *tlsfingerprint.Profile) (openAIWSClientConn, int, http.Header, error) {
+	d.mu.Lock()
+	d.profiles = append(d.profiles, profile)
+	d.mu.Unlock()
+	return d.Dial(ctx, endpoint, headers, proxy)
+}
+
+func TestOpenAICPSWSFixtureHonorsDefaultCompatibilityTLS(t *testing.T) {
+	upstream := newStagedPassthroughConn()
+	service := cpsWSService(upstream)
+	require.False(t, service.cfg.Gateway.TLSFingerprint.Enabled)
+	connection, status, _, err := service.dialOpenAICPSWSAccountTransport(t.Context(), cpsWSAccount(), http.Header{}, "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusSwitchingProtocols, status)
+	require.Same(t, upstream, connection)
+	dialer := service.openaiWSPassthroughDialer.(*cpsStagedPassthroughDialer)
+	dialer.mu.Lock()
+	defer dialer.mu.Unlock()
+	require.Len(t, dialer.profiles, 1)
+	require.NotNil(t, dialer.profiles[0])
+	require.Equal(t, tlsfingerprint.CPSCompatibilityProfile("ws").CacheKey(), dialer.profiles[0].CacheKey())
 }
 
 func dialCPSLifecycleClient(t *testing.T, server *httptest.Server) *coderws.Conn {

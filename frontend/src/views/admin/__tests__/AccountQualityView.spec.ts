@@ -25,6 +25,46 @@ vi.mock('@/api/admin/accounts', () => ({ list: vi.fn().mockResolvedValue({ items
 vi.mock('@/api/admin/groups', () => ({ getModelAllowlistCandidates: vi.fn().mockResolvedValue(["test-judge"]), getAllIncludingInactive: vi.fn().mockResolvedValue([{ id: 21, name: 'Quality pool', status:'active' }]) }))
 const mountView = () => mount(AccountQualityView, { global: { plugins: [createPinia()], stubs: { Teleport: true, AppLayout: { template: '<main><slot /></main>' } } } })
 describe('quality operations', () => {
+  it('shows imported 2FA admission as a managed rule and keeps it out of bulk editing', async () => {
+    vi.mocked(listQualityPlans).mockResolvedValue([{ id: 77, account_id: 1, account_name: '2FA account', model_id: 'gpt-6.1-sol', enabled: true, pelican_config: { model_ids: ['gpt-6.1-sol'], prompt: 'question', reasoning_effort: 'low', parallel_count: 1, question_kind: 'candy', quality: { action: 'openai_two_fa_admission', expected_answer: '21', remove_group_ids: [], auto_restore: false } } }] as ScheduledTestPlan[])
+    const wrapper = mountView(); await flushPromises()
+    const card = wrapper.get('[data-plan-id="77"]')
+    expect(card.text()).toContain('twoFAAdmission.title')
+    expect(card.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    expect(card.get('.state-toggle').attributes('disabled')).toBeDefined()
+    expect(card.text()).not.toContain('qualityOps.configureJudge')
+    await wrapper.get('[data-testid="quality-select-rules"]').trigger('change')
+    expect((wrapper.vm as any).selectedRuleIds).toEqual([])
+    wrapper.unmount()
+  })
+  it('adds model shortcuts without duplicates and saves the same model list', async () => {
+    localStorage.clear()
+    const wrapper = mountView(); await flushPromises()
+    const vm = wrapper.vm as any
+    vm.newPlan(); await flushPromises()
+    vm.selectedAccounts = [1]
+    vm.form.pelican_config.quality.action = 'disable_scheduling'
+    vm.form.pelican_config.quality.judge = { group_id: 21, model_id: 'test-judge', prompt: 'Grade' }
+    const shortcut = () => wrapper.findAll('[data-testid="quality-model-shortcut"]').find(button => button.text() === 'gpt-6.1-sol')!
+    await shortcut().trigger('click'); await shortcut().trigger('click')
+    expect(vm.form.pelican_config.model_ids).toEqual(['gpt-6-astra', 'gpt-6.1-sol'])
+    await vm.save()
+    expect(scheduledTests.create).toHaveBeenCalledWith(expect.objectContaining({ pelican_config: expect.objectContaining({ model_ids: ['gpt-6-astra', 'gpt-6.1-sol'] }) }))
+    wrapper.unmount()
+  })
+  it('saves random reasoning rules without a fixed prompt or answer and retains the judge', async () => {
+    const wrapper = mountView(); await flushPromises()
+    const vm = wrapper.vm as any
+    vm.newPlan(); await flushPromises()
+    vm.selectedAccounts = [1]
+    vm.form.pelican_config.quality.judge = { group_id: 21, model_id: 'test-judge', prompt: 'Grade values' }
+    vm.form.pelican_config.quality.action = 'disable_scheduling'
+    await wrapper.get('[data-testid="quality-question-kind"]').setValue('random_reasoning')
+    expect(wrapper.find('#quality-prompt').exists()).toBe(false)
+    await vm.save()
+    expect(scheduledTests.create).toHaveBeenCalledWith(expect.objectContaining({ pelican_config: expect.objectContaining({ question_kind: 'random_reasoning', prompt: '', quality: expect.objectContaining({ expected_answer: '', judge: { group_id: 21, model_id: 'test-judge', prompt: 'Grade values' } }) }) }))
+    wrapper.unmount()
+  })
   beforeEach(() => { routeMocks.route.query = {} })
   it('opens the admission deep link without loading ordinary quality rules', async () => {
     routeMocks.route.query = { tab: 'admission' }

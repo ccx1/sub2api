@@ -39,6 +39,14 @@ const (
 	FieldIPWhitelist = "ip_whitelist"
 	// FieldIPBlacklist holds the string denoting the ip_blacklist field in the database.
 	FieldIPBlacklist = "ip_blacklist"
+	// FieldModelMapping holds the string denoting the model_mapping field in the database.
+	FieldModelMapping = "model_mapping"
+	// FieldReasoningEffort holds the string denoting the reasoning_effort field in the database.
+	FieldReasoningEffort = "reasoning_effort"
+	// FieldAllowLongContext holds the string denoting the allow_long_context field in the database.
+	FieldAllowLongContext = "allow_long_context"
+	// FieldContextTokenLimit holds the string denoting the context_token_limit field in the database.
+	FieldContextTokenLimit = "context_token_limit"
 	// FieldQuota holds the string denoting the quota field in the database.
 	FieldQuota = "quota"
 	// FieldQuotaUsed holds the string denoting the quota_used field in the database.
@@ -109,6 +117,10 @@ var Columns = []string{
 	FieldLastUsedAt,
 	FieldIPWhitelist,
 	FieldIPBlacklist,
+	FieldModelMapping,
+	FieldReasoningEffort,
+	FieldAllowLongContext,
+	FieldContextTokenLimit,
 	FieldQuota,
 	FieldQuotaUsed,
 	FieldExpiresAt,
@@ -159,6 +171,14 @@ var (
 	DefaultStatus string
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
+	// DefaultReasoningEffort holds the default value on creation for the "reasoning_effort" field.
+	DefaultReasoningEffort string
+	// DefaultAllowLongContext holds the default value on creation for the "allow_long_context" field.
+	DefaultAllowLongContext bool
+	// DefaultContextTokenLimit holds the default value on creation for the "context_token_limit" field.
+	DefaultContextTokenLimit int
+	// ContextTokenLimitValidator is a validator for the "context_token_limit" field. It is called by the builders before save.
+	ContextTokenLimitValidator func(int) error
 	// DefaultQuota holds the default value on creation for the "quota" field.
 	DefaultQuota float64
 	// DefaultQuotaUsed holds the default value on creation for the "quota_used" field.
@@ -233,6 +253,21 @@ func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 // ByLastUsedAt orders the results by the last_used_at field.
 func ByLastUsedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastUsedAt, opts...).ToFunc()
+}
+
+// ByReasoningEffort orders the results by the reasoning_effort field.
+func ByReasoningEffort(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldReasoningEffort, opts...).ToFunc()
+}
+
+// ByAllowLongContext orders the results by the allow_long_context field.
+func ByAllowLongContext(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAllowLongContext, opts...).ToFunc()
+}
+
+// ByContextTokenLimit orders the results by the context_token_limit field.
+func ByContextTokenLimit(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldContextTokenLimit, opts...).ToFunc()
 }
 
 // ByQuota orders the results by the quota field.

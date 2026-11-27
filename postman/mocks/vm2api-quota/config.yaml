@@ -1,0 +1,5 @@
+version: 1
+name: vm2api-quota
+description: VM reset contract based on vm2api panel-api and quota replies
+interceptRequests: true
+mockSrc: default.js

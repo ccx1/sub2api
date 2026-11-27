@@ -193,13 +193,14 @@ import {
 } from '@/api/admin/accounts'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import OpenAIReferralCell from '@/components/account/OpenAIReferralCell.vue'
+import { beginQuotaReset, finishQuotaReset, pendingQuotaResetKey, quotaResetUnconfirmed } from '@/utils/openaiQuotaReset'
 
 type QuotaAccount = Pick<Account, 'id' | 'platform' | 'type' | 'parent_account_id' | 'extra'>
 
 const props = defineProps<{
   account: QuotaAccount
   queryQuota?: (id: number) => Promise<OpenAIQuotaRefreshResult>
-  resetQuota?: (id: number) => Promise<OpenAIQuotaResetResult>
+  resetQuota?: (id: number, operationKey?: string) => Promise<OpenAIQuotaResetResult>
   disabled?: boolean
 }>()
 
@@ -220,7 +221,7 @@ const error = ref<string | null>(null)
 const data = ref<OpenAIQuotaUsage | null>(null)
 const cachedData = ref<OpenAIQuotaUsage | null>(null)
 const resetMessage = ref<string | null>(null)
-const resetWarning = ref<string | null>(null)
+const resetWarning = ref<string | null>(pendingQuotaResetKey(props.account.id) ? t('admin.accounts.openaiQuotaReset.resetUnconfirmed') : null)
 const showResetConfirm = ref(false)
 const showResetCreditDetails = ref(false)
 const busy = computed(() => loading.value || resetting.value)
@@ -345,7 +346,8 @@ const readCachedResetCredits = (account: QuotaAccount): OpenAIQuotaUsage | null 
 }
 
 cachedData.value = readCachedResetCredits(props.account)
-data.value = cachedData.value
+data.value = pendingQuotaResetKey(props.account.id) ? null : cachedData.value
+if (pendingQuotaResetKey(props.account.id)) liveRequestStarted = true
 
 // 影子账号的额度查询会 resolve 到母账号,但影子本身不支持重置(后端返回 409);
 // 重置必须在母账号上进行。前端据此禁用影子的重置入口(外审 F6)。
@@ -503,13 +505,23 @@ const confirmReset = async () => {
   resetMessage.value = null
   resetWarning.value = null
   let completed: OpenAIQuotaResetResult | null = null
+  const operationKey = beginQuotaReset(accountID)
   try {
-    const result = await (props.resetQuota ?? resetOpenAIQuota)(accountID)
+    const result = await (props.resetQuota ?? resetOpenAIQuota)(accountID, operationKey)
+    finishQuotaReset(accountID)
     if (!isCurrentRequest(generation, accountID)) return
     applyResetResult(result)
     completed = result
   } catch (e) {
-    if (isCurrentRequest(generation, accountID)) error.value = extractErrorMessage(e)
+    if (!quotaResetUnconfirmed(e)) finishQuotaReset(accountID)
+    if (isCurrentRequest(generation, accountID)) {
+      if (quotaResetUnconfirmed(e)) {
+        data.value = null
+        resetWarning.value = t('admin.accounts.openaiQuotaReset.resetUnconfirmed')
+      } else {
+        error.value = extractErrorMessage(e)
+      }
+    }
   } finally {
     if (isCurrentRequest(generation, accountID)) resetting.value = false
   }
@@ -545,12 +557,13 @@ watch(
     ++requestGeneration
     liveRequestStarted = false
     cachedData.value = readCachedResetCredits(props.account)
-    data.value = cachedData.value
+    data.value = pendingQuotaResetKey(props.account.id) ? null : cachedData.value
+    if (pendingQuotaResetKey(props.account.id)) liveRequestStarted = true
     creditsData.value = readCachedCredits(props.account)
     creditsCacheWarning.value = false
     error.value = null
     resetMessage.value = null
-    resetWarning.value = null
+    resetWarning.value = pendingQuotaResetKey(props.account.id) ? t('admin.accounts.openaiQuotaReset.resetUnconfirmed') : null
     loading.value = false
     resetting.value = false
     showResetConfirm.value = false

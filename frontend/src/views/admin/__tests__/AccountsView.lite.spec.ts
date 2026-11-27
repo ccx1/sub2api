@@ -6,6 +6,7 @@ import AccountsView from '../AccountsView.vue'
 import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import CodexTicketAlerts from '@/components/account/CodexTicketAlerts.vue'
+import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import { BulkEditAccountModal } from '@/components/account'
 
@@ -14,6 +15,7 @@ const {
   listWithEtag,
   getById,
   getBatchTodayStats,
+  getBatchUsage,
   getUpstreamBillingProbeSettings,
   getUpstreamBillingRatesWithEtag,
   probeUpstreamBilling,
@@ -23,6 +25,8 @@ const {
   refreshCredentials,
   setCodexTicketEnabled,
   bulkUpdate,
+  previewUpstreamGroup,
+  updateAccount,
   showError,
   showWarning
 } = vi.hoisted(() => ({
@@ -30,6 +34,7 @@ const {
   listWithEtag: vi.fn(),
   getById: vi.fn(),
   getBatchTodayStats: vi.fn(),
+  getBatchUsage: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn(),
   getUpstreamBillingRatesWithEtag: vi.fn(),
   probeUpstreamBilling: vi.fn(),
@@ -39,6 +44,8 @@ const {
   refreshCredentials: vi.fn(),
   setCodexTicketEnabled: vi.fn(),
   bulkUpdate: vi.fn(),
+  previewUpstreamGroup: vi.fn(),
+  updateAccount: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn()
 }))
@@ -50,6 +57,7 @@ vi.mock('@/api/admin', () => ({
       getById,
       listWithEtag,
       getBatchTodayStats,
+      getBatchUsage,
       getUpstreamBillingProbeSettings,
       getUpstreamBillingRatesWithEtag,
       probeUpstreamBilling,
@@ -59,7 +67,9 @@ vi.mock('@/api/admin', () => ({
       toggleSchedulable: vi.fn(),
       refreshCredentials,
       setCodexTicketEnabled,
-      bulkUpdate
+      bulkUpdate,
+      previewUpstreamGroup,
+      update: updateAccount
     },
     proxies: { getAll: getAllProxies, listGroups: listProxyGroups },
     groups: { getAll: getAllGroups }
@@ -80,19 +90,21 @@ vi.mock('vue-i18n', async () => {
 })
 
 const DataTableStub = defineComponent({
-  props: { data: { type: Array, default: () => [] } },
+  props: { data: { type: Array, default: () => [] }, loading: Boolean },
   template: `
     <div>
-      <div v-for="row in data" :key="row.id" :data-account-name="row.name">
+      <template v-if="!loading"><div v-for="row in data" :key="row.id" :data-account-name="row.name">
         <slot name="cell-select" :row="row" />
+        <slot name="cell-name" :row="row" :value="row.name" />
         <slot name="cell-groups" :row="row" />
         <slot name="cell-proxy" :row="row" />
         <slot name="cell-codex_ticket" :row="row" />
+        <slot name="cell-usage" :row="row" />
         <slot name="cell-openai_cps" :row="row" />
         <slot name="cell-capacity" :row="row" />
         <slot name="cell-upstream_billing_rate" :row="row" />
         <slot name="cell-actions" :row="row" />
-      </div>
+      </div></template>
     </div>
   `
 })
@@ -122,7 +134,7 @@ const AccountTableActionsStub = defineComponent({
   template: '<div><button data-test="manual-refresh" @click="$emit(\'refresh\')">Refresh</button><slot name="after" /></div>'
 })
 
-function mountView(stubActionMenu = true) {
+function mountView(stubActionMenu = true, realUsageCell = false) {
   return mount(AccountsView, {
     attachTo: document.body,
     global: {
@@ -153,7 +165,7 @@ function mountView(stubActionMenu = true) {
         AccountStatusIndicator: true,
         AccountTodayStatsCell: true,
         AccountGroupsCell: AccountGroupsCellStub,
-        AccountUsageCell: true,
+        AccountUsageCell: !realUsageCell,
         UpstreamBillingRateCell: true,
         HelpTooltip: true,
         Icon: true,
@@ -218,6 +230,7 @@ describe('admin AccountsView lite account list', () => {
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'compact-etag', data: null })
     getById.mockReset().mockResolvedValue(fullAccount)
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
+    getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
     getUpstreamBillingProbeSettings.mockReset().mockResolvedValue({ enabled: true })
     getAllProxies.mockReset().mockResolvedValue([])
     listProxyGroups.mockReset().mockResolvedValue([{ id: 7, name: 'Tokyo pool', proxy_count: 2, active_proxy_count: 1 }])
@@ -300,7 +313,7 @@ describe('admin AccountsView lite account list', () => {
     expect(bulkEditor.props('target')).toEqual({
       mode: 'selected', accountIds: [71, 72],
       selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['oauth', 'apikey'], selectedPlanTypes: [],
-      selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false
+      selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
     })
     expect(wrapper.getComponent(EditAccountModalStub).props('show')).toBe(false)
     wrapper.unmount()
@@ -382,6 +395,46 @@ describe('admin AccountsView lite account list', () => {
     wrapper.unmount()
   })
 
+  it.each([false, true])('preserves ticket state %s when quota reset omits ticket runtime fields', async enabled => {
+    const row = { ...listRow, extra: { codex_ticket_enabled: enabled },
+      codex_ticket_global_enabled: true, codex_ticket_enabled: enabled, codex_turn_tickets: [] }
+    listAccounts.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const usage = wrapper.findComponent(AccountUsageCell)
+    usage.vm.$emit('account-updated', { ...listRow, extra: row.extra, rate_limit_reset_at: null })
+    await flushPromises()
+
+    expect(usage.props('account')).toMatchObject({
+      codex_ticket_global_enabled: true,
+      codex_ticket_enabled: enabled,
+      codex_turn_tickets: [],
+      rate_limit_reset_at: null
+    })
+    const title = enabled ? 'admin.accounts.codexTicketEnabled' : 'admin.accounts.codexTicketDisabled'
+    expect(wrapper.find(`button[title="${title}"]`).exists()).toBe(true)
+    expect(setCodexTicketEnabled).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('applies an explicit ticket state %s returned by a row update', async enabled => {
+    const row = { ...listRow, codex_ticket_global_enabled: true, codex_ticket_enabled: !enabled,
+      codex_turn_tickets: [{ model: 'gpt-6-astra', ready: false, blocked: true, remaining_seconds: 0 }] }
+    listAccounts.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const usage = wrapper.findComponent(AccountUsageCell)
+    usage.vm.$emit('account-updated', { ...listRow, codex_ticket_enabled: enabled, codex_turn_tickets: [] })
+    await flushPromises()
+
+    expect(usage.props('account').codex_ticket_enabled).toBe(enabled)
+    expect(usage.props('account').codex_turn_tickets).toEqual([])
+    expect(setCodexTicketEnabled).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('preserves the saved cost after probing with an unchanged snapshot', async () => {
     const snapshot = { status: 'ok', data: { effective_rate_multiplier: 0.14 } }
     const row = { ...listRow, type: 'apikey', extra: { cost_multiplier: 0.1, upstream_billing_probe: snapshot } }
@@ -400,6 +453,64 @@ describe('admin AccountsView lite account list', () => {
     wrapper.unmount()
   })
 
+  it('syncs the selected row without clearing notes missing from the upstream', async () => {
+    const account = { ...listRow, type: 'apikey', notes: 'local notes' }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    previewUpstreamGroup.mockResolvedValueOnce({}).mockResolvedValueOnce({ name: 'New group' })
+    updateAccount.mockReset().mockResolvedValue({ ...account, name: 'New group' })
+    const wrapper = mountView()
+    await flushPromises()
+    const sync = wrapper.get('button[aria-label="admin.accounts.upstreamBilling.saveGroup"]')
+    await sync.trigger('click')
+    await flushPromises()
+    expect(updateAccount).not.toHaveBeenCalled()
+    await sync.trigger('click')
+    await flushPromises()
+    expect(previewUpstreamGroup).toHaveBeenLastCalledWith({ account_id: account.id })
+    expect(updateAccount).toHaveBeenCalledWith(account.id, { name: 'New group' })
+    expect(wrapper.find('[data-account-name="New group"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['anthropic', 'oauth'], ['anthropic', 'setup-token'], ['gemini', 'oauth']
+  ])('updates %s %s usage on auto-refresh without force or unrelated probes', async (platform, type) => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    vi.spyOn(window, 'matchMedia').mockImplementation(() => ({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }) as unknown as MediaQueryList)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    const account = { ...listRow, platform, type }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView(true, true)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    expect(getBatchUsage).toHaveBeenCalledWith([42], false)
+
+    const next = { ...account, extra: { session_window_utilization: 0.44, passive_usage_7d_utilization: 0.54 }, last_used_at: platform === 'gemini' ? '2026-11-16T10:00:00Z' : null }
+    getBatchUsage.mockResolvedValue({ usage: { '42': { five_hour: { utilization: 44 }, seven_day: { utilization: 54 } } }, errors: {} })
+    listWithEtag.mockResolvedValue({ notModified: false, etag: 'new', data: { items: [next], total: 1, pages: 1 } })
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    expect(getBatchUsage).toHaveBeenLastCalledWith([42], false)
+    const cell = wrapper.findComponent({ name: 'AccountUsageCell' })
+    expect(cell.props('account').last_used_at).toBe(next.last_used_at)
+    expect(cell.props('batchedUsage').seven_day.utilization).toBe(54)
+    cell.props('requestBatchedUsage')(cell.props('account'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+
+    listWithEtag.mockResolvedValue({ notModified: false, etag: 'unrelated', data: { items: [{ ...next, updated_at: 'new', current_concurrency: 2, extra: { ...next.extra, unrelated: true } }], total: 1, pages: 1 } })
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('keeps lite=1 on the initial list request', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -410,6 +521,35 @@ describe('admin AccountsView lite account list', () => {
       expect.objectContaining({ lite: '1' }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
+    wrapper.unmount()
+  })
+
+  it('keeps existing rows mounted and busy while a manual list refresh is pending', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const row = wrapper.get('[data-account-name="compact row"]').element
+    let finish: (value: unknown) => void = () => {}
+    listAccounts.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.get('[data-test="manual-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(DataTableStub).props('loading')).toBe(false)
+    expect(wrapper.get('[data-account-name="compact row"]').element).toBe(row)
+    expect(wrapper.find('[aria-busy="true"]').attributes()).toHaveProperty('inert')
+    finish({ items: [{ ...listRow, name: 'updated row' }], total: 1, page: 1, page_size: 20, pages: 1 })
+    await flushPromises()
+    expect(wrapper.get('[data-account-name="updated row"]').element).toBe(row)
+    expect(wrapper.find('[aria-busy="true"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('still shows initial loading when no rows are available', async () => {
+    let finish: (value: unknown) => void = () => {}
+    listAccounts.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.getComponent(DataTableStub).props('loading')).toBe(true)
+    finish({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
+    await flushPromises()
     wrapper.unmount()
   })
 
@@ -616,6 +756,31 @@ describe('admin AccountsView lite account list', () => {
     expect(refreshCredentials).toHaveBeenCalledWith(42)
     expect(wrapper.get('[data-account-name]').attributes('data-account-name')).toBe('refreshed account')
     expect(showWarning).toHaveBeenCalledWith('Token refreshed, but project_id is temporarily unavailable')
+    wrapper.unmount()
+  })
+
+  it('warns on rapid token refreshes without blocking or warning for another account', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-21T10:00:00Z'))
+    refreshCredentials.mockResolvedValue({ account: fullAccount })
+    const wrapper = mountView(false)
+    await flushPromises()
+    const menu = wrapper.findComponent(AccountActionMenu)
+    menu.vm.$emit('refresh-token', listRow)
+    await flushPromises()
+    expect(showWarning).not.toHaveBeenCalled()
+    menu.vm.$emit('refresh-token', listRow)
+    await flushPromises()
+    expect(showWarning).toHaveBeenCalledOnce()
+    expect(showWarning).toHaveBeenCalledWith('admin.accounts.refreshTokenFrequentWarning')
+    expect(refreshCredentials).toHaveBeenCalledTimes(2)
+    menu.vm.$emit('refresh-token', { ...listRow, id: 43 })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(61_000)
+    menu.vm.$emit('refresh-token', listRow)
+    await flushPromises()
+    expect(showWarning).toHaveBeenCalledOnce()
+    expect(refreshCredentials).toHaveBeenCalledTimes(4)
     wrapper.unmount()
   })
 

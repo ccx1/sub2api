@@ -28,9 +28,11 @@ func TestGatewayRoutesGroupStreamOnlyMountedOnEveryGatewayChain(t *testing.T) {
 	} {
 		re := regexp.MustCompile(
 			regexp.QuoteMeta(chain.group+".Use(groupModelAllowlist)") +
+				`\s*` + regexp.QuoteMeta(chain.group+".Use(rejectConflictingFields)") +
+				`\s*` + regexp.QuoteMeta(chain.group+".Use(apiKeyModelPolicy)") +
 				`\s*` + regexp.QuoteMeta(chain.group+".Use(groupStreamOnly)") +
 				`[\s\S]{0,200}?` + regexp.QuoteMeta(chain.next))
-		require.Regexp(t, re, source, "%s chain must mount groupStreamOnly right after the allowlist", chain.group)
+		require.Regexp(t, re, source, "%s chain must mount groupStreamOnly after model permissions and before routing", chain.group)
 	}
 }
 
@@ -46,7 +48,7 @@ func TestGatewayRoutesGroupStreamOnlyRejectsNonStreamRequests(t *testing.T) {
 			{"/chat/completions", `{"model":"gpt-5.4","messages":[]}`, "stream_required"},
 			{"/v1/responses", `{"model":"gpt-5.4","input":"hi"}`, "stream_required"},
 			{"/responses", `{"model":"gpt-5.4","stream":"true"}`, "stream_required"},
-			{"/backend-api/codex/responses", `{"model":"gpt-5.4","stream":true,"stream":false}`, "stream_required"},
+			{"/backend-api/codex/responses", `{"model":"gpt-5.4","stream":false}`, "stream_required"},
 		} {
 			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -56,6 +58,22 @@ func TestGatewayRoutesGroupStreamOnlyRejectsNonStreamRequests(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, w.Code, "%s %s", platform, tc.path)
 			require.Contains(t, w.Body.String(), tc.want, "%s %s", platform, tc.path)
 			require.Contains(t, w.Body.String(), "only accepts streaming requests", "%s %s", platform, tc.path)
+		}
+	}
+}
+
+func TestGatewayRoutesGroupStreamOnlyKeepsDuplicateFieldRejectionFirst(t *testing.T) {
+	for _, platform := range []string{service.PlatformAnthropic, service.PlatformOpenAI, service.PlatformComposite} {
+		router := newGatewayRoutesTestRouterWithGroup(&service.Group{Platform: platform, StreamOnly: true})
+		for _, path := range []string{"/v1/messages", "/v1/responses", "/responses", "/backend-api/codex/responses"} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"gpt-5.4","stream":true,"stream":false}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code, "%s %s", platform, path)
+			require.Contains(t, w.Body.String(), `\"stream\" more than once`, "%s %s", platform, path)
+			require.NotContains(t, w.Body.String(), "stream_required", "%s %s", platform, path)
 		}
 	}
 }

@@ -138,7 +138,7 @@ func (s *SecurityPolicyService) EvaluateRequest(ctx context.Context, c *gin.Cont
 			}
 		}
 	}
-	input := ExtractContentModerationInput(in.Protocol, in.Body)
+	input := extractContentModerationInput(in.Protocol, in.Body, true, HasRecoveredContextPrivacy(ctx))
 	input.Normalize()
 	if input.IsEmpty() {
 		return allow
@@ -304,6 +304,9 @@ func (s *SecurityPolicyService) reviewHitAsync(ctx context.Context, log *Content
 	}
 	reviewCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	if HasRecoveredContextPrivacy(ctx) {
+		reviewCtx = WithRecoveredContextPrivacy(reviewCtx)
+	}
 	flagged, category, err := s.reviewer.ReviewTextForSecurityPolicy(reviewCtx, in.Verdict.ReviewText)
 	if err != nil {
 		slog.Warn("security_policy.review_unavailable", "log_id", log.ID, "error", err)

@@ -40,7 +40,8 @@ async function save() {
   const quality_rule_ids: ExclusiveSettings['quality_rule_ids'] = {}
   for (const row of rules.value) {
     if (!Number.isSafeInteger(row.ruleID) || Number(row.ruleID) < 1 || quality_rule_ids[row.platform]?.[row.tier] !== undefined) { error.value = t('sharedPool.exclusive.invalidRules'); return }
-    ;(quality_rule_ids[row.platform] ??= {})[row.tier] = Number(row.ruleID)
+    const platformRules = (quality_rule_ids[row.platform] ??= {})
+    platformRules[row.tier] = Number(row.ruleID)
   }
   busy.value = true; saved.value = false; error.value = ''
   try { await exclusiveAdminAPI.saveSettings({ enabled: enabled.value, quality_rule_ids }); saved.value = true }

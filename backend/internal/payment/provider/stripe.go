@@ -103,6 +103,12 @@ func (s *Stripe) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 
 	// Collect all Stripe payment_method_types from the instance's configured sub-methods
 	methods := resolveStripeMethodTypes(req.InstanceSubMethods)
+	if req.PaymentSubtype != "" {
+		if !payment.IsStripePaymentSubtype(req.PaymentSubtype) || !payment.StripeInstanceSupportsSubtype(req.InstanceSubMethods, req.PaymentSubtype) {
+			return nil, fmt.Errorf("stripe payment method is not supported by this instance")
+		}
+		methods = resolveStripeMethodTypes(req.PaymentSubtype)
+	}
 
 	pmTypes := make([]*string, len(methods))
 	for i, m := range methods {

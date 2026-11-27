@@ -36,6 +36,11 @@ type APIKey struct {
 	Status      string
 	IPWhitelist []string
 	IPBlacklist []string
+	// 仅管理员可修改；映射只执行一次，空配置沿用现有请求语义。
+	ModelMapping      map[string]string
+	ReasoningEffort   string
+	AllowLongContext  bool
+	ContextTokenLimit int
 	// 预编译的 IP 规则，用于认证热路径避免重复 ParseIP/ParseCIDR。
 	CompiledIPWhitelist *ip.CompiledIPRules `json:"-"`
 	CompiledIPBlacklist *ip.CompiledIPRules `json:"-"`
@@ -63,6 +68,10 @@ type APIKey struct {
 	Window5hStart *time.Time // Start of current 5h window
 	Window1dStart *time.Time // Start of current 1d window
 	Window7dStart *time.Time // Start of current 7d window
+}
+
+func (k *APIKey) RequiresContextCheck() bool {
+	return k != nil && (k.ContextTokenLimit > 0 || !k.AllowLongContext)
 }
 
 func (k *APIKey) IsActive() bool {
@@ -143,4 +152,7 @@ type APIKeyListFilters struct {
 	Search  string
 	Status  string
 	GroupID *int64 // nil=不筛选, 0=无分组, >0=指定分组
+	// Usage sort bounds are inclusive start / exclusive end, matching the usage column.
+	UsageStartTime time.Time
+	UsageEndTime   time.Time
 }

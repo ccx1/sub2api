@@ -96,7 +96,13 @@ func (h *SharedPoolHandler) ResetQuota(c *gin.Context) {
 		return
 	}
 	defer release()
-	result, err := h.quota.ResetCredit(c.Request.Context(), id)
+	resetCtx, cancelReset, err := service.OpenAIQuotaResetRequestContext(c.Request.Context(), c.GetHeader("Idempotency-Key"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	defer cancelReset()
+	result, err := h.quota.ResetCredit(resetCtx, id)
 	if err != nil || result == nil {
 		response.Error(c, http.StatusBadGateway, "额度卡操作未确认成功，请刷新额度后核实，勿重复用卡")
 		return
@@ -108,7 +114,7 @@ func (h *SharedPoolHandler) ResetQuota(c *gin.Context) {
 		func(ctx context.Context, id int64) (*service.Account, error) {
 			_, account, err := h.pool.OwnedAccount(ctx, owner, id)
 			return account, err
-		})
+		}, result)
 	code := "success"
 	if result.Code == "ok" {
 		code = "ok"

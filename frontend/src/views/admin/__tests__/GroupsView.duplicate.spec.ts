@@ -90,6 +90,7 @@ const sourceGroup: AdminGroup = {
   monthly_limit_usd: null,
   allow_image_generation: false,
   allow_batch_image_generation: false,
+  image_count_billing: false,
   image_rate_independent: false,
   image_rate_multiplier: 1,
   batch_image_discount_multiplier: 0.5,
@@ -322,6 +323,40 @@ describe('GroupsView duplicate action', () => {
 
     expect(updateGroup).toHaveBeenCalledTimes(1)
     expect(showError).toHaveBeenCalledWith('group name already exists')
+    wrapper.unmount()
+  })
+
+  it.each([true, false])('loads and saves explicit per-image billing %s', async (enabled) => {
+    const group = { ...sourceGroup, allow_image_generation: true, image_count_billing: !enabled }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue({ ...group, image_count_billing: enabled })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+    const label = wrapper.findAll('label').find(item => item.text().includes('admin.groups.imagePricing.perImageBilling'))!
+    expect(label).toBeTruthy()
+    expect(label.get<HTMLInputElement>('input').element.checked).toBe(!enabled)
+    await label.get('input').setValue(enabled)
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({ image_count_billing: enabled }))
+    wrapper.unmount()
+  })
+
+  it('keeps old groups on token billing until per-image billing is selected', async () => {
+    const group = { ...sourceGroup, allow_image_generation: true, image_count_billing: undefined }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue(group)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+    const label = wrapper.findAll('label').find(item => item.text().includes('admin.groups.imagePricing.perImageBilling'))!
+    expect(label.get<HTMLInputElement>('input').element.checked).toBe(false)
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({ image_count_billing: false }))
     wrapper.unmount()
   })
 

@@ -113,11 +113,27 @@ func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType
 }
 
 func writeOpenAICompactSSEFailureMessageParam(c *gin.Context, statusCode int, errType, message, param string) {
+	writeOpenAICompactSSEFailureEvent(c, statusCode, errType, errType, message, param)
+}
+
+// 结构化错误保留稳定 code，同时沿用本地 param 与密文消息脱敏策略。
+func writeOpenAICompactSSEFailureWithCode(c *gin.Context, statusCode int, code, message string) {
+	writeOpenAICompactSSEFailureEvent(c, statusCode, "upstream_error", code, message, "")
+}
+
+func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrType, code, message, param string) {
 	if c == nil {
 		return
 	}
-	MarkOpsStreamError(c, errType, message, statusCode)
-	errorBody := map[string]any{"code": errType, "message": message}
+	// Codex 将容量降载原码视为致命会话错误，统一在最终写出边界改为可重试码。
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "":
+		code = "upstream_error"
+	case "server_is_overloaded", "slow_down":
+		code = openAICapacityShedRetryableClientCode
+	}
+	MarkOpsStreamError(c, opsErrType, message, statusCode)
+	errorBody := map[string]any{"code": code, "message": message}
 	if param != "" {
 		errorBody["param"] = param
 	}

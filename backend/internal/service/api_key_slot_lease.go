@@ -59,6 +59,10 @@ func APIKeySlotLeaseLost(ctx context.Context) bool {
 // Detach client cancellation, but never detach the capacity owner's stop signal.
 func detachAPIKeyUpstreamContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	base := context.WithoutCancel(ctx)
+	return retainAPIKeyUpstreamOwner(ctx, base)
+}
+
+func retainAPIKeyUpstreamOwner(ctx, base context.Context) (context.Context, context.CancelFunc) {
 	owner, ok := apiKeyAdmissionOwnerFromContext(ctx)
 	if !ok {
 		return base, func() {}

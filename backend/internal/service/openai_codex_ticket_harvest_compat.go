@@ -2,15 +2,18 @@ package service
 
 import "context"
 
-// 上游 ranxi2001 的 780/harvest 打票引擎会把业务请求钉到打票探针的会话身份上。
-// 本仓库沿用 292 门票池 + CookieReceipt 方案，不存在 harvest 会话，这些钩子
-// 恒为“未钉住”，调用点即回落到原有的账号身份/指纹收敛逻辑。保留同名钩子是
-// 为了与上游代码结构对齐，降低后续合并冲突。
+// 统一借票恢复采集会话；不参与借票的本地票据继续沿用原身份策略。
 
-func (s *OpenAIGatewayService) harvestPinnedSessionForModel(context.Context, *Account, string) string {
+func (s *OpenAIGatewayService) harvestPinnedSessionForModel(ctx context.Context, account *Account, model string) string {
+	if account == nil || model != OpenAICodexStateProbeDefaultModel || !s.UnifiedAstraTicketsEnabled(ctx) {
+		return ""
+	}
+	if ticket := s.storedAstraTicket(ctx, account); ticket != nil {
+		return ticket.SessionID
+	}
 	return ""
 }
 
-func (s *OpenAIGatewayService) harvestPinsCodexIdentity(context.Context, *Account, string) bool {
-	return false
+func (s *OpenAIGatewayService) harvestPinsCodexIdentity(ctx context.Context, account *Account, model string) bool {
+	return s.harvestPinnedSessionForModel(ctx, account, model) != ""
 }

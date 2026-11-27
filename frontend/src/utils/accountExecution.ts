@@ -34,7 +34,7 @@ export function vmCleanupPending(extra?: Record<string, unknown> | null): boolea
 }
 
 const localExtraPrefixes = ['codex_ticket_', 'openai_codex_ticket_', 'openai_cps_', 'openai_excel_bps', 'openai_prism_', 'random_proxy_', 'proxy_region_', 'tls_fingerprint_']
-const localExtraKeys = ['anti_degradation', 'anti_degrade', 'protection_scope', 'openai_oauth_ws_mode', 'openai_oauth_ws_sse_acceleration', 'openai_oauth_passthrough', 'openai_passthrough', 'openai_plugin_id', 'openai_plugin_enabled']
+const localExtraKeys = ['openai_siwc', 'anti_degradation', 'anti_degrade', 'protection_scope', 'openai_oauth_ws_mode', 'openai_oauth_ws_sse_acceleration', 'openai_oauth_passthrough', 'openai_passthrough', 'openai_plugin_id', 'openai_plugin_enabled']
 
 export function executionExtra(extra: Record<string, unknown> | undefined, selection: AccountExecutionSelection): Record<string, unknown> | undefined {
   if (selection.mode === 'inherit') return extra
@@ -43,6 +43,7 @@ export function executionExtra(extra: Record<string, unknown> | undefined, selec
   for (const key of Object.keys(result)) {
     if (localExtraKeys.includes(key) || localExtraPrefixes.some(prefix => key.startsWith(prefix))) delete result[key]
   }
+  if (typeof extra?.openai_siwc === 'boolean') result.openai_siwc = false
   Object.assign(result, { codex_ticket_enabled: false, openai_codex_ticket_enabled: false, openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_excel_bps: false, openai_prism_browser: false, anti_degradation: false, protection_scope: 'disabled', proxy_mode: 'direct', tls_fingerprint_enabled: false })
   return result
 }

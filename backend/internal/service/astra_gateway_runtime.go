@@ -263,6 +263,9 @@ func (s *AccountTestService) TestAstraGateway(ctx context.Context, action string
 
 // Verify against target credentials without sending an additional business request.
 func (s *AccountTestService) verifyAstraGatewayTarget(ctx context.Context, id int64) error {
+	if s.openaiGatewayService != nil && s.openaiGatewayService.UnifiedAstraTicketsEnabled(ctx) {
+		return s.openaiGatewayService.VerifyStoredAstraTarget(ctx, id)
+	}
 	verifier, ok := s.httpUpstream.(interface {
 		VerifyAstraGatewayTarget(context.Context, *http.Request, string, int64, int) error
 	})
@@ -337,7 +340,8 @@ func (s *AccountTestService) testAstraWS(ctx context.Context, id, adminID int64,
 		c.Request.Header.Set("session_id", session)
 		// Admin tests explicitly select this account; use one of its actual
 		// groups so the unchanged primary-database admission check can verify it.
-		testKey := &APIKey{ID: adminID}
+		// This admin probe uses its own two-turn continuation, not a customer key.
+		testKey := &APIKey{ID: adminID, AllowLongContext: true}
 		if len(a.GroupIDs) > 0 {
 			groupID := a.GroupIDs[0]
 			testKey.GroupID = &groupID

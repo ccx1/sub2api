@@ -26,15 +26,47 @@ function render(editing = false, overrides: Partial<SharedAccount> = {}) {
 }
 
 describe('shared account creation and edit boundaries', () => {
-  it('creates an exclusive account with VM execution and clears local defaults', async () => {
+  it('edits the native OpenAI RPM ceiling without replacing credentials', async () => {
+    const wrapper = render(true, { openai_rpm_limit: 12 })
+    expect((wrapper.get('[data-testid="openai-rpm-limit"]').element as HTMLInputElement).value).toBe('12')
+    await wrapper.get('[data-testid="openai-rpm-limit"]').setValue('0')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).toMatchObject({ openai_rpm_limit: 0 })
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    wrapper.unmount()
+  })
+  it('edits the API key search mode without replacing credentials', async () => {
+    const wrapper = render(true, { type: 'apikey', web_search_emulation: 'enabled' })
+    expect((wrapper.get('[data-testid="gateway-search-mode"]').element as HTMLSelectElement).value).toBe('enabled')
+    await wrapper.get('[data-testid="gateway-search-mode"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).toMatchObject({ web_search_emulation: 'disabled' })
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    expect(wrapper.find('[data-testid="gateway-cache-mode"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('inherits VM import rules without exposing or submitting an execution choice', async () => {
     const wrapper = render()
-    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true } })
+    await wrapper.setProps({ config: { ...config, platforms: [...config.platforms], exclusive_hosting_enabled: true,
+      import_defaults: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: true, codex_ticket_enabled: true, excel_bps_enabled: true, excel_bps_options: {} } } })
     await wrapper.get('#shared-name').setValue('VM account')
     wrapper.getComponent(SharedCredentialsForm).vm.$emit('change', { access_token: 'fixture-token' })
-    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    expect(wrapper.findComponent(AccountExecutionSettings).exists()).toBe(false)
     await wrapper.get('[data-test="exclusive-choice"]').trigger('click')
     await wrapper.get('form').trigger('submit'); await flushPromises()
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ exclusive: true, execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false, excel_bps_enabled: false, prism_browser_enabled: false, proxy_url: '' }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ exclusive: true, protection_enabled: false, excel_bps_enabled: false, prism_browser_enabled: false, proxy_url: '' }))
+    expect(create.mock.lastCall?.[0]).not.toHaveProperty('execution_mode')
+    expect(create.mock.lastCall?.[0]).not.toHaveProperty('vm2api_connection_id')
+    wrapper.unmount()
+  })
+  it('keeps an existing VM binding when saving unrelated account fields', async () => {
+    const wrapper = render(true, { execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false })
+    expect(wrapper.findComponent(AccountExecutionSettings).exists()).toBe(false)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ name: account.name }))
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('execution_mode')
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('vm2api_connection_id')
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('codex_ticket_enabled')
     wrapper.unmount()
   })
   it('updates or clears a bound request timezone without changing credentials', async () => {
@@ -113,7 +145,7 @@ describe('shared account creation and edit boundaries', () => {
     expect(wrapper.find('[data-account-type]').exists()).toBe(false)
     expect(wrapper.findComponent(SharedCredentialsForm).exists()).toBe(false)
     expect(wrapper.find('#shared-codex-ticket').exists()).toBe(false)
-    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(4)
     expect(wrapper.findComponent(DailyCooldownSettings).exists()).toBe(true)
     await wrapper.get('#shared-concurrency').setValue(5)
     await wrapper.get('form').trigger('submit')
@@ -188,8 +220,7 @@ describe('shared account creation and edit boundaries', () => {
     await wrapper.get('#shared-proxy').setValue('http://fixture.example:8080')
     await wrapper.findAll('button').find(button => button.text() === 'sharedPool.importAccounts')!.trigger('click')
     expect(wrapper.emitted('import')?.[0]).toEqual([{ name: 'Imported account', platform: 'openai', type: 'oauth', concurrency: 3, proxy_url: 'http://fixture.example:8080', enabled: true, dispatch_consent: true, protection_enabled: true, excel_bps_enabled: false, prism_browser_enabled: false, prism_browser_models: [] }])
-    expect(wrapper.get('[data-testid="execution-mode"]').element).toBeDefined()
-    expect((wrapper.get('[data-testid="execution-mode"]').element as HTMLSelectElement).value).toBe('inherit')
+    expect(wrapper.find('[data-testid="execution-mode"]').exists()).toBe(false)
   })
 
   it('blocks save while authorization is running and prevents duplicate saves', async () => {

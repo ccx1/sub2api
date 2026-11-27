@@ -361,6 +361,32 @@ func TestCompositeGeminiTargetPlatformMiddlewareUsesPathRoute(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
+func TestCompositeGeminiNonNativeTargetsReachProtocolBridge(t *testing.T) {
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic, service.PlatformMistral, service.PlatformQwen} {
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{routes: []service.CompositeModelRoute{{
+			ID: 1, GroupID: 1, PublicModel: "public-model", MatchType: service.CompositeRouteMatchExact,
+			TargetPlatform: platform, UpstreamModel: "actual-model", Endpoint: service.CompositeRouteEndpointGemini, Enabled: true,
+		}}})
+		router.Use(func(c *gin.Context) {
+			c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{GroupID: new(int64(1)), Group: &service.Group{ID: 1, Platform: service.PlatformComposite}})
+			c.Next()
+		})
+		router.Use(compositeGeminiTargetPlatformMiddleware(resolver))
+		router.POST("/v1beta/models/*modelAction", func(c *gin.Context) {
+			require.Equal(t, platform, getGroupPlatform(c))
+			model, ok := service.ResolvedUpstreamModelFromContext(c.Request.Context())
+			require.True(t, ok)
+			require.Equal(t, "actual-model", model)
+			c.Status(http.StatusNoContent)
+		})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1beta/models/public-model:generateContent", strings.NewReader(`{"contents":[]}`)))
+		require.Equal(t, http.StatusNoContent, w.Code)
+	}
+}
+
 // Live 入口顶层 model 与 session.model 不一致时，合成路由必须按 session.model
 // 分发与改写（与白名单准入、Live handler 一致），不得命中顶层别名的映射并把
 // session 模型覆盖为别名上游。
@@ -414,4 +440,84 @@ func TestCompositeLiveRouteDispatchesBySessionModelNotTopLevelAlias(t *testing.T
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusNoContent, w.Code)
+}
+
+// A route that rewrites the model to a Claude 5.5 model also rewrites a
+// thinking mode that model rejects into the nearest one it accepts; a route
+// that keeps the client's model leaves thinking as the client sent it.
+func TestCompositeTargetPlatformMiddlewareAdaptsThinkingToRewrittenModel(t *testing.T) {
+	cases := []struct {
+		name          string
+		publicModel   string
+		upstreamModel string
+		thinking      string
+		wantThinking  string
+	}{
+		{
+			name:          "enabled becomes adaptive on opus 5.5",
+			publicModel:   "claude-sonnet-5",
+			upstreamModel: "claude-opus-5-5",
+			thinking:      `{"type":"enabled","budget_tokens":4096}`,
+			wantThinking:  `{"type":"adaptive"}`,
+		},
+		{
+			name:          "disabled becomes between_tools on sonnet 5.5",
+			publicModel:   "claude-sonnet-5",
+			upstreamModel: "claude-sonnet-5-5",
+			thinking:      `{"type":"disabled"}`,
+			wantThinking:  `{"type":"between_tools"}`,
+		},
+		{
+			name:          "model not rewritten keeps enabled",
+			publicModel:   "claude-opus-5-5",
+			upstreamModel: "claude-opus-5-5",
+			thinking:      `{"type":"enabled","budget_tokens":4096}`,
+			wantThinking:  `{"type":"enabled","budget_tokens":4096}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			router := gin.New()
+			resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{
+				routes: []service.CompositeModelRoute{{
+					ID:             1,
+					GroupID:        1,
+					PublicModel:    tc.publicModel,
+					MatchType:      service.CompositeRouteMatchExact,
+					TargetPlatform: service.PlatformAnthropic,
+					UpstreamModel:  tc.upstreamModel,
+					Endpoint:       service.CompositeRouteEndpointAny,
+					Priority:       100,
+					Enabled:        true,
+				}},
+			})
+			router.Use(gin.HandlerFunc(servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
+				groupID := int64(1)
+				c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
+					GroupID: &groupID,
+					Group:   &service.Group{ID: groupID, Platform: service.PlatformComposite},
+				})
+				c.Next()
+			})))
+			router.Use(compositeTargetPlatformMiddleware(resolver))
+			router.POST("/v1/messages", func(c *gin.Context) {
+				body, err := io.ReadAll(c.Request.Body)
+				require.NoError(t, err)
+				require.JSONEq(t,
+					`{"model":"`+tc.upstreamModel+`","max_tokens":64,"thinking":`+tc.wantThinking+`,"messages":[]}`,
+					string(body))
+				c.Status(http.StatusNoContent)
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(
+				`{"model":"`+tc.publicModel+`","max_tokens":64,"thinking":`+tc.thinking+`,"messages":[]}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusNoContent, w.Code)
+		})
+	}
 }

@@ -1,0 +1,5 @@
+version: 1
+name: official-image-download
+description: Image download contract from ImageResultUploader and official 0.2.18 security regressions
+interceptRequests: true
+mockSrc: default.js

@@ -34,6 +34,7 @@ const pOpts = computed(() => [{ value: '', label: t('admin.accounts.allPlatforms
 const tOpts = computed(() => [{ value: '', label: t('admin.accounts.allTypes') }, { value: 'oauth', label: t('admin.accounts.oauthType') }, { value: 'setup-token', label: t('admin.accounts.setupToken') }, { value: 'apikey', label: t('admin.accounts.apiKey') }, { value: 'bedrock', label: 'AWS Bedrock' }])
 const sharedOpts = computed(() => [
   { value: 'all', label: t('sharedPool.allAccounts') },
+  { value: 'exclusive', label: t('sharedPool.exclusiveOnly') },
   { value: 'shared', label: t('sharedPool.sharedOnly') },
   { value: 'platform', label: t('sharedPool.platformOnly') }
 ])

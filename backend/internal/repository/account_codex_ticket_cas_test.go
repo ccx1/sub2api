@@ -182,10 +182,14 @@ func TestCompareAndSwapCodexTicketSyncsCommittedSnapshot(t *testing.T) {
 	expectCodexTicketCASProxy(mock, "proxy.example")
 	expectCodexTicketCAS(mock).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_xact_lock($1)")).
+		WithArgs(int64(41) ^ int64(0x5780000000000000)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts"`).WithArgs(int64(41)).
 		WillReturnRows(updatedAccountRows(41, `{"codex_turn_ticket:model":{"state":"new"},"other":"latest"}`))
 	mock.ExpectQuery(`(?s)SELECT .* FROM "account_groups"`).WithArgs(int64(41)).
 		WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at"}))
+	mock.ExpectCommit()
 	changed, err := repo.CompareAndSwapCodexTicket(context.Background(), account, "model", map[string]any{"state": "new"})
 	require.NoError(t, err)
 	require.True(t, changed)

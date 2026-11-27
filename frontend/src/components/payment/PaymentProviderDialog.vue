@@ -29,11 +29,21 @@
         </div>
       </div>
 
+      <div class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+        <label class="input-label">{{ t('admin.settings.payment.providerFeeRate') }}</label>
+        <input v-model="providerFeeInput" data-testid="provider-fee-rate" type="number" min="0" max="100" step="0.01" class="input" :placeholder="t('admin.settings.payment.inheritFeeRate')" />
+        <p class="text-xs text-gray-500">{{ t('admin.settings.payment.feeInheritanceHint') }}</p>
+        <div v-for="method in form.supported_types" :key="method" class="flex items-center gap-3">
+          <label :for="'method-fee-' + method" class="min-w-20 text-sm">{{ method }}</label>
+          <input :id="'method-fee-' + method" v-model="methodFeeInputs[method]" type="number" min="0" max="100" step="0.01" class="input" :placeholder="t('admin.settings.payment.inheritFeeRate')" />
+        </div>
+      </div>
+
       <!-- Toggles + Payment mode + Supported types (single row) -->
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
         <ToggleSwitch :label="t('common.enabled')" :checked="form.enabled" @toggle="form.enabled = !form.enabled" />
-        <ToggleSwitch :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
-        <ToggleSwitch v-if="form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
+        <ToggleSwitch v-if="form.provider_key !== 'bepusdt'" :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
+        <ToggleSwitch v-if="form.provider_key !== 'bepusdt' && form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
         <div v-if="supportsPaymentMode" class="flex items-center gap-2">
           <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.paymentMode') }}</span>
           <div class="flex gap-1.5">
@@ -324,6 +334,7 @@ import {
   PAYMENT_MODE_REDIRECT,
   STRIPE_SDK_API_VERSION,
   getAvailableTypes,
+  getDefaultSupportedTypes,
   extractBaseUrl,
   parseEasyPayCustomMethods,
   serializeEasyPayCustomMethods,
@@ -367,6 +378,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   save: [payload: {
+    fee_rate: number | null
+    method_fee_rates: Record<string, number>
     provider_key: string
     name: string
     supported_types: string[]
@@ -395,6 +408,8 @@ interface PaymentGuide {
 }
 
 // --- Form state ---
+const providerFeeInput = ref('')
+const methodFeeInputs = reactive<Record<string, string>>({})
 const form = reactive({
   name: '',
   provider_key: 'easypay',
@@ -589,7 +604,10 @@ function removeEasyPayCustomMethod(index: number) {
 }
 
 function onKeyChange() {
-  form.supported_types = [...(PROVIDER_SUPPORTED_TYPES[form.provider_key] || [])]
+  if (form.provider_key === 'bepusdt') { form.refund_enabled = false; form.allow_user_refund = false }
+  providerFeeInput.value = ''
+  for (const key of Object.keys(methodFeeInputs)) delete methodFeeInputs[key]
+  form.supported_types = getDefaultSupportedTypes(form.provider_key)
   form.payment_mode = defaultPaymentMode(form.provider_key)
   clearConfig()
   applyDefaults()
@@ -655,6 +673,18 @@ function serializeLimits(): string {
 }
 
 function handleSave() {
+  const feeRate = parseFee(providerFeeInput.value)
+  const methodFees: Record<string, number> = {}
+  let invalid = feeRate === undefined
+  for (const [key, value] of Object.entries(methodFeeInputs)) {
+    const parsed = parseFee(value)
+    if (parsed === undefined) invalid = true
+    else if (parsed !== null) methodFees[key] = parsed
+  }
+  if (invalid) {
+    emitValidationError(t('admin.settings.payment.invalidFeeRate'))
+    return
+  }
   // Validate required fields
   if (!form.name.trim()) {
     emitValidationError(t('admin.settings.payment.validationNameRequired'))
@@ -714,6 +744,8 @@ function handleSave() {
   }
 
   emit('save', {
+    fee_rate: feeRate ?? null,
+    method_fee_rates: methodFees,
     provider_key: form.provider_key,
     name: form.name,
     supported_types: form.supported_types,
@@ -784,9 +816,11 @@ function emitValidationError(msg: string) {
 
 // --- Public API for parent to call ---
 function reset(defaultKey: string) {
+  providerFeeInput.value = ''
+  for (const key of Object.keys(methodFeeInputs)) delete methodFeeInputs[key]
   form.name = ''
   form.provider_key = defaultKey
-  form.supported_types = [...(PROVIDER_SUPPORTED_TYPES[defaultKey] || [])]
+  form.supported_types = getDefaultSupportedTypes(defaultKey)
   form.enabled = true
   form.payment_mode = defaultPaymentMode(defaultKey)
   form.refund_enabled = false
@@ -796,6 +830,9 @@ function reset(defaultKey: string) {
 }
 
 function loadProvider(provider: ProviderInstance) {
+  providerFeeInput.value = provider.fee_rate == null ? '' : String(provider.fee_rate)
+  for (const key of Object.keys(methodFeeInputs)) delete methodFeeInputs[key]
+  for (const [key, value] of Object.entries(provider.method_fee_rates ?? {})) methodFeeInputs[key] = String(value)
   form.name = provider.name
   form.provider_key = provider.provider_key
   form.supported_types = Array.isArray(provider.supported_types)
@@ -843,6 +880,13 @@ function loadProvider(provider: ProviderInstance) {
       limitsExpanded.value = Object.keys(limits).length > 0
     } catch { /* ignore */ }
   }
+}
+
+function parseFee(raw: string): number | null | undefined {
+  if (String(raw).trim() === '') return null
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0 || value > 100 || Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) return undefined
+  return Math.round(value * 100) / 100
 }
 
 defineExpose({ reset, loadProvider })

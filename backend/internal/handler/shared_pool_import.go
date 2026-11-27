@@ -28,6 +28,9 @@ type sharedImportSource struct {
 }
 
 type sharedImportDefaults struct {
+	OpenAIRPMLimit        *int                             `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation    *string                          `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers  *[]string                        `json:"openai_image_size_tiers,omitempty"`
 	ExecutionMode         *string                          `json:"execution_mode,omitempty"`
 	VM2APIConnectionID    *string                          `json:"vm2api_connection_id,omitempty"`
 	OpenAIRequestTimezone *string                          `json:"openai_request_timezone,omitempty"`

@@ -10,6 +10,9 @@ import (
 // Only an explicit invalid-ciphertext rejection permits this recovery. Ordinary
 // 400s, authentication, quota and transport errors must not replay a BPS request.
 func isExcelBPSInvalidEncryptedContent(raw []byte) bool {
+	if isOpenAIEncryptedFunctionOutputError(raw) {
+		return false
+	}
 	if !gjson.ValidBytes(raw) {
 		return false
 	}

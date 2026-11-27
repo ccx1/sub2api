@@ -590,7 +590,11 @@ export default {
         rpmLimitPlaceholder: '0 = unlimited',
         rpmLimitHint: 'Max requests per minute for this user; 0 = unlimited. Acts as a fallback only when the group has no rpm_limit set.'
       },
+      liveUsageHint: 'Refreshes this page once per minute. Concurrency shows used / limit. RPM shows the existing user limiter count / limit, resets each calendar minute and may include rejected attempts. Zero limits mean unlimited (∞); usage is still counted. Requests rejected by the earlier group check are excluded.',
+      liveConcurrency: 'Concurrency',
+      liveUsageUnavailable: 'Unavailable',
       columns: {
+        liveUsage: 'Concurrency / RPM',
         user: 'User',
         id: 'ID',
         email: 'Email',
@@ -866,6 +870,23 @@ export default {
 
     // Groups
     groups: {
+      antiDistillation: {
+        title: 'OpenAI anti-distillation protection (zero-cache rule)',
+        enable: 'Enable protection for this OpenAI group',
+        rule: 'Across a customer’s API keys and protected OpenAI groups, pause new requests to protected groups when at least 18 of the latest 20 fully completed text requests with explicit cache statistics report zero cache reads. An email notification is sent asynchronously to the customer’s account email. Unknown cache statistics are excluded.',
+        signalHint: 'Zero cache is a protection signal, not a finding of distillation. Normal new conversations and uncached workloads can also trigger it.',
+        pauseMinutes: 'Pause duration (minutes)',
+        minutesHint: 'Set an integer from 1 to 1440; default: 5 minutes. The triggering group determines the duration. An active pause is never extended.',
+        invalidMinutes: 'Enter an integer between 1 and 1440.',
+        scopeHint: 'Only new requests to protected groups are affected; existing streams finish normally. Unprotected groups remain available. Requests are not automatically moved to a more expensive group.',
+        saveHint: 'Save this setting separately; it takes effect within 10 seconds. The group save button below is not required. Disabling protection releases this group once the setting takes effect.',
+        createHint: 'Disabled by default. Create the group first, then edit it to configure and save protection separately.',
+        save: 'Save protection settings',
+        saved: 'Protection settings saved; effective within 10 seconds',
+        loadFailed: 'Could not load protection settings. Reload successfully before saving to avoid overwriting the existing configuration.',
+        saveFailed: 'Could not save protection settings. Please try again.',
+        retry: 'Reload',
+      },
       title: 'Group Management',
       description: 'Manage API key groups and rate multipliers',
       searchGroups: 'Search groups...',
@@ -995,6 +1016,12 @@ export default {
       exclusiveObj: {
         yes: 'Yes',
         no: 'No'
+      },
+      i18nField: {
+        default: 'Default',
+        add: 'Add {language} version',
+        edit: 'Edit {language} version',
+        placeholder: '{language} version; leave empty to show the default text'
       },
       enterGroupName: 'Enter group name',
       optionalDescription: 'Optional description',
@@ -1135,6 +1162,7 @@ export default {
         description: 'Configure image generation access and base image prices. Leave empty to use default prices.',
         allowImageGeneration: 'Allow image generation for this group',
         allowBatchImageGeneration: 'Allow batch image generation for this group',
+        perImageBilling: 'Bill per generated image',
         independentMultiplier: 'Use independent image multiplier',
         imageMultiplier: 'Image multiplier',
         batchDiscountMultiplier: 'Batch image discount',
@@ -1329,8 +1357,14 @@ export default {
         title: 'OpenAI Fast mode',
         force: 'Force Fast (priority)',
         hint: 'Forces service_tier=priority on OpenAI requests in this group. The global Fast/Flex policy can still filter or block it. New requests update immediately after saving; existing WebSocket sessions must reconnect.',
+        forceUltrafast: 'Force Ultra Fast (ultrafast)',
+        ultrafastHint: 'Forces Ultra Fast (service_tier=ultrafast) on supported models. Pro 200 includes GPT-6.2 Sol Ultrafast. Pro 500 includes both Sol and Astra Ultrafast. Other subscriptions use the tiers advertised by their account. If unavailable, Force Fast takes precedence over the client tier. GPT-6.2 Sol and Astra cost 3× Standard through February 28, 2027 (Pacific time), then 6×. GPT-6 Astra and GPT-6.1 Sol cost 6×. Free Fast excludes Ultra Fast.',
         free: 'Free Fast',
-        freeHint: 'Fast requests in this group still use the priority tier, but customers are charged the equivalent Standard price.'
+        freeHint: 'Fast requests in this group still use the priority tier, but customers are charged the equivalent Standard price.',
+        freeUltrafast: 'Free UltraFast',
+        freeUltrafastHint: 'UltraFast keeps its upstream tier while customers pay Standard prices. This switch is independent of Free Fast.',
+        billHeaderRetries: 'Bill header-timeout retries',
+        billHeaderRetriesHint: 'Off by default. Multiply a successful request by 1 plus its actual safe header-timeout failovers. This does not add retries.'
       },
       invalidRequestFallback: {
         title: 'Invalid Request Fallback Group',

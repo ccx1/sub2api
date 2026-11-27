@@ -9,6 +9,11 @@ import (
 func (s *ScheduledTestRunnerService) runQualitySamples(ctx context.Context, plan *ScheduledTestPlan) []*ScheduledTestResult {
 	models := qualityPlanModels(plan)
 	results := make([]*ScheduledTestResult, len(models)*plan.PelicanConfig.ParallelCount)
+	var randomSamples []*PelicanTestConfig
+	var randomQuestionErr error
+	if plan.PelicanConfig.QuestionKind == QualityRandomQuestionKind {
+		randomSamples, randomQuestionErr = newQualityRandomSamples(plan.PelicanConfig)
+	}
 	catalog, catalogErr := s.scheduledSvc.supportedQualityModels(ctx, plan)
 	jobs := make(chan int, len(results))
 	for index := range results {
@@ -25,8 +30,15 @@ func (s *ScheduledTestRunnerService) runQualitySamples(ctx context.Context, plan
 			for index := range jobs {
 				sample := *plan
 				cfg := *plan.PelicanConfig
+				if randomSamples != nil {
+					cfg = *randomSamples[index/len(models)]
+				}
 				sample.ModelID, cfg.ModelID = models[index%len(models)], models[index%len(models)]
 				sample.PelicanConfig = &cfg
+				if randomQuestionErr != nil {
+					results[index] = &ScheduledTestResult{Status: "failed", ErrorMessage: "random_question_generation_failed", StartedAt: time.Now(), FinishedAt: time.Now(), PelicanConfig: &cfg, QualityJudgment: &QualityJudgment{Verdict: "unknown", Reason: "random_question_generation_failed"}}
+					continue
+				}
 				_, excluded := unsupported.Load(sample.ModelID)
 				if cfg.Quality != nil && (catalogErr != nil || excluded || !qualityModelListed(catalog, sample.ModelID)) {
 					reason := "model_unsupported"

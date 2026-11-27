@@ -90,6 +90,67 @@ func invalidOpenAIModelsList(err error) error {
 	}
 }
 
+// 显式替换白名单必须读取新目录；不复用缓存、刷新令牌、创建任务或回写健康状态。
+func (s *OpenAIGatewayService) fetchNativeOpenAIModelsListWithPolicy(ctx context.Context, account *Account, requireComplete bool) (*OpenAIModelsResponse, error) {
+	if !requireComplete {
+		return s.fetchNativeOpenAIModelsList(ctx, account)
+	}
+	if s == nil || account == nil || account.IsOpenAIAgentIdentity() || account.IsShadow() {
+		return nil, invalidOpenAIModelsList(fmt.Errorf("read-only catalog unavailable for this account"))
+	}
+	var req *http.Request
+	var err error
+	manifest := account.IsOpenAIOAuth()
+	if manifest {
+		token := strings.TrimSpace(account.GetOpenAIAccessToken())
+		if token == "" {
+			return nil, invalidOpenAIModelsList(fmt.Errorf("current access token required"))
+		}
+		url, urlErr := buildCodexModelsManifestURL(chatgptCodexModelsURL, false, CodexCanonicalClientVersion())
+		if urlErr != nil {
+			return nil, urlErr
+		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		setOpenAIChatGPTAccountHeaders(req.Header, account)
+		identity := resolveCodexOutboundIdentity(account.GetOpenAIUserAgent())
+		req.Header.Set("Originator", identity.originator)
+		req.Header.Set("User-Agent", identity.userAgent)
+		req.Header.Set("Version", identity.version)
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req, err = buildOpenAIAPIKeyModelsRequest(ctx, account, s.validateUpstreamBaseURL)
+		if err != nil {
+			return nil, err
+		}
+	}
+	request := openAIModelsRequest{readOnly: true, url: req.URL.String(), headers: req.Header, proxyURL: upstreamModelsProxyURL(account), accountID: account.ID,
+		credentialAccountID: account.ID, credentialAccount: account, accountConcurrency: account.Concurrency, useAPIKeyUpstream: !manifest,
+		regionalEgressBypass: RegionalEgressBypassFromContext(WithRegionalEgressBypassForAccount(ctx, account))}
+	response, err := s.fetchOpenAIModelsUpstream(ctx, request, "")
+	if err != nil {
+		return nil, err
+	}
+	if response.NotModified {
+		return nil, invalidOpenAIModelsList(fmt.Errorf("fresh catalog returned 304"))
+	}
+	var page struct {
+		HasMore       bool   `json:"has_more"`
+		NextPageToken string `json:"nextPageToken"`
+	}
+	if json.Unmarshal(response.Body, &page) == nil && (page.HasMore || page.NextPageToken != "") {
+		return nil, invalidOpenAIModelsList(fmt.Errorf("partial catalog cannot replace a whitelist"))
+	}
+	body, err := standardOpenAIModelsBody(response.Body, manifest)
+	if err != nil {
+		return nil, invalidOpenAIModelsList(err)
+	}
+	return &OpenAIModelsResponse{Body: body, ETag: codexModelsManifestBodyETag(body)}, nil
+}
+
 // modelCatalogEntries requires a real array. An empty array is authoritative;
 // absent fields, null and error envelopes must not become successful empty lists.
 func modelCatalogEntries(body []byte, field string) (map[string]json.RawMessage, []json.RawMessage, error) {
@@ -188,6 +249,7 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 // projectAccountModelAliases retains the source entry's metadata, never changes
 // the shared response, and never synthesizes models absent from this account.
 func projectAccountModelAliases(body []byte, account *Account, group *Group, codex bool) ([]byte, error) {
+	passthrough := account.IsOpenAIPassthroughEnabled()
 	var groupID *int64
 	if group != nil {
 		groupID = &group.ID
@@ -196,7 +258,7 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 	if codex {
 		field, idField = "models", "slug"
 	}
-	if account.IsOpenAIPassthroughEnabled() || len(account.GetModelMapping()) == 0 {
+	if (passthrough && !account.IsOpenAIPassthroughModelFilterEnabled()) || len(account.GetModelMapping()) == 0 {
 		if len(account.GroupAllowedModels(derefGroupID(groupID))) == 0 {
 			return body, nil
 		}
@@ -259,6 +321,10 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 			continue
 		}
 		target, matched := account.ResolveMappedModel(id)
+		if passthrough {
+			// Filtering changes eligibility, never the upstream/public model name.
+			target, matched = id, account.IsModelSupported(id)
+		}
 		raw, available := byID[strings.TrimSpace(target)]
 		if !matched || !available {
 			continue

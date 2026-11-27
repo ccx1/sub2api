@@ -67,6 +67,7 @@ func ProvideSchedulerCache(rdb *redis.Client, cfg *config.Config) service.Schedu
 var ProviderSet = wire.NewSet(
 	NewVM2APIRepository,
 	NewUserRepository,
+	NewMCPOAuthRepository,
 	NewAPIKeyRepository,
 	NewGroupRepositoryWithProxyHealth,
 	NewAdminGroupRepositoryWithProxyHealth,
@@ -93,10 +94,12 @@ var ProviderSet = wire.NewSet(
 	NewUsageLogRepository,
 	NewUsageBillingRepository,
 	NewBatchImageRepository,
+	NewGeminiCachedContentRepository,
 	NewIdempotencyRepository,
 	NewUsageCleanupRepository,
 	NewDashboardAggregationRepository,
 	NewSettingRepository,
+	NewScopedAdminKeyRepository,
 	NewOpsRepository,
 	NewAuditLogRepository,
 	NewPasskeyRepository,
@@ -123,9 +126,11 @@ var ProviderSet = wire.NewSet(
 
 	// Cache implementations
 	NewGatewayCache,
+	NewGroupAntiDistillationCache,
 	NewBillingCache,
 	NewAPIKeyCache,
 	NewTempUnschedCache,
+	NewTempUnschedTriggerCounter,
 	NewTimeoutCounterCache,
 	NewOpenAI403CounterCache,
 	NewInternal500CounterCache,
@@ -159,6 +164,10 @@ var ProviderSet = wire.NewSet(
 	NewAESEncryptor,
 	NewNewAPIAuthorizationRepository,
 	NewOpenAIExcelOAuthRepository,
+	NewOpenAIOAuthReauthRepository,
+	NewOpenAISessionExportRepository,
+	NewAccountTokenGuardV2Repository,
+	NewOpenAICredentialEncryptor,
 
 	// Backup infrastructure
 	NewPgDumper,

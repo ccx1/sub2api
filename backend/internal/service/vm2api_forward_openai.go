@@ -125,7 +125,7 @@ func (s *OpenAIGatewayService) forwardVM2APIOpenAI(ctx context.Context, c *gin.C
 			return nil, err
 		}
 	}
-	if err := validateGPT61SolCompatRequest(input.Body, input.UpstreamModel); err != nil {
+	if err := validateGPT61CompatRequest(input.Body, input.UpstreamModel); err != nil {
 		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}

@@ -1,5 +1,21 @@
 export default {
   common: {
+    userId: 'User ID',
+    copyUserId: 'Copy user ID: {id}',
+    openaiRPM: {
+      title: 'OpenAI OAuth requests per minute',
+      hint: 'Native OpenAI OAuth only. Leave blank to preserve the unconfigured state, or use 0 to disable. Every physical upstream send, including retries, counts toward a positive integer ceiling; sticky sessions have no exemption. VM, CPS, SIWC, BPS, Prism, Copilot and shadow accounts are excluded.',
+      invalid: 'RPM must be blank or an integer from 0 to 1000000',
+      unsupported: 'Set OpenAI RPM to 0 before switching to a special execution route'
+    },
+    qwenCache: {
+      title: 'Qwen session cache and account affinity',
+      enable: 'Enable official Responses session cache',
+      cacheHint: 'Applies to Qwen API keys only. Sends native Responses requests with previous_response_id; enable only for an endpoint that supports the official session-cache contract.',
+      strict: 'Keep the session on its original account',
+      strictHint: 'Applies to Qwen API keys only. A stable session identity and shared Redis are required. Capacity waits and failures keep the owner; cross-account fallback is disabled.'
+    },
+    qwenPlatformHint: 'Qwen uses OpenAI-compatible APIs with separate platform statistics. Existing OpenAI accounts and groups are not migrated automatically.',
     loading: 'Loading...',
     submitting: 'Submitting...',
     justNow: 'just now',
@@ -294,6 +310,7 @@ export default {
     loginFailed: 'Login failed. Please check your credentials and try again.',
     errors: {
       USER_NOT_ACTIVE: 'Account has been disabled.',
+      EMAIL_BLOCKED: 'This email address is not allowed. Please use a different one.',
     },
     registrationFailed: 'Registration failed. Please try again.',
     emailDomainRegistrationLimit:

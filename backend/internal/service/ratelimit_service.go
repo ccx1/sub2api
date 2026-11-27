@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -20,19 +21,22 @@ import (
 
 // RateLimitService 处理限流和过载状态管理
 type RateLimitService struct {
-	accountOps            *AccountOpsService
-	accountRepo           AccountRepository
-	usageRepo             UsageLogRepository
-	cfg                   *config.Config
-	geminiQuotaService    *GeminiQuotaService
-	tempUnschedCache      TempUnschedCache
-	openAIAPIKeyHealth    OpenAIAPIKeyHealthCache
-	timeoutCounterCache   TimeoutCounterCache
-	openAI403CounterCache OpenAI403CounterCache
-	settingService        *SettingService
-	tokenCacheInvalidator TokenCacheInvalidator
-	runtimeBlocker        AccountRuntimeBlocker
-	openAIIPUnauthorized  openAIIPUnauthorizedStreak
+	accountOps                *AccountOpsService
+	accountRepo               AccountRepository
+	usageRepo                 UsageLogRepository
+	cfg                       *config.Config
+	geminiQuotaService        *GeminiQuotaService
+	tempUnschedCache          TempUnschedCache
+	openAIAPIKeyHealth        OpenAIAPIKeyHealthCache
+	timeoutCounterCache       TimeoutCounterCache
+	openAI403CounterCache     OpenAI403CounterCache
+	settingService            *SettingService
+	tokenCacheInvalidator     TokenCacheInvalidator
+	runtimeBlocker            AccountRuntimeBlocker
+	openAIIPUnauthorized      openAIIPUnauthorizedStreak
+	tempUnschedTriggerCounter TempUnschedTriggerCounter
+	memoryTriggerOnce         sync.Once
+	memoryTrigger             TempUnschedTriggerCounter
 	// ollamaCloudUsageProbe is the optional Ollama Cloud usage probe scheduler
 	// injected via SetOllamaCloudUsageProbeScheduler. See
 	// ratelimit_service_ollama_429.go for how real-Ollama 429s schedule an async
@@ -113,6 +117,28 @@ func NewRateLimitService(accountRepo AccountRepository, usageRepo UsageLogReposi
 // SetTimeoutCounterCache 设置超时计数器缓存（可选依赖）
 func (s *RateLimitService) SetTimeoutCounterCache(cache TimeoutCounterCache) {
 	s.timeoutCounterCache = cache
+}
+
+// SetTempUnschedTriggerCounter 设置临时不可调度触发计数器。
+// 未设置时使用进程内固定窗口计数，测试可注入可控时钟实现。
+func (s *RateLimitService) SetTempUnschedTriggerCounter(counter TempUnschedTriggerCounter) {
+	if s == nil {
+		return
+	}
+	s.tempUnschedTriggerCounter = counter
+}
+
+func (s *RateLimitService) activeTempUnschedTriggerCounter() TempUnschedTriggerCounter {
+	if s != nil && s.tempUnschedTriggerCounter != nil {
+		return s.tempUnschedTriggerCounter
+	}
+	if s == nil {
+		return newMemoryTempUnschedTriggerCounter(time.Now)
+	}
+	s.memoryTriggerOnce.Do(func() {
+		s.memoryTrigger = newMemoryTempUnschedTriggerCounter(time.Now)
+	})
+	return s.memoryTrigger
 }
 
 func (s *RateLimitService) SetOpenAIAPIKeyHealthCache(cache OpenAIAPIKeyHealthCache) {
@@ -306,6 +332,12 @@ const (
 // CheckErrorPolicy 检查自定义错误码和临时不可调度规则。
 // 自定义错误码开启时覆盖后续所有逻辑（包括临时不可调度）。
 func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) ErrorPolicyResult {
+	if statusCode == http.StatusForbidden && isCloudflareBotBlockResponse(responseBody) || isOpenAIRequestScoped403(account, statusCode, responseBody) {
+		return ErrorPolicySkipped
+	}
+	if account.IsOpenAICompatible() && isOpenAIUpstreamSessionBlocked(responseBody) {
+		return ErrorPolicySkipped
+	}
 	if isAnthropicSafeguardPolicy403(account, statusCode, responseBody) {
 		return ErrorPolicySkipped
 	}
@@ -322,9 +354,12 @@ func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Accoun
 	}
 	if account.IsPoolMode() {
 		// 池模式只跳过默认账号状态处理；管理员显式配置的临时不可调度规则仍应生效。
-		// 401 保留现有认证错误语义，避免改变重复 401 的升级行为。
-		if statusCode != http.StatusUnauthorized && s.tryTempUnschedulable(ctx, account, statusCode, responseBody) {
-			return ErrorPolicyTempUnscheduled
+		// 401 只在非凭据级且命中显式模型级规则时由规则处理，其余保留现有认证错误语义。
+		if stop, triggered := s.consumeTempUnschedAttempt(ctx, account, statusCode, responseBody); stop {
+			if triggered {
+				return ErrorPolicyTempUnscheduled
+			}
+			return ErrorPolicySkipped
 		}
 		return ErrorPolicySkipped
 	}
@@ -333,10 +368,14 @@ func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Accoun
 	if statusCode == 529 {
 		return ErrorPolicyMatched
 	}
-	if s.tryTempUnschedulable(ctx, account, statusCode, responseBody, firstRequestedModel(requestedModel)) {
+	// CheckErrorPolicy 不套用 handleUpstreamError 的 401 凭据门闩。
+	// OAuth / token_revoked 仍按规则冷却；次数未到则继续默认策略，且不把结果写成“已跳过”。
+	switch s.attemptTempUnschedulable(ctx, account, statusCode, responseBody, firstRequestedModel(requestedModel)) {
+	case tempUnschedTriggered:
 		return ErrorPolicyTempUnscheduled
+	default:
+		return ErrorPolicyNone
 	}
-	return ErrorPolicyNone
 }
 
 // HandleUpstreamError 处理上游错误响应，标记账号状态
@@ -351,6 +390,12 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 // handleUpstreamErrorAfterStreakReset keeps account policy handling shared with
 // the OpenAI gateway, which resets the streak before its early-return policies.
 func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, requestedModel ...string) (shouldDisable bool) {
+	if statusCode == http.StatusForbidden && isCloudflareBotBlockResponse(responseBody) || isOpenAIRequestScoped403(account, statusCode, responseBody) {
+		return false
+	}
+	if account.IsOpenAICompatible() && isOpenAIUpstreamSessionBlocked(responseBody) {
+		return false
+	}
 	// 内容安全拒绝只属于当前请求，不能计入账号保护或触发自定义停调规则。
 	if isAnthropicSafeguardPolicy403(account, statusCode, responseBody) {
 		return false
@@ -361,15 +406,23 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 	ctx = s.observeAccountOps(ctx, account, statusCode, headers, responseBody)
 	ctx = withTempUnschedulableModel(ctx, requestedModel)
 	// Team 联动熔断必须先于池模式/自定义错误码/临时不可调度的各类早退；
+	if account.Platform == PlatformOpenAI && isOpenAIImagePermissionError(statusCode, responseBody) {
+		_ = s.HandleOpenAIImageCapabilityLoss(ctx, account, statusCode, responseBody)
+		return false
+	}
 	// 同请求内与 fastpath 调用点的重复触发由方法内去重吸收。
 	s.maybeHandleOpenAITeamLinkedError(ctx, account, statusCode, responseBody)
 	customErrorCodesEnabled := account.IsCustomErrorCodesEnabled()
 
 	// 池模式默认不标记本地账号状态；但管理员显式配置的临时不可调度规则优先。
-	// 401 保留现有认证错误语义，不在这里改变池模式的认证处理。
+	// 401 只在非凭据级且命中显式模型级规则时由规则处理，其余保留池模式现有的认证处理。
 	if account.IsPoolMode() && !customErrorCodesEnabled {
-		if statusCode != http.StatusUnauthorized && s.tryTempUnschedulable(ctx, account, statusCode, responseBody) {
-			return true
+		if stop, triggered := s.consumeTempUnschedAttempt(ctx, account, statusCode, responseBody); stop {
+			if triggered {
+				return true
+			}
+			slog.Info("pool_mode_temp_unsched_pending", "account_id", account.ID, "status_code", statusCode)
+			return false
 		}
 		slog.Info("pool_mode_error_skipped", "account_id", account.ID, "status_code", statusCode)
 		return false
@@ -400,6 +453,8 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 	// otherwise a broad "rate limit" keyword rule can shorten a multi-hour
 	// cooldown to a local temporary pause.
 	if statusCode == http.StatusTooManyRequests && account.Platform == PlatformAnthropic {
+		// 429 也携带最新用量；在窗口限流分支提前返回前保留耗尽时的周额度。
+		s.samplePassiveUsageFromHeaders(ctx, account, headers)
 		// Fable may be rejected because the organization has no usage credits for
 		// this model. Anthropic reports that as 429, but it is a model entitlement
 		// failure rather than a shared account window exhaustion.
@@ -414,12 +469,11 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 		}
 	}
 
-	// 先尝试临时不可调度规则（401除外）
-	// 如果匹配成功，直接返回，不执行后续禁用逻辑
-	if statusCode != 401 {
-		if s.tryTempUnschedulable(ctx, account, statusCode, responseBody, firstRequestedModel(requestedModel)) {
-			return true
-		}
+	// 先尝试临时不可调度规则（401 仅限非凭据级且命中显式模型级规则）。
+	// 达到阈值就冷却并返回；次数未到也到此为止，不能再落到后面的整账号停用。
+	// 同一次上游错误若已在 fastpath 计过数，consume 会复用那次结果，不会再加一。
+	if stop, triggered := s.consumeTempUnschedAttempt(ctx, account, statusCode, responseBody, firstRequestedModel(requestedModel)); stop {
+		return triggered
 	}
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(responseBody))
@@ -447,6 +501,11 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 		// status=error，而周期探测只覆盖激活账号，充值后无法自动恢复。
 		if statusCode == http.StatusPaymentRequired {
 			return false
+		}
+	}
+	if account.IsBedrock() {
+		if handled, disable := s.handleBedrockUpstreamError(ctx, account, statusCode, upstreamMsg, firstRequestedModel(requestedModel)); handled {
+			return disable
 		}
 	}
 
@@ -578,7 +637,7 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 		// 国产供应商 / OpenCode Zen / Command Code：余额（积分）不足是可恢复状态
 		// （充值/检测恢复后由周期任务自动解除），不能走 handleAuthError 永久置
 		// status=error。改为可恢复的临时停调。
-		if account.IsCNProvider() || account.IsOpenCodeZen() || account.IsCommandCode() {
+		if account.IsCNProvider() || account.IsOpenCodeZen() || account.IsCommandCode() || account.IsMistral() {
 			s.handleCNProviderInsufficientBalance(ctx, account, upstreamMsg)
 			shouldDisable = true
 			break
@@ -1043,10 +1102,19 @@ func buildForbiddenErrorMessage(prefix string, upstreamMsg string, responseBody 
 	return prefix + fallback
 }
 
-// handle403 处理 403 Forbidden 错误
-// Antigravity 平台区分 validation/violation/generic 三种类型，均 SetError 永久禁用；
-// 其他平台保持原有 SetError 行为。
+// handle403 处理 403 Forbidden 错误。Cloudflare 1010 是请求/边缘级拦截，
+// 不应将其视为账号级故障；其他真实 403 继续按平台策略处理。
 func (s *RateLimitService) handle403(ctx context.Context, account *Account, upstreamMsg string, responseBody []byte) (shouldDisable bool) {
+	if isCloudflareBotBlockResponse(responseBody) {
+		slog.Warn(
+			"403_cloudflare_bot_block_skips_account_penalty",
+			"account_id", account.ID,
+			"platform", account.Platform,
+			"upstream_message", upstreamMsg,
+		)
+		return false
+	}
+
 	if account.Platform == PlatformAntigravity {
 		return s.handleAntigravity403(ctx, account, upstreamMsg, responseBody)
 	}
@@ -1104,16 +1172,6 @@ func (s *RateLimitService) handleOpenAI403(ctx context.Context, account *Account
 		)
 		return false
 	}
-	if isCloudflareBotBlockResponse(responseBody) {
-		slog.Warn(
-			"openai_403_cloudflare_bot_block_skips_account_penalty",
-			"account_id", account.ID,
-			"platform", account.Platform,
-			"upstream_message", upstreamMsg,
-		)
-		return false
-	}
-
 	msg := buildForbiddenErrorMessage(
 		"Access forbidden (403):",
 		upstreamMsg,
@@ -1173,7 +1231,60 @@ func isAnthropicSafeguardPolicy403(account *Account, statusCode int, body []byte
 // request/edge-level failure and must not consume the account 403 strike budget.
 func isCloudflareBotBlockResponse(body []byte) bool {
 	normalized := strings.ToLower(strings.TrimSpace(string(body)))
+	var payload any
+	if json.Unmarshal(body, &payload) == nil {
+		return containsCloudflareBotBlockCode(payload)
+	}
 	return strings.Contains(normalized, "error code: 1010")
+}
+
+func containsCloudflareBotBlockCode(value any) bool {
+	switch node := value.(type) {
+	case map[string]any:
+		cloudflareError := false
+		for key, child := range node {
+			if strings.EqualFold(key, "cloudflare_error") {
+				if is, ok := child.(bool); ok && is {
+					cloudflareError = true
+				}
+			}
+		}
+		for key, child := range node {
+			if strings.EqualFold(key, "error_name") {
+				if name, ok := child.(string); ok && strings.EqualFold(strings.TrimSpace(name), "browser_signature_banned") {
+					return true
+				}
+			}
+			if cloudflareError && (strings.EqualFold(key, "code") || strings.EqualFold(key, "error_code")) {
+				if isCloudflareBotBlockCode(child) {
+					return true
+				}
+			}
+			if containsCloudflareBotBlockCode(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range node {
+			if containsCloudflareBotBlockCode(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isCloudflareBotBlockCode(value any) bool {
+	switch code := value.(type) {
+	case float64:
+		return code == 1010
+	case json.Number:
+		return code == "1010"
+	case string:
+		return strings.TrimSpace(code) == "1010"
+	default:
+		return false
+	}
 }
 
 // handleAntigravity403 处理 Antigravity 平台的 403 错误
@@ -1281,6 +1392,15 @@ func (s *RateLimitService) handle429Cooldown(ctx context.Context, account *Accou
 	}
 	// 1. OpenAI 平台：优先尝试解析 x-codex-* 响应头（用于 rate_limit_exceeded）
 	if account.Platform == PlatformOpenAI {
+		// An API key may relay a different ChatGPT account's quota error. Its
+		// reset time and Codex snapshot do not describe this key's capacity.
+		// Keep real 429 backoff without blocking the entire key for that window.
+		// Provider-specific quota handling above and explicit account policies
+		// remain authoritative.
+		if account.Type == AccountTypeAPIKey {
+			s.apply429FallbackRateLimit(ctx, account, "openai_apikey_upstream_429")
+			return
+		}
 		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)
 		s.persistOpenAICodexSnapshot(ctx, account, headers)
 		notifyOpenAIAutoReset(account.ID)
@@ -1601,7 +1721,60 @@ func (s *RateLimitService) persistAnthropicExhaustedWindowLimit(ctx context.Cont
 const (
 	anthropicFableWindowReason          = "anthropic_7d_oi_window_exhausted"
 	anthropicFableCreditsRequiredReason = "anthropic_fable_credits_required"
+
+	// anthropicFableWindowRecoveredUtilization 是判定 7d_oi 窗口已恢复的用量上限。
+	// 上游明确回报利用率低于该值（重置卡生效、窗口滚动）时撤销窗口耗尽写入的限流；
+	// 留出余量避免贴着 1.0 的采样来回抖动。
+	anthropicFableWindowRecoveredUtilization = 0.95
 )
+
+// recoverAnthropicFableWindowLimit 在上游明确回报 7d_oi 用量已回落到耗尽线以下时，
+// 撤销此前由窗口耗尽写入的 claude-fable-5 模型级限流。
+//
+// 三条约束：
+//  1. 只有明确拿到利用率才判断；缺失一律不动，缺失不等于 0；
+//  2. 只撤销 anthropicFableWindowReason 来源的限流——积分不足（credits required）
+//     与管理端阈值来源的语义不同，不能被窗口用量顺手清掉；
+//  3. 只清 claude-fable-5 这一个 scope，不影响其他模型与并发新写入的限流。
+func recoverAnthropicFableWindowLimit(ctx context.Context, repo AccountRepository, account *Account, utilization float64) bool {
+	if repo == nil || account == nil || account.ID <= 0 {
+		return false
+	}
+	if math.IsNaN(utilization) || math.IsInf(utilization, 0) || utilization < 0 || utilization >= anthropicFableWindowRecoveredUtilization {
+		return false
+	}
+	if !account.isRateLimitActiveForKey(anthropicFableRateLimitKey) {
+		return false
+	}
+	if account.modelRateLimitReason(anthropicFableRateLimitKey) != anthropicFableWindowReason {
+		return false
+	}
+	var err error
+	if cleaner, ok := repo.(interface {
+		ClearModelRateLimitIfReason(context.Context, int64, string, string) (bool, error)
+	}); ok {
+		var cleared bool
+		cleared, err = cleaner.ClearModelRateLimitIfReason(ctx, account.ID, anthropicFableRateLimitKey, anthropicFableWindowReason)
+		if err == nil && !cleared {
+			return false
+		}
+	} else {
+		err = repo.ClearModelRateLimit(ctx, account.ID, anthropicFableRateLimitKey)
+	}
+	if err != nil {
+		slog.Warn("anthropic_fable_window_recovery_clear_failed",
+			"account_id", account.ID,
+			"utilization", utilization,
+			"error", err)
+		return false
+	}
+	clearAccountModelRateLimitSnapshot(account, anthropicFableRateLimitKey)
+	slog.Info("anthropic_fable_window_recovered",
+		"account_id", account.ID,
+		"scope", anthropicFableRateLimitKey,
+		"utilization", utilization)
+	return true
+}
 
 // persistAnthropicFableCreditsRequired handles Anthropic's credits_required
 // response for Fable. Although the upstream status is 429, this response only
@@ -1700,10 +1873,6 @@ func (s *RateLimitService) persistAnthropicFableWindowLimit(ctx context.Context,
 	if limit == nil {
 		return false
 	}
-	// 429 响应头本身携带最新的窗口用量（7d_oi utilization=1.0）。限流期内
-	// Fable 请求不再调度到该账号，若不在此处采样，7d F 进度条会冻结在
-	// 限流前的旧值直到窗口重置。
-	s.samplePassiveUsageFromHeaders(ctx, account, headers)
 	if err := s.accountRepo.SetModelRateLimit(ctx, account.ID, anthropicFableRateLimitKey, limit.resetAt, limit.reason); err != nil {
 		slog.Warn("anthropic_fable_window_rate_limit_set_failed",
 			"account_id", account.ID,
@@ -1839,11 +2008,14 @@ func (s *RateLimitService) persistOpenAICodexSnapshot(ctx context.Context, accou
 	}
 	unlock := lockOpenAICodexSnapshotWrite(account.ID)
 	defer unlock()
-	if err := s.accountRepo.UpdateExtra(ctx, account.ID, updates); err != nil {
+	written, err := persistCodexUsageUpdates(ctx, s.accountRepo, account.ID, updates)
+	if err != nil {
 		slog.Warn("openai_codex_snapshot_persist_failed", "account_id", account.ID, "error", err)
 		return
 	}
-	notifyOpenAIAutoReset(account.ID)
+	if written {
+		notifyOpenAIAutoReset(account.ID)
+	}
 }
 
 // parseOpenAIRateLimitResetTime 解析 OpenAI 兼容格式的 429 响应，返回重置时间的 Unix 时间戳
@@ -1988,7 +2160,9 @@ func parseOpenAIRateLimitPlanType(body []byte) string {
 }
 
 func persistOpenAI429PlanType(ctx context.Context, repo AccountRepository, account *Account, body []byte) {
-	if repo == nil || account == nil || account.Platform != PlatformOpenAI {
+	// API keys may proxy a different account's quota errors. Its plan_type must
+	// never classify our API key; only ChatGPT credentials have a local plan.
+	if repo == nil || account == nil || !account.IsOpenAIOAuthLike() {
 		return
 	}
 	// spark 影子账号恒不持凭据:即便收到带 plan_type 的 429,也不能把 plan_type 写进影子 credentials
@@ -2063,10 +2237,12 @@ func (s *RateLimitService) handle529(ctx context.Context, account *Account) {
 	slog.Info("account_overloaded", "account_id", account.ID, "until", until)
 }
 
-// UpdateSessionWindow 从成功响应更新5h窗口状态
+// UpdateSessionWindow 从成功响应更新5h窗口状态并采样可用的额度窗口。
 func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Account, headers http.Header) {
 	status := headers.Get("anthropic-ratelimit-unified-5h-status")
 	if status == "" {
+		// Ultra 等账号可能仅返回周窗口；不能因缺少 5h 状态而丢弃真实的 7d 用量。
+		s.samplePassiveUsageFromHeaders(ctx, account, headers)
 		return
 	}
 
@@ -2111,16 +2287,10 @@ func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Acc
 		slog.Info("account_session_window_initialized", "account_id", account.ID, "window_start", start, "window_end", end, "status", status)
 	}
 
-	// 窗口重置时清除旧的 utilization 和被动采样数据，避免残留上个窗口的数据
+	// 5h 窗口重置时清除上个 5h 窗口的 utilization。周窗口有自己的重置时间，
+	// 只清除已经过期的周读数（见 rolloverPassiveUsageClears）。
 	if windowEnd != nil && needInitWindow {
-		_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
-			"session_window_utilization":      nil,
-			"passive_usage_7d_utilization":    nil,
-			"passive_usage_7d_reset":          nil,
-			"passive_usage_7d_oi_utilization": nil,
-			"passive_usage_7d_oi_reset":       nil,
-			"passive_usage_sampled_at":        nil,
-		})
+		_ = s.accountRepo.UpdateExtra(ctx, account.ID, rolloverPassiveUsageClears(account.Extra, time.Now()))
 	}
 
 	if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, windowStart, windowEnd, status); err != nil {
@@ -2136,6 +2306,36 @@ func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Acc
 			slog.Warn("rate_limit_clear_failed", "account_id", account.ID, "error", err)
 		}
 	}
+}
+
+// passiveWeeklyUsageWindows lists the sampled weekly windows as utilization/reset Extra keys.
+var passiveWeeklyUsageWindows = [...][2]string{
+	{"passive_usage_7d_utilization", "passive_usage_7d_reset"},
+	{"passive_usage_7d_oi_utilization", "passive_usage_7d_oi_reset"},
+}
+
+// rolloverPassiveUsageClears returns the Extra updates for a 5h window rollover.
+// The 5h utilization always belongs to the previous window. A weekly reading
+// is kept while its own reset is still ahead: only Fable responses carry 7d_oi,
+// so a Fable-exhausted account that no longer receives Fable traffic would
+// otherwise lose its 7d F reading at every rollover until the weekly reset.
+// Readings with no reset, or a reset that has passed, are stale and cleared.
+func rolloverPassiveUsageClears(extra map[string]any, now time.Time) map[string]any {
+	updates := map[string]any{"session_window_utilization": nil}
+	kept := false
+	for _, keys := range passiveWeeklyUsageWindows {
+		if reset := parseExtraFloat64(extra[keys[1]]); reset > 0 && time.Unix(int64(reset), 0).After(now) {
+			kept = true
+			continue
+		}
+		updates[keys[0]] = nil
+		updates[keys[1]] = nil
+	}
+	// The sample time still describes any weekly reading that was kept.
+	if !kept {
+		updates["passive_usage_sampled_at"] = nil
+	}
+	return updates
 }
 
 // samplePassiveUsageFromHeaders 从 Anthropic 响应头收集 5h/7d/7d_oi 的
@@ -2164,9 +2364,11 @@ func (s *RateLimitService) samplePassiveUsageFromHeaders(ctx context.Context, ac
 		}
 	}
 	// 7d_oi (Fable 专属 7d 窗口) utilization（0-1 小数）
+	var fableUtil *float64
 	if utilStr := headers.Get("anthropic-ratelimit-unified-7d_oi-utilization"); utilStr != "" {
 		if util, err := strconv.ParseFloat(utilStr, 64); err == nil {
 			extraUpdates["passive_usage_7d_oi_utilization"] = util
+			fableUtil = &util
 		}
 	}
 	// 7d_oi reset timestamp
@@ -2183,6 +2385,13 @@ func (s *RateLimitService) samplePassiveUsageFromHeaders(ctx context.Context, ac
 		if err := s.accountRepo.UpdateExtra(ctx, account.ID, extraUpdates); err != nil {
 			slog.Warn("passive_usage_update_failed", "account_id", account.ID, "error", err)
 		}
+	}
+
+	// 上游已明确回报 7d_oi 用量回落到耗尽线以下（额度重置或窗口滚动）时，
+	// 撤销此前窗口耗尽写入的模型级限流，避免重置卡生效后仍被本地拦到原
+	// rate_limit_reset_at 才解封。窗口仍处于 rejected/exceeded 时不撤销。
+	if fableUtil != nil && !isAnthropicWindowRejected(headers, "7d_oi") && !isAnthropicWindowExceeded(headers, "7d_oi") {
+		recoverAnthropicFableWindowLimit(ctx, s.accountRepo, account, *fableUtil)
 	}
 }
 
@@ -2479,12 +2688,23 @@ func (s *RateLimitService) HandleOpenAIImageCapabilityLoss(ctx context.Context, 
 	return true
 }
 
-// isOpenAIImageCapabilityLossError reports whether upstream rejected the
-// image_generation tool choice that sub2api itself put into the request body.
-// Only meaningful for self-built images requests, where tools always carries a
-// matching image_generation entry — upstream saying otherwise means the account
-// lost the capability.
+// isOpenAIImagePermissionError only trusts the structured, explicit denial.
+// Generic 403s, content-policy errors and echoed prompt text are not evidence
+// that this upstream group lacks image generation permission.
+func isOpenAIImagePermissionError(statusCode int, body []byte) bool {
+	if statusCode != http.StatusForbidden || !gjson.ValidBytes(body) {
+		return false
+	}
+	return gjson.GetBytes(body, "error.type").String() == "permission_error" &&
+		strings.TrimSpace(gjson.GetBytes(body, "error.message").String()) == ImageGenerationPermissionMessage()
+}
+
+// The 400 tool-choice variant is meaningful only for self-built images
+// requests; the explicit 403 group permission denial also covers passthrough.
 func isOpenAIImageCapabilityLossError(statusCode int, body []byte) bool {
+	if isOpenAIImagePermissionError(statusCode, body) {
+		return true
+	}
 	if statusCode != http.StatusBadRequest || len(body) == 0 {
 		return false
 	}
@@ -2646,7 +2866,12 @@ func shouldSkipCodexPlanGatedImageModelCooldown(ctx context.Context, reason, req
 	return IsGPTImageGenerationModel(requestedModel) || IsGPTImageGenerationModel(modelKey)
 }
 
+type upstreamModelNotFoundCanonicalContextKey struct{}
+
 func modelRateLimitKeyForUpstreamModelNotFound(ctx context.Context, account *Account, requestedModel string) string {
+	if canonical, _ := ctx.Value(upstreamModelNotFoundCanonicalContextKey{}).(string); canonical != "" {
+		return canonical
+	}
 	modelKey := strings.TrimSpace(requestedModel)
 	if account == nil || modelKey == "" {
 		return modelKey
@@ -2668,6 +2893,62 @@ func firstRequestedModel(requestedModel []string) string {
 		return ""
 	}
 	return strings.TrimSpace(requestedModel[0])
+}
+
+// tempUnschedRulesApply 决定本次错误是否交给临时不可调度规则处理。
+// 401 默认留给认证错误处理；只有首条命中规则按模型级生效时，才由规则只冷却该模型。
+func tempUnschedRulesApply(account *Account, statusCode int, responseBody []byte, modelKey string) bool {
+	if statusCode != http.StatusUnauthorized {
+		return true
+	}
+	matches := matchTempUnschedulableRules(account, statusCode, responseBody)
+	return len(matches) > 0 && tempUnschedHitUsesModelScope(account, matches[0].rule, modelKey, statusCode, responseBody)
+}
+
+// tempUnschedHitUsesModelScope 决定一次命中是否按模型级冷却：凭据级 401 始终按账号处理，
+// 其余由规则作用范围决定。
+func tempUnschedHitUsesModelScope(account *Account, rule TempUnschedulableRule, modelKey string, statusCode int, responseBody []byte) bool {
+	if statusCode == http.StatusUnauthorized && unauthorizedRequiresCredentialHandling(account, responseBody) {
+		return false
+	}
+	return tempUnschedRuleUsesModelScope(rule, modelKey, statusCode)
+}
+
+// unauthorizedRequiresCredentialHandling 识别凭据级 401：OAuth 账号与 Spark 影子
+// （失效缓存、刷新窗口、缺 refresh_token 停用），以及 OpenAI 明确的凭据失效
+// （token_invalidated / token_revoked、{"detail":"Unauthorized"}）。
+func unauthorizedRequiresCredentialHandling(account *Account, responseBody []byte) bool {
+	if account == nil {
+		return false
+	}
+	if account.Type == AccountTypeOAuth || account.IsShadow() {
+		return true
+	}
+	if account.Platform != PlatformOpenAI {
+		return false
+	}
+	switch extractUpstreamErrorCode(responseBody) {
+	case "token_invalidated", "token_revoked":
+		return true
+	}
+	return gjson.GetBytes(responseBody, "detail").String() == "Unauthorized"
+}
+
+// tempUnschedRuleUsesModelScope 决定一次命中按模型级冷却还是账号级暂停。
+// 显式 scope 完全由规则决定；scope 为空时模型已知且非 401 走模型级。
+// 模型未知时无法隔离，一律账号级。
+func tempUnschedRuleUsesModelScope(rule TempUnschedulableRule, modelKey string, statusCode int) bool {
+	if strings.TrimSpace(modelKey) == "" {
+		return false
+	}
+	switch rule.Scope {
+	case TempUnschedScopeAccount:
+		return false
+	case TempUnschedScopeModel:
+		return true
+	default:
+		return statusCode != http.StatusUnauthorized
+	}
 }
 
 type tempUnschedulableModelContextKey struct{}
@@ -2693,6 +2974,70 @@ func tempUnschedulableModel(ctx context.Context, requestedModel []string) string
 	model, _ := ctx.Value(tempUnschedulableModelContextKey{}).(string)
 	return strings.TrimSpace(model)
 }
+
+// tempUnschedStreamPhase 区分流开始前的 HTTP 错误和流已经开始后的失败。
+type tempUnschedStreamPhase int
+
+const (
+	// tempUnschedPhasePreStream 是缺省阶段：所有规则都可匹配。
+	tempUnschedPhasePreStream tempUnschedStreamPhase = iota
+	// tempUnschedPhaseMidStreamLegacy 是原本就会产生账号副作用的流中途状态
+	// （401、凭据类 403、429、容量降载 503、529）。省略 stream_timing 的旧规则
+	// 和 after_stream 可以匹配；before_stream 不可以。
+	tempUnschedPhaseMidStreamLegacy
+	// tempUnschedPhaseMidStreamOptIn 只允许显式 after_stream 的规则。
+	// 用于中途 502 / 通用 upstream_error，以及原本直接跳过副作用的中途失败。
+	tempUnschedPhaseMidStreamOptIn
+)
+
+type tempUnschedStreamPhaseContextKey struct{}
+
+func withTempUnschedStreamPhase(ctx context.Context, phase tempUnschedStreamPhase) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, tempUnschedStreamPhaseContextKey{}, phase)
+}
+
+func tempUnschedStreamPhaseFrom(ctx context.Context) tempUnschedStreamPhase {
+	if ctx == nil {
+		return tempUnschedPhasePreStream
+	}
+	phase, _ := ctx.Value(tempUnschedStreamPhaseContextKey{}).(tempUnschedStreamPhase)
+	return phase
+}
+
+func ruleAllowsTempUnschedPhase(rule TempUnschedulableRule, phase tempUnschedStreamPhase) bool {
+	switch phase {
+	case tempUnschedPhaseMidStreamLegacy:
+		return rule.StreamTiming != TempUnschedStreamBefore
+	case tempUnschedPhaseMidStreamOptIn:
+		return rule.StreamTiming == TempUnschedStreamAfter
+	default:
+		return true
+	}
+}
+
+func filterTempUnschedMatchesForPhase(matches []tempUnschedulableRuleMatch, phase tempUnschedStreamPhase) []tempUnschedulableRuleMatch {
+	if phase == tempUnschedPhasePreStream || len(matches) == 0 {
+		return matches
+	}
+	filtered := make([]tempUnschedulableRuleMatch, 0, len(matches))
+	for _, match := range matches {
+		if ruleAllowsTempUnschedPhase(match.rule, phase) {
+			filtered = append(filtered, match)
+		}
+	}
+	return filtered
+}
+
+type tempUnschedAttempt int
+
+const (
+	tempUnschedNoMatch tempUnschedAttempt = iota
+	tempUnschedPending
+	tempUnschedTriggered
+)
 
 type tempUnschedulableRuleMatch struct {
 	rule           TempUnschedulableRule
@@ -2728,36 +3073,149 @@ func matchTempUnschedulableRules(account *Account, statusCode int, responseBody 
 }
 
 func (s *RateLimitService) tryTempUnschedulable(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) bool {
-	if account == nil {
-		return false
+	return s.attemptTempUnschedulable(ctx, account, statusCode, responseBody, requestedModel...) == tempUnschedTriggered
+}
+
+// consumeTempUnschedAttempt 对一次上游错误最多计数一次。
+// stop 表示规则已经接住这次错误：triggered 为冷却已写入，否则是次数未到，两种都不能再走默认停用。
+func (s *RateLimitService) consumeTempUnschedAttempt(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) (stop bool, triggered bool) {
+	if !tempUnschedRulesApply(account, statusCode, responseBody, tempUnschedulableModel(ctx, requestedModel)) {
+		return false, false
+	}
+	switch s.attemptTempUnschedulable(ctx, account, statusCode, responseBody, requestedModel...) {
+	case tempUnschedTriggered:
+		return true, true
+	case tempUnschedPending:
+		return true, false
+	default:
+		return false, false
+	}
+}
+
+type tempUnschedAttemptMemo struct {
+	done   bool
+	result tempUnschedAttempt
+}
+
+type tempUnschedAttemptMemoKey struct{}
+
+// bindTempUnschedAttempt 让同一次上游错误上的多次规则判断共用一个结果。
+// 已绑定过的 context 保持原样，避免外层结果被内层空记录盖掉。
+func bindTempUnschedAttempt(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(tempUnschedAttemptMemoKey{}).(*tempUnschedAttemptMemo); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, tempUnschedAttemptMemoKey{}, &tempUnschedAttemptMemo{})
+}
+
+func tempUnschedAttemptMemoFrom(ctx context.Context) *tempUnschedAttemptMemo {
+	if ctx == nil {
+		return nil
+	}
+	memo, _ := ctx.Value(tempUnschedAttemptMemoKey{}).(*tempUnschedAttemptMemo)
+	return memo
+}
+
+func (s *RateLimitService) attemptTempUnschedulable(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) tempUnschedAttempt {
+	if memo := tempUnschedAttemptMemoFrom(ctx); memo != nil && memo.done {
+		return memo.result
+	}
+	result := s.evaluateTempUnschedulable(ctx, account, statusCode, responseBody, requestedModel...)
+	if memo := tempUnschedAttemptMemoFrom(ctx); memo != nil && !memo.done {
+		memo.done = true
+		memo.result = result
+	}
+	return result
+}
+
+func (s *RateLimitService) evaluateTempUnschedulable(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) tempUnschedAttempt {
+	if account == nil || s == nil {
+		return tempUnschedNoMatch
 	}
 	if !account.IsTempUnschedulableEnabled() {
-		return false
+		return tempUnschedNoMatch
 	}
-	// 401 首次命中可临时不可调度（给 token 刷新窗口）；
-	// 若历史上已因 401 进入过临时不可调度，则本次应升级为 error（返回 false 交由默认错误逻辑处理）。
-	// Antigravity 跳过：其 401 由 applyErrorPolicy 的 temp_unschedulable_rules 自行控制，无需升级逻辑。
-	if statusCode == http.StatusUnauthorized && account.Platform != PlatformAntigravity {
+	matches := filterTempUnschedMatchesForPhase(matchTempUnschedulableRules(account, statusCode, responseBody), tempUnschedStreamPhaseFrom(ctx))
+	if len(matches) == 0 {
+		return tempUnschedNoMatch
+	}
+	modelKey := tempUnschedulableModel(ctx, requestedModel)
+	// 401 首次达到触发次数时可临时不可调度（给 token 刷新窗口）；
+	// 若历史上已因 401 进入过临时不可调度，则本次应升级为 error（返回未匹配，交由默认错误逻辑处理）。
+	// 次数未达到阈值时不升级。Antigravity 跳过：其 401 由规则自行控制。
+	// 模型级命中只冷却模型、不写账号级状态，不参与升级。
+	escalateFirst := false
+	if statusCode == http.StatusUnauthorized && account.Platform != PlatformAntigravity &&
+		!tempUnschedHitUsesModelScope(account, matches[0].rule, modelKey, statusCode, responseBody) {
 		reason := account.TempUnschedulableReason
-		// 缓存可能没有 reason，从 DB 回退读取
-		if reason == "" {
+		if reason == "" && s.accountRepo != nil {
 			if dbAcc, err := s.accountRepo.GetByID(ctx, account.ID); err == nil && dbAcc != nil {
 				reason = dbAcc.TempUnschedulableReason
 			}
 		}
 		if wasTempUnschedByStatusCode(reason, statusCode) {
+			escalateFirst = true
+		}
+	}
+	sawPending := false
+	for i, match := range matches {
+		modelScoped := tempUnschedHitUsesModelScope(account, match.rule, modelKey, statusCode, responseBody)
+		reached, count, epoch := s.observeTempUnschedTrigger(ctx, account, match.rule, match.ruleIndex, modelScoped, modelKey)
+		if !reached {
+			sawPending = true
+			continue
+		}
+		if i == 0 && escalateFirst {
 			slog.Info("401_escalated_to_error", "account_id", account.ID,
 				"reason", "previous temp-unschedulable was also 401")
-			return false
+			return tempUnschedNoMatch
+		}
+		if s.triggerTempUnschedulable(ctx, account, match.rule, match.ruleIndex, statusCode, match.matchedKeyword, responseBody, count, epoch, modelKey) {
+			return tempUnschedTriggered
 		}
 	}
-	for _, match := range matchTempUnschedulableRules(account, statusCode, responseBody) {
-		if s.triggerTempUnschedulable(ctx, account, match.rule, match.ruleIndex, statusCode, match.matchedKeyword, responseBody, tempUnschedulableModel(ctx, requestedModel)) {
-			return true
-		}
+	if sawPending {
+		return tempUnschedPending
 	}
+	return tempUnschedNoMatch
+}
 
-	return false
+func (s *RateLimitService) observeTempUnschedTrigger(ctx context.Context, account *Account, rule TempUnschedulableRule, ruleIndex int, modelScoped bool, modelKey string) (bool, int64, string) {
+	threshold := rule.NormalizedTriggerCount()
+	if threshold <= 1 {
+		return true, 1, ""
+	}
+	window := rule.TriggerWindowMinutes()
+	key := tempUnschedTriggerCounterKey(account.ID, ruleIndex, modelScoped, modelKey)
+	count, epoch, err := s.activeTempUnschedTriggerCounter().Increment(ctx, key, window)
+	if err != nil {
+		slog.Warn("temp_unsched_trigger_count_failed", "account_id", account.ID, "rule_index", ruleIndex, "error", err)
+		return false, 0, ""
+	}
+	if count < int64(threshold) {
+		slog.Info("temp_unsched_trigger_pending",
+			"account_id", account.ID,
+			"rule_index", ruleIndex,
+			"count", count,
+			"threshold", threshold,
+			"window_minutes", window,
+		)
+		return false, count, ""
+	}
+	return true, count, epoch
+}
+
+func (s *RateLimitService) resetTempUnschedTriggerCount(ctx context.Context, accountID int64, ruleIndex int, modelScoped bool, modelKey, epoch string) {
+	if epoch == "" {
+		return
+	}
+	key := tempUnschedTriggerCounterKey(accountID, ruleIndex, modelScoped, modelKey)
+	if err := s.activeTempUnschedTriggerCounter().Reset(ctx, key, epoch); err != nil {
+		slog.Warn("temp_unsched_trigger_count_reset_failed", "account_id", accountID, "rule_index", ruleIndex, "error", err)
+	}
 }
 
 func wasTempUnschedByStatusCode(reason string, statusCode int) bool {
@@ -2792,7 +3250,7 @@ func matchTempUnschedKeyword(bodyLower string, keywords []string) string {
 	return ""
 }
 
-func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account *Account, rule TempUnschedulableRule, ruleIndex int, statusCode int, matchedKeyword string, responseBody []byte, requestedModel ...string) bool {
+func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account *Account, rule TempUnschedulableRule, ruleIndex int, statusCode int, matchedKeyword string, responseBody []byte, triggerCount int64, triggerEpoch string, requestedModel ...string) bool {
 	if account == nil {
 		return false
 	}
@@ -2802,6 +3260,9 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 
 	now := time.Now()
 	until := now.Add(time.Duration(rule.DurationMinutes) * time.Minute)
+	modelKey := firstRequestedModel(requestedModel)
+	modelScoped := tempUnschedHitUsesModelScope(account, rule, modelKey, statusCode, responseBody)
+	threshold := rule.NormalizedTriggerCount()
 
 	state := &TempUnschedState{
 		UntilUnix:       until.Unix(),
@@ -2810,6 +3271,16 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 		MatchedKeyword:  matchedKeyword,
 		RuleIndex:       ruleIndex,
 		ErrorMessage:    truncateTempUnschedMessage(responseBody, tempUnschedMessageMaxBytes),
+		Scope:           TempUnschedScopeAccount,
+	}
+	if threshold > 1 {
+		state.TriggerCount = triggerCount
+		state.TriggerThreshold = threshold
+		state.TriggerWindowMinutes = rule.TriggerWindowMinutes()
+	}
+	if modelScoped {
+		state.Scope = TempUnschedScopeModel
+		state.Model = modelKey
 	}
 
 	reason := ""
@@ -2820,18 +3291,19 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 		reason = strings.TrimSpace(state.ErrorMessage)
 	}
 
-	// Persist known-model failures under the model key so the scheduler excludes
-	// only this (account, model) pair. Authentication and model-unknown failures
-	// retain the legacy account-wide temporary-unschedulable behavior below.
-	modelKey := firstRequestedModel(requestedModel)
-	if modelKey != "" && statusCode != http.StatusUnauthorized {
+	// Persist model-scoped hits under the model key so the scheduler excludes
+	// only this (account, model) pair; every other hit pauses the whole account below.
+	if modelScoped {
 		if err := s.accountRepo.SetModelRateLimit(ctx, account.ID, modelKey, until, reason); err != nil {
 			slog.Warn("temp_unsched_model_rate_limit_set_failed", "account_id", account.ID, "model", modelKey, "error", err)
 			// The rule matched, so fail over the current request even if persistence
 			// failed; never widen a model-scoped failure into an account-wide block.
 			return true
 		}
-		slog.Info("account_model_temp_unschedulable", "account_id", account.ID, "model", modelKey, "until", until, "rule_index", ruleIndex, "status_code", statusCode)
+		if threshold > 1 {
+			s.resetTempUnschedTriggerCount(ctx, account.ID, ruleIndex, true, modelKey, triggerEpoch)
+		}
+		slog.Info("account_model_temp_unschedulable", "account_id", account.ID, "model", modelKey, "until", until, "rule_index", ruleIndex, "rule_scope", rule.Scope, "status_code", statusCode, "trigger_count", triggerCount, "trigger_threshold", threshold)
 		return true
 	}
 
@@ -2840,6 +3312,9 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 		slog.Warn("temp_unsched_set_failed", "account_id", account.ID, "error", err)
 		return false
 	}
+	if threshold > 1 {
+		s.resetTempUnschedTriggerCount(ctx, account.ID, ruleIndex, false, modelKey, triggerEpoch)
+	}
 
 	if s.tempUnschedCache != nil {
 		if err := s.tempUnschedCache.SetTempUnsched(ctx, account.ID, state); err != nil {
@@ -2847,7 +3322,7 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 		}
 	}
 
-	slog.Info("account_temp_unschedulable", "account_id", account.ID, "until", until, "rule_index", ruleIndex, "status_code", statusCode)
+	slog.Info("account_temp_unschedulable", "account_id", account.ID, "until", until, "rule_index", ruleIndex, "rule_scope", rule.Scope, "status_code", statusCode)
 	return true
 }
 

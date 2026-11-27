@@ -101,6 +101,8 @@ const transferring = ref(false)
 let disposed = false
 let poolRequestId = 0
 let pendingPoolRequests = 0
+let accountRequestId = 0
+let pendingAccountRequests = 0
 let poolRefreshTimer: ReturnType<typeof setInterval> | undefined
 const money = (value: number) => `$${Number(value || 0).toFixed(4)}`
 async function confirmExclusiveMode() {
@@ -123,9 +125,18 @@ const summaryMetrics = computed(() => [
   { key: 'total', value: summary.value?.total_earned || 0 }, { key: 'available', value: summary.value?.available || 0 },
   { key: 'pending', value: summary.value?.pending || 0 }, { key: 'transferred', value: summary.value?.transferred || 0 }
 ])
-async function loadAccounts() {
-  const result = await sharedPoolAPI.accounts(page.value)
-  accounts.value = result.items || []; total.value = result.total
+async function loadAccounts(automatic = false) {
+  if (disposed || (automatic && (pendingAccountRequests > 0 || loading.value || tab.value !== 'myAccounts' || document.visibilityState === 'hidden'))) return
+  const requestId = ++accountRequestId, requestedPage = page.value
+  pendingAccountRequests++
+  try {
+    const result = await sharedPoolAPI.accounts(requestedPage)
+    if (disposed || requestId !== accountRequestId || requestedPage !== page.value || (automatic && tab.value !== 'myAccounts')) return
+    accounts.value = result.items || []; total.value = result.total
+    if (editing.value) editing.value = accounts.value.find(account => account.id === editing.value?.id) || editing.value
+  } catch (cause) {
+    if (!automatic) throw cause
+  } finally { pendingAccountRequests-- }
 }
 async function refreshPools(automatic = false) {
   if (disposed || (automatic && (pendingPoolRequests > 0 || loading.value || tab.value !== 'pools' || document.visibilityState === 'hidden'))) return
@@ -147,8 +158,11 @@ function stopPoolRefresh() {
 }
 function syncPoolRefresh() {
   stopPoolRefresh()
-  if (!disposed && tab.value === 'pools' && document.visibilityState !== 'hidden') {
-    poolRefreshTimer = setInterval(() => { void refreshPools(true) }, 10_000)
+  if (!disposed && (tab.value === 'pools' || tab.value === 'myAccounts') && document.visibilityState !== 'hidden') {
+    poolRefreshTimer = setInterval(() => {
+      if (tab.value === 'pools') void refreshPools(true)
+      else void loadAccounts(true)
+    }, 10_000)
   }
 }
 async function load() {

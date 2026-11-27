@@ -36,6 +36,7 @@ const (
 
 var (
 	integrationDB        *sql.DB
+	integrationDSN       string
 	integrationEntClient *dbent.Client
 	integrationRedis     *redisclient.Client
 
@@ -43,6 +44,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if code, enabled := runOfficialLoopbackIntegration(m); enabled {
+		os.Exit(code)
+	}
 	ctx := context.Background()
 
 	if err := timezone.Init("UTC"); err != nil {
@@ -91,6 +95,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	integrationDSN = dsn
 	integrationDB, err = openSQLWithRetry(ctx, dsn, 30*time.Second)
 	if err != nil {
 		log.Printf("failed to open sql db: %v", err)
@@ -288,6 +293,37 @@ func assertTTLWithin(t *testing.T, ttl time.Duration, min, max time.Duration) {
 	require.LessOrEqual(t, ttl, max, "ttl should be <= max")
 }
 
+func TestIntegrationRedisGetSetPreservesNamespace(t *testing.T) {
+	for _, pipelined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pipeline=%t", pipelined), func(t *testing.T) {
+			ctx := context.Background()
+			rdb, other := testRedis(t), testRedis(t)
+			const key = "scheduler-namespace-probe"
+			require.NoError(t, rdb.Set(ctx, key, "before", 0).Err())
+			var previous *redisclient.StringCmd
+			if pipelined {
+				pipe := rdb.Pipeline()
+				previous = pipe.GetSet(ctx, key, "after") //nolint:staticcheck // Scheduler metadata supports Redis 6.0.
+				_, err := pipe.Exec(ctx)
+				require.NoError(t, err)
+			} else {
+				previous = rdb.GetSet(ctx, key, "after") //nolint:staticcheck // Scheduler metadata supports Redis 6.0.
+			}
+			require.NoError(t, previous.Err())
+			require.Equal(t, "before", previous.Val())
+			current, err := rdb.Get(ctx, key).Result()
+			require.NoError(t, err)
+			require.Equal(t, "after", current)
+			isolated, err := other.Exists(ctx, key).Result()
+			require.NoError(t, err)
+			require.Zero(t, isolated)
+			unprefixed, err := integrationRedis.Exists(ctx, key).Result()
+			require.NoError(t, err)
+			require.Zero(t, unprefixed)
+		})
+	}
+}
+
 func sanitizeRedisNamespace(name string) string {
 	name = strings.ReplaceAll(name, "/", "_")
 	name = strings.ReplaceAll(name, " ", "_")
@@ -341,7 +377,7 @@ func (h prefixHook) prefixCmd(cmd redisclient.Cmder) {
 	}
 
 	switch strings.ToLower(cmd.Name()) {
-	case "get", "set", "setnx", "setex", "psetex", "incr", "decr", "incrby", "expire", "pexpire", "ttl", "pttl",
+	case "get", "getset", "set", "setnx", "setex", "psetex", "incr", "decr", "incrby", "expire", "pexpire", "ttl", "pttl",
 		"hgetall", "hget", "hset", "hdel", "hincrbyfloat", "exists",
 		"zadd", "zcard", "zrange", "zrangebyscore", "zrem", "zremrangebyscore", "zrevrange", "zrevrangebyscore", "zscore":
 		prefixOne(1)

@@ -37,12 +37,12 @@
             <div v-if="store.rulesError" class="panel-error" role="alert">{{ store.rulesError }}<button @click="store.refreshRules(true)">{{ t('qualityOps.retry') }}</button></div>
             <div v-if="!store.rulesLoaded && store.rulesLoading" class="skeleton-stack" role="status" :aria-label="t('qualityOps.loading')"><div v-for="n in 4" :key="n" class="rule-skeleton"><span /><span /><span /></div></div>
             <article v-for="plan in filteredPlans" :key="plan.id" class="rule-card" :class="{ selected: store.selectedPlanId === plan.id, checked: selectedRuleIds.includes(plan.id) }" :data-plan-id="plan.id">
-              <div class="rule-card-top"><label class="rule-checkbox"><input v-model="selectedRuleIds" type="checkbox" :value="plan.id" :disabled="busy || !!pending[plan.id]" :aria-label="t('qualityOps.selectRule', { account: name(plan), id: plan.id })" /></label><button class="rule-select" :aria-pressed="store.selectedPlanId === plan.id" @click="store.selectedPlanId = plan.id"><span class="account-avatar">{{ name(plan).slice(0, 1) }}</span><span class="min-w-0"><strong :title="name(plan)">{{ name(plan) }}</strong><span class="rule-meta">#{{ plan.account_id }}<span>·</span>{{ t('qualityOps.rule') }} {{ plan.id }}</span></span></button><button class="state-toggle" :class="plan.enabled ? 'state-enabled' : 'state-paused'" :disabled="busy || !!pending[plan.id]" :title="t(plan.enabled ? 'qualityOps.pause' : 'qualityOps.enable')" @click="toggle(plan)"><span />{{ t(plan.enabled ? 'qualityOps.activeShort' : 'qualityOps.paused') }}</button></div>
+              <div class="rule-card-top"><label class="rule-checkbox"><input v-model="selectedRuleIds" type="checkbox" :value="plan.id" :disabled="busy || !!pending[plan.id] || isAdmission(plan)" :aria-label="t('qualityOps.selectRule', { account: name(plan), id: plan.id })" /></label><button class="rule-select" :aria-pressed="store.selectedPlanId === plan.id" @click="store.selectedPlanId = plan.id"><span class="account-avatar">{{ name(plan).slice(0, 1) }}</span><span class="min-w-0"><strong :title="name(plan)">{{ name(plan) }}</strong><span class="rule-meta">#{{ plan.account_id }}<span>·</span>{{ t('qualityOps.rule') }} {{ plan.id }}</span></span></button><button class="state-toggle" :class="plan.enabled ? 'state-enabled' : 'state-paused'" :disabled="busy || !!pending[plan.id] || isAdmission(plan)" :title="t(plan.enabled ? 'qualityOps.pause' : 'qualityOps.enable')" @click="toggle(plan)"><span />{{ t(plan.enabled ? 'qualityOps.activeShort' : 'qualityOps.paused') }}</button></div>
               <div class="rule-model"><code>{{ (plan.pelican_config?.model_ids?.length ? plan.pelican_config.model_ids : [plan.model_id]).join(' / ') }}</code><span v-if="running(plan)" class="running-label">{{ t('qualityOps.running') }}</span></div>
               <div class="rule-target" :title="planGroups(plan)"><Icon name="users" size="xs" /><span>{{ planGroups(plan) }}</span></div>
               <div class="rule-schedule"><span>{{ t('qualityOps.nextRun') }}</span><time :datetime="plan.next_run_at || undefined">{{ plan.enabled ? date(plan.next_run_at) : '—' }}</time></div>
-              <div v-if="!plan.pelican_config?.quality?.judge" class="rule-warning">{{ t('qualityOps.configureJudge') }}</div>
-              <footer class="rule-actions"><button @click="history(plan)"><Icon name="document" size="xs" />{{ t('qualityOps.historyShort') }}</button><button :disabled="!!pending[plan.id]" @click="edit(plan)">{{ t('qualityOps.editShort') }}</button><button :disabled="!!pending[plan.id] || !plan.enabled || running(plan)" @click="run(plan)"><Icon name="play" size="xs" />{{ pending[plan.id] === 'run' ? t('qualityOps.submitting') : t('qualityOps.runShort') }}</button></footer>
+              <div v-if="!plan.pelican_config?.quality?.judge && !isAdmission(plan)" class="rule-warning">{{ t('qualityOps.configureJudge') }}</div>
+              <footer class="rule-actions"><button @click="history(plan)"><Icon name="document" size="xs" />{{ t('qualityOps.historyShort') }}</button><button :disabled="!!pending[plan.id] || isAdmission(plan)" @click="edit(plan)">{{ t('qualityOps.editShort') }}</button><button :disabled="!!pending[plan.id] || !plan.enabled || running(plan)" @click="run(plan)"><Icon name="play" size="xs" />{{ pending[plan.id] === 'run' ? t('qualityOps.submitting') : t('qualityOps.runShort') }}</button></footer>
             </article>
             <div v-if="store.rulesLoaded && !filteredPlans.length" class="panel-empty"><Icon name="inbox" size="lg" /><p>{{ plans.length ? t('qualityOps.noMatchingRules') : t('qualityOps.empty') }}</p><button v-if="!plans.length" class="btn btn-secondary" @click="newPlan">{{ t('qualityOps.create') }}</button></div>
           </div>
@@ -123,9 +123,14 @@
             <label class="space-y-1"><span>{{ t('qualityOps.parallel') }}</span><input v-model.number="form.pelican_config.parallel_count" type="number" min="1" max="8" required class="input" /></label>
           </template>
         </div>
+        <QualityModelShortcuts v-if="editsField('model')" :selected-models="selectedTestModels" :user-id="auth.user?.id" :disabled="selectedTestModels.length >= 50" @select="addTestModel" />
         <template v-if="editsField('test')">
-        <div><div class="mb-2 flex items-center justify-between"><label for="quality-prompt">{{ t('qualityOps.prompt') }}</label><button type="button" class="text-sm text-primary-600" @click="useCandy">{{ t('qualityOps.candy') }}</button></div><textarea id="quality-prompt" v-model="form.pelican_config.prompt" required maxlength="32000" rows="5" class="input text-sm" /></div>
-        <label class="block space-y-1"><span>{{ t('qualityOps.answer') }}</span><input v-model="form.pelican_config.quality.expected_answer" required maxlength="4000" class="input" /></label>
+        <label class="block space-y-1"><span>{{ t('qualityOps.questionKind') }}</span><select v-model="form.pelican_config.question_kind" class="input" data-testid="quality-question-kind" @change="selectQualityQuestionKind"><option value="candy">{{ t('qualityOps.questionCandy') }}</option><option value="random_reasoning">{{ t('qualityOps.questionRandom') }}</option></select></label>
+        <p v-if="isRandom" class="text-sm text-gray-500" data-testid="quality-random-hint">{{ t('qualityOps.randomHint') }}</p>
+        <template v-else>
+          <div><div class="mb-2 flex items-center justify-between"><label for="quality-prompt">{{ t('qualityOps.prompt') }}</label><button type="button" class="text-sm text-primary-600" @click="useCandy">{{ t('qualityOps.candy') }}</button></div><textarea id="quality-prompt" v-model="form.pelican_config.prompt" required maxlength="32000" rows="5" class="input text-sm" /></div>
+          <label class="block space-y-1"><span>{{ t('qualityOps.answer') }}</span><input v-model="form.pelican_config.quality.expected_answer" required maxlength="4000" class="input" /></label>
+        </template>
         <fieldset class="space-y-3 rounded-lg border p-4 dark:border-dark-600">
           <legend class="px-2 font-medium">{{ t('qualityOps.judgeTitle') }}</legend>
           <div class="grid gap-4 sm:grid-cols-2">
@@ -167,7 +172,7 @@
       <template v-if="historyPlan">
         <div class="detail-heading"><span class="account-avatar">{{ detailAccountName.slice(0, 1) }}</span><div><h3>{{ detailAccountName }}</h3><p>{{ t('qualityOps.rule') }} {{ historyPlan.id }}<span class="mx-2">·</span>{{ detailOperation ? date(detailOperation.started_at) : t('qualityOps.historyHelp') }}</p></div><a class="account-management-link" href="/admin/accounts">{{ t('qualityOps.manageAccount') }}<Icon name="externalLink" size="xs" /></a></div>
         <div v-if="detailOperation" class="round-overview"><div><span>{{ t('qualityOps.testResult') }}</span><strong :class="allPassed(detailOperation) ? 'text-emerald-600' : 'text-rose-600'">{{ detailOperation.passed_count }} / {{ detailOperation.total_count }} {{ t('qualityOps.passed') }}</strong></div><div><span>{{ t('qualityOps.accountAction') }}</span><strong>{{ operationLabel(detailOperation) }}</strong></div></div>
-        <aside v-if="detailAction === 'restore_conflict'" class="conflict-explanation" role="note"><Icon name="exclamationTriangle" size="md" /><div><h4>{{ t('qualityOps.conflictTitle') }}</h4><p>{{ t('qualityOps.conflictExplanation') }}</p><details class="conflict-causes"><summary>{{ t('qualityOps.conflictChecks') }}</summary><ul><li>{{ t('qualityOps.conflictAccount') }}</li><li>{{ t('qualityOps.conflictMembership') }}</li><li>{{ t('qualityOps.conflictAvailability') }}</li></ul></details><p class="conflict-limit">{{ t('qualityOps.conflictUnknown') }}</p><strong>{{ t('qualityOps.conflictNextStep') }}</strong></div></aside>
+        <aside v-if="detailAction === 'restore_conflict'" class="conflict-explanation" role="note"><Icon name="exclamationTriangle" size="md" /><div><h4>{{ t('qualityOps.conflictTitle') }}</h4><p>{{ t('qualityOps.conflictExplanation') }}</p><details class="conflict-causes"><summary>{{ t('qualityOps.conflictChecks') }}</summary><ul><li>{{ t('qualityOps.conflictAccount') }}</li><li>{{ t('qualityOps.conflictMembership') }}</li><li>{{ t('qualityOps.conflictAvailability') }}</li></ul></details><p class="conflict-limit">{{ conflictReason(detailOperation?.pelican_config?.quality_restore_diagnostic?.reason) }}</p><strong>{{ t('qualityOps.conflictNextStep') }}</strong></div></aside>
         <div v-else-if="detailAction" class="action-explanation"><Icon name="infoCircle" size="sm" /><p>{{ actionExplanation(detailAction) }}</p></div>
         <dl v-if="detailOperation?.pelican_config?.quality" class="detail-policy"><div><dt>{{ t('qualityOps.targetGroups') }}</dt><dd>{{ operationGroups(detailOperation) }}</dd></div><div><dt>{{ t('qualityOps.autoRestoreShort') }}</dt><dd>{{ t(detailOperation.pelican_config.quality.auto_restore ? 'qualityOps.on' : 'qualityOps.off') }}</dd></div></dl>
         <div v-if="detailsError" class="panel-error" role="alert">{{ detailsError }}<button @click="retryDetails">{{ t('qualityOps.retry') }}</button></div>
@@ -178,6 +183,7 @@
             <div v-if="answerLoading" class="detail-loading" role="status"><span class="cell-skeleton" /><span class="cell-skeleton" />{{ t('qualityOps.loadingAnswer') }}</div>
             <template v-else-if="selectedResult"><header class="answer-heading"><h4>{{ t('qualityOps.answerAndVerdict') }}</h4><span class="outcome-badge" :class="resultTone(selectedResult)" data-testid="quality-result-badge">{{ resultLabel(selectedResult) }}</span></header>
               <div class="answer-reference"><span>{{ t('qualityOps.answer') }}</span><p>{{ selectedResult.pelican_config?.quality?.expected_answer || detailOperation?.pelican_config?.quality?.expected_answer || '—' }}</p></div>
+              <details v-if="selectedResult.pelican_config?.random_question" class="answer-reference" data-testid="quality-random-question-detail"><summary>{{ t('qualityOps.generatedQuestion') }} · {{ selectedResult.pelican_config.random_question.id }}</summary><pre class="whitespace-pre-wrap">{{ selectedResult.pelican_config.prompt }}</pre></details>
               <div class="response-heading">{{ t('qualityOps.actualAnswer') }}<code>{{ selectedResult.pelican_config?.model_id || historyPlan.model_id }}</code><span v-if="selectedResult.latency_ms">{{ (selectedResult.latency_ms / 1000).toFixed(1) }}s</span></div>
               <pre class="response-content">{{ selectedResult.response_text || selectedResult.error_message || t('qualityOps.noAnswer') }}</pre>
               <div v-if="selectedResult.quality_judgment" class="judge-reason"><h5>{{ t('qualityOps.judgeReason') }}</h5><p>{{ selectedResult.quality_judgment.reason || '—' }}</p><span>{{ selectedResult.quality_judgment.model_id || '—' }} · {{ groupNames[selectedResult.quality_judgment.group_id || 0] || selectedResult.quality_judgment.group_id || '—' }}</span></div>
@@ -210,6 +216,7 @@ import QualityAdmissionPanel from '@/components/admin/QualityAdmissionPanel.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAccountQualityStore } from '@/stores/accountQuality'
 import { useAuthStore } from '@/stores/auth'
+import QualityModelShortcuts from '@/components/admin/operations/QualityModelShortcuts.vue'
 import { runQualityPlan, type QualityOperation } from '@/api/admin/accountQuality'
 import scheduledTests from '@/api/admin/scheduledTests'
 import * as accountsAPI from '@/api/admin/accounts'
@@ -288,7 +295,7 @@ watch(plans, (current) => {
 })
 function toggleFilteredSelection() {
   if (busy.value) return
-  const ids = new Set(filteredPlans.value.map(plan => plan.id))
+  const ids = new Set(filteredPlans.value.filter(plan => !isAdmission(plan)).map(plan => plan.id))
   selectedRuleIds.value = allFilteredSelected.value
     ? selectedRuleIds.value.filter(id => !ids.has(id))
     : [...new Set([...selectedRuleIds.value, ...ids])]
@@ -311,18 +318,21 @@ function day(value: string | undefined) { return value ? new Date(value).toLocal
 function running(plan: ScheduledTestPlan) { return !!plan.running_until && Date.parse(plan.running_until) > Date.now() }
 function allPassed(op: QualityOperation) { return op.total_count > 0 && op.passed_count === op.total_count }
 function planGroups(plan: ScheduledTestPlan) {
+  if (isAdmission(plan)) return t('twoFAAdmission.title')
   if (plan.pelican_config?.quality?.action === 'remove_models') return (plan.pelican_config.quality.remove_models || []).join(' / ')
   return plan.pelican_config?.quality?.action === 'remove_groups'
     ? plan.pelican_config.quality.remove_group_ids.map(id => groupNames.value[id] || `#${id}`).join(' / ')
     : t('qualityOps.disableSchedulingShort')
 }
 function operationGroups(op: QualityOperation) {
+  if (op.pelican_config?.quality?.action === 'openai_two_fa_admission') return t('twoFAAdmission.title')
   if (op.pelican_config?.quality?.action === 'remove_models') return (op.pelican_config.quality.remove_models || []).join(' / ')
   return op.pelican_config?.quality?.action === 'remove_groups'
     ? op.pelican_config.quality.remove_group_ids.map(id => groupNames.value[id] || `#${id}`).join(' / ')
     : t('qualityOps.disableSchedulingShort')
 }
-function actionLabel(action?: string) { const key = `qualityOps.outcomes.${action}`; return action && te(key) ? t(key) : '—' }
+function isAdmission(plan: ScheduledTestPlan) { return plan.pelican_config?.quality?.action === 'openai_two_fa_admission' }
+function actionLabel(action?: string) { if (action?.startsWith('admission_')) return t(`twoFAAdmission.outcomes.${action}`); const key = `qualityOps.outcomes.${action}`; return action && te(key) ? t(key) : '—' }
 function operationLabel(op: QualityOperation) {
   return op.quality_action === 'restored' && op.pelican_config?.quality?.action === 'remove_groups' ? t('qualityOps.groupsRestored') : actionLabel(op.quality_action)
 }
@@ -335,6 +345,10 @@ function tone(action?: string) {
 function actionExplanation(action: string) {
   const key = `qualityOps.actionHelp.${action}`
   return te(key) ? t(key) : t('qualityOps.actionHelp.no_change')
+}
+function conflictReason(reason?: string) {
+  const key = `qualityOps.restoreReasons.${reason}`
+  return reason && te(key) ? t(key) : t('qualityOps.conflictUnknown')
 }
 function resultLabel(result: ScheduledTestResult) {
   if (!result.status) return t('qualityOps.notLoaded')
@@ -350,10 +364,11 @@ function resultTone(result: ScheduledTestResult) {
 }
 function defaults() {
   return { model_id: 'gpt-6-astra', cron_expression: '*/30 * * * *', enabled: true, max_results: 100, auto_recover: false,
-    pelican_config: { question_kind: 'candy' as const, prompt: CANDY_PROMPT, reasoning_effort: 'high', parallel_count: 1, model_ids: [] as string[],
+    pelican_config: { question_kind: 'candy' as 'candy' | 'random_reasoning', prompt: CANDY_PROMPT, reasoning_effort: 'high', parallel_count: 1, model_ids: [] as string[],
       quality: { expected_answer: '21', action: 'remove_groups' as 'remove_groups' | 'disable_scheduling' | 'remove_models', remove_group_ids: [] as number[], remove_models: [] as string[], recovery_concurrency: 5, trigger_on_upstream_5xx: false, auto_restore: false, judge: { group_id: 0, model_id: '', prompt: t('qualityOps.defaultJudgePrompt') } } } }
 }
 const form = ref(defaults())
+const isRandom = computed(() => form.value.pelican_config.question_kind === 'random_reasoning')
 const selectedTestModels = computed(() => form.value.pelican_config.model_ids?.length ? form.value.pelican_config.model_ids : [form.value.model_id])
 const modelSelection = computed({
   get: () => selectedTestModels.value.join(', '),
@@ -364,6 +379,10 @@ const modelSelection = computed({
     form.value.pelican_config.quality.remove_models = (form.value.pelican_config.quality.remove_models || []).filter(model => models.includes(model))
   },
 })
+function addTestModel(model: string) {
+  if (selectedTestModels.value.includes(model) || selectedTestModels.value.length >= 50) return
+  modelSelection.value = [...selectedTestModels.value.filter(Boolean), model].join(', ')
+}
 const formSnapshot = () => JSON.stringify([form.value, selectedAccounts.value, bulkFields.value])
 function message(e: unknown) { const err = e as { response?: { data?: { message?: string; error?: string } }; message?: string }; return err.response?.data?.message || err.response?.data?.error || err.message || t('qualityOps.error') }
 async function load() { await store.refresh() }
@@ -412,6 +431,7 @@ function newPlan() {
   if (!groups.value.length) void store.refreshGroups()
 }
 function edit(plan: ScheduledTestPlan) {
+  if (isAdmission(plan)) return
   bulkEditing.value = false; bulkRuleIds.value = []; bulkFields.value = []; bulkProgress.value = ''
   closeDetails(); error.value = ''; editing.value = plan.id; selectedAccounts.value = []
   form.value = { ...defaults(), model_id: plan.model_id, cron_expression: plan.cron_expression, enabled: plan.enabled, max_results: plan.max_results, pelican_config: { ...defaults().pelican_config, ...JSON.parse(JSON.stringify(plan.pelican_config || {})) } }
@@ -420,7 +440,7 @@ function edit(plan: ScheduledTestPlan) {
 }
 function editSelectedRules() {
   if (busy.value || selectedRulesPending.value) return
-  const selected = plans.value.filter(plan => selectedRuleIds.value.includes(plan.id))
+  const selected = plans.value.filter(plan => selectedRuleIds.value.includes(plan.id) && !isAdmission(plan))
   if (!selected.length) return
   // Start from the first selected rule for convenience, but no field is applied
   // until explicitly checked. The request builder preserves each other value.
@@ -435,6 +455,10 @@ function closeForm() {
   showForm.value = false
 }
 function useCandy() { form.value.pelican_config.prompt = CANDY_PROMPT; form.value.pelican_config.quality.expected_answer = '21' }
+function selectQualityQuestionKind() {
+  if (isRandom.value) { form.value.pelican_config.prompt = ''; form.value.pelican_config.quality.expected_answer = '' }
+  else useCandy()
+}
 async function save() {
   if (busy.value || selectingAccounts.value) return
   if (bulkEditing.value) { await saveBulkRules(); return }
@@ -449,6 +473,7 @@ async function save() {
     if (form.value.pelican_config.quality.action === 'remove_models' && !form.value.pelican_config.quality.remove_models.length) throw new Error(t('qualityOps.cooldownModelsRequired'))
     if (form.value.pelican_config.quality.action !== 'remove_models') form.value.pelican_config.quality.trigger_on_upstream_5xx = false
     const body = { ...form.value, pelican_config: { ...form.value.pelican_config, quality: { ...form.value.pelican_config.quality } } }
+    if (isRandom.value) { body.pelican_config.prompt = ''; body.pelican_config.quality.expected_answer = ''; delete (body.pelican_config as PelicanTestConfig).random_question }
     if (body.pelican_config.quality.action !== 'remove_models') {
       const quality: QualityPolicy = body.pelican_config.quality
       delete quality.remove_models
@@ -527,7 +552,7 @@ async function planAction(plan: ScheduledTestPlan, kind: string, fn: () => Promi
   } catch (e) { if (alive && scope === identity()) error.value = message(e) }
   finally { delete pending.value[plan.id] }
 }
-async function toggle(plan: ScheduledTestPlan) { await planAction(plan, 'toggle', () => scheduledTests.update(plan.id, { enabled: !plan.enabled })) }
+async function toggle(plan: ScheduledTestPlan) { if (isAdmission(plan)) return; await planAction(plan, 'toggle', () => scheduledTests.update(plan.id, { enabled: !plan.enabled })) }
 async function run(plan: ScheduledTestPlan) { await planAction(plan, 'run', () => runQualityPlan(plan.id)) }
 function requestDelete(ids: number[]) {
   if (busy.value || selectingAccounts.value || ids.some(id => pending.value[id])) return

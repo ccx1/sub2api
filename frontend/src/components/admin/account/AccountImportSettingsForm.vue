@@ -1,7 +1,16 @@
 <template>
   <div class="space-y-5">
+    <OAuthImportSchedulingFields v-model="settings" :disabled="disabled" />
+    <section class="space-y-2">
+      <select v-model="adoptedPlatform" class="input" data-testid="import-adopted-platform"><option v-for="platform in ['anthropic','openai','qwen','deepseek','kimi','zhipu','minimax']" :key="platform" :value="platform">{{ platform }}</option></select>
+      <AccountAdoptedOptions :model-value="importAdoptedOptions" :platform="adoptedPlatform" type="apikey" :disabled="disabled" @update:model-value="updateImportAdoptedOptions" />
+    </section>
     <AccountExecutionSettings v-model="execution" :disabled="disabled" />
   <fieldset :disabled="disabled || execution.mode === 'vm2api'" class="min-w-0 space-y-5" data-testid="import-settings-fields">
+    <section class="space-y-3 border-b border-gray-200 pb-4 dark:border-dark-600">
+      <h3 class="input-label">{{ t('admin.accounts.quotaPatch.importTitle') }}</h3>
+      <AccountQuotaPatchFields v-model="settings.extra" :disabled="disabled" />
+    </section>
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="flex items-center justify-between gap-3">
         <span id="import-default-protection" class="text-sm">{{ t('admin.accounts.dataImportProtection') }}</span>
@@ -22,6 +31,55 @@
     </div>
     <p class="input-hint">{{ t('admin.accountImportSettings.protectionHint') }}</p>
     <label class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="import-request-timezone" :disabled="disabled" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
+    <OpenAIUploadTimeoutSettings v-model="uploadTimeout" :disabled="disabled" />
+    <OpenAIImageSizeTiersField v-model="imageSizeTiers" :disabled="disabled" test-id-prefix="import-image-size-tier" />
+    <AccountGatewayOptionsFields v-model="gatewayOptions" :disabled="disabled" />
+    <div class="space-y-3">
+      <label class="block">
+        <span class="input-label">{{ t('admin.accounts.headerOverride.title') }}</span>
+        <select v-model="headerOverrideDefault" class="input" data-testid="import-header-override-mode" :disabled="disabled">
+          <option value="preserve">{{ t('admin.accounts.gatewayOptions.preserve') }}</option>
+          <option value="enabled">{{ t('common.enabled') }}</option>
+          <option value="disabled">{{ t('common.disabled') }}</option>
+        </select>
+      </label>
+      <HeaderOverrideEditor v-if="headerOverrideDefault === 'enabled'" :rows="headerOverrideRows"
+        @update:rows="headerOverrideRows = $event" />
+    </div>
+    <div class="space-y-3">
+      <label class="flex items-center justify-between gap-3 text-sm">
+        <span>{{ t('admin.accounts.upstreamBilling.autoProbe') }}</span>
+        <Toggle v-model="upstreamBillingProbe" :disabled="disabled" data-testid="import-upstream-billing-probe"
+          :aria-label="t('admin.accounts.upstreamBilling.autoProbe')" />
+      </label>
+      <label class="flex items-center justify-between gap-3 text-sm">
+        <span>{{ t('admin.accounts.upstreamBilling.autoSyncGroup') }}</span>
+        <Toggle v-model="upstreamGroupSync" :disabled="disabled" data-testid="import-upstream-group-sync"
+          :aria-label="t('admin.accounts.upstreamBilling.autoSyncGroup')" />
+      </label>
+      <p class="input-hint">{{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}</p>
+    </div>
+    <div class="space-y-3">
+      <label class="block"><span class="input-label">{{ t('admin.accounts.openai.oauthPassthrough') }}</span>
+        <select v-model="passthroughDefault" class="input" data-testid="import-openai-passthrough" :disabled="disabled">
+          <option value="preserve">{{ t('admin.accounts.gatewayOptions.preserve') }}</option>
+          <option value="enabled">{{ t('common.enabled') }}</option><option value="disabled">{{ t('common.disabled') }}</option>
+        </select>
+      </label>
+      <label class="block"><span class="input-label">{{ t('admin.accounts.openai.passthroughModelFilter') }}</span>
+        <select v-model="passthroughFilterDefault" class="input" data-testid="import-openai-passthrough-model-filter" :disabled="disabled || passthroughDefault === 'disabled'">
+          <option value="preserve">{{ t('admin.accounts.gatewayOptions.preserve') }}</option>
+          <option value="enabled">{{ t('common.enabled') }}</option><option value="disabled">{{ t('common.disabled') }}</option>
+        </select>
+        <span class="input-hint">{{ t('admin.accounts.openai.passthroughModelFilterDesc') }}</span>
+      </label>
+    </div>
+    <QwenCacheSettings v-model="qwenCacheOptions" allow-preserve :disabled="disabled" />
+    <OpenAIRPMSettings v-model="openAIRPMLimit" :disabled="disabled" />
+    <label class="flex items-center gap-2 text-sm"><input v-model="errorRulesConfigured" type="checkbox" :disabled="disabled" data-testid="import-error-rules-configured" />{{ t('admin.accounts.errorRules.defaults') }}</label>
+    <TempUnschedRulesFields v-if="errorRulesConfigured" v-model="errorRules" :disabled="disabled" />
+    <label class="flex items-center gap-2 text-sm"><input v-model="anthropicStripIdentity" type="checkbox" :disabled="disabled" data-testid="import-strip-identity" />{{ t('admin.accounts.anthropic.stripClaudeCodeIdentity') }}</label>
+    <p class="input-hint">{{ t('admin.accounts.anthropic.stripClaudeCodeIdentityDesc') }}</p>
     <p class="input-hint">{{ t('admin.accounts.excelGrant.batchHint') }}</p>
     <p class="input-hint">{{ t('admin.accountImportSettings.excelBPSHint') }}</p>
     <p class="input-hint">{{ t('admin.accountImportSettings.cpsHint') }}</p>
@@ -78,17 +136,34 @@
 
 <script setup lang="ts">
 import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import OAuthImportSchedulingFields from './OAuthImportSchedulingFields.vue'
+import AccountAdoptedOptions from '@/components/account/AccountAdoptedOptions.vue'
+import { applyAdoptedOptions, readAdoptedOptions } from '@/utils/accountAdoptedOptions'
+import AccountQuotaPatchFields from '@/components/account/AccountQuotaPatchFields.vue'
+import { accountQuotaPatchError } from '@/utils/accountQuota'
 import { executionExtra, executionSelectionError, type AccountExecutionSelection } from '@/utils/accountExecution'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Group, Proxy } from '@/types'
 import type { AccountImportSettings } from '@/api/admin/accountImportSettings'
+import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
+import { buildHeaderOverridesObject, splitHeaderOverridesObject, validateHeaderOverrideRows, type HeaderOverrideRow } from '@/components/account/credentialsBuilder'
 import Toggle from '@/components/common/Toggle.vue'
 import CPSProfileSettings from '@/components/account/CPSProfileSettings.vue'
 import { readOpenAICPSTLSStrategy, validateOpenAICPSProfile, type OpenAICPSProfile } from '@/utils/openaiCPSProfile'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import RandomProxySettings from '@/components/account/RandomProxySettings.vue'
 import AccountProxyRegionSettings from '@/components/account/AccountProxyRegionSettings.vue'
+import OpenAIUploadTimeoutSettings from '@/components/account/OpenAIUploadTimeoutSettings.vue'
+import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
+import { gatewayOptionsFromMaps, applyGatewayOptionsToMaps } from '@/utils/accountGatewayOptions'
+import TempUnschedRulesFields from '@/components/account/TempUnschedRulesFields.vue'
+import QwenCacheSettings from '@/components/account/QwenCacheSettings.vue'
+import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
+import { applyQwenCacheSettings, readQwenCacheSettings, qwenCacheKeys } from '@/components/account/qwenCacheSettings'
+import { applyOpenAIImageSizeTiersToExtra, readOpenAIImageSizeTiers, type OpenAIImageSizeTier } from '@/components/account/openaiImageSizeTiers'
+import { OPENAI_UPLOAD_TIMEOUT_KEY, openAIUploadTimeoutError, readOpenAIUploadTimeout } from '@/utils/openaiHTTPBudget'
 import CodexTicketProxySettings from '@/components/account/CodexTicketProxySettings.vue'
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
@@ -100,8 +175,57 @@ import { isValidRandomProxyReuseMinutes, normalizeRandomProxyEmptyPoolPolicy, no
 
 const props = withDefaults(defineProps<{ proxies: Proxy[]; groups?: Group[]; disabled?: boolean }>(), { groups: () => [] })
 const settings = defineModel<AccountImportSettings>({ required: true })
+const adoptedPlatform = ref('anthropic')
+const importAdoptedOptions = computed(() => readAdoptedOptions(settings.value.extra, settings.value.credentials))
+function updateImportAdoptedOptions(options: Record<string, unknown>) {
+  const extra = {...settings.value.extra}, credentials = {...settings.value.credentials}
+  applyAdoptedOptions(adoptedPlatform.value, 'apikey', options, extra, credentials)
+  settings.value.extra = extra; settings.value.credentials = credentials
+}
+const headerOverrideRows = ref<HeaderOverrideRow[]>([])
+const headerOverrideDefault = computed({
+  get: () => settings.value.credentials?.header_override_enabled === undefined ? 'preserve' :
+    settings.value.credentials.header_override_enabled === true ? 'enabled' : 'disabled',
+  set: mode => {
+    const credentials = { ...settings.value.credentials }
+    delete credentials.header_override_enabled
+    delete credentials.header_overrides
+    if (mode !== 'preserve') {
+      credentials.header_override_enabled = mode === 'enabled'
+      credentials.header_overrides = mode === 'enabled' ? buildHeaderOverridesObject(headerOverrideRows.value) : {}
+    }
+    settings.value.credentials = credentials
+  }
+})
+// 只在加载另一份设置时回填，逐键输入不能因存储名归一化而替换行对象。
+watch(() => settings.value, value => {
+  const rows = splitHeaderOverridesObject(value.credentials?.header_overrides)
+  if (JSON.stringify(rows) !== JSON.stringify(headerOverrideRows.value)) headerOverrideRows.value = rows
+}, { immediate: true })
+watch(headerOverrideRows, rows => {
+  if (headerOverrideDefault.value !== 'enabled') return
+  const headers = buildHeaderOverridesObject(rows)
+  if (JSON.stringify(headers) !== JSON.stringify(settings.value.credentials?.header_overrides)) {
+    settings.value.credentials = { ...settings.value.credentials, header_overrides: headers }
+  }
+}, { deep: true })
+const openAIRPMLimit = computed({ get: () => settings.value.openai_rpm_limit ?? null, set: value => { settings.value.openai_rpm_limit = value } })
 const validationError = defineModel<string | null>('validationError', { default: null })
 const { t } = useI18n()
+const upstreamBillingProbe = computed({
+  get: () => settings.value.upstream_billing_probe_enabled === true,
+  set: enabled => {
+    settings.value.upstream_billing_probe_enabled = enabled
+    if (!enabled) settings.value.upstream_billing_group_sync_enabled = false
+  }
+})
+const upstreamGroupSync = computed({
+  get: () => upstreamBillingProbe.value && settings.value.upstream_billing_group_sync_enabled === true,
+  set: enabled => {
+    settings.value.upstream_billing_group_sync_enabled = enabled
+    if (enabled) settings.value.upstream_billing_probe_enabled = true
+  }
+})
 const execution = computed<AccountExecutionSelection>({
   get: () => ({ mode: settings.value.execution_mode || 'local', connectionId: settings.value.vm2api_connection_id || '' }),
   set: value => {
@@ -114,6 +238,8 @@ watch(() => settings.value.execution_mode, mode => {
   settings.value.codex_ticket_enabled = false
   settings.value.protection_enabled = false
   settings.value.excel_bps_enabled = false
+  settings.value.upstream_billing_probe_enabled = false
+  settings.value.upstream_billing_group_sync_enabled = false
   const extra = executionExtra(settings.value.extra, execution.value) || {}
   for (const key of ['execution_mode', 'vm2api_connection_id', 'codex_ticket_enabled', 'openai_codex_ticket_enabled', 'openai_excel_bps', 'anti_degradation', 'protection_scope', 'proxy_mode', 'tls_fingerprint_enabled']) delete extra[key]
   settings.value.extra = extra
@@ -122,6 +248,65 @@ watch(() => settings.value.execution_mode, mode => {
 const proxyModes = ['preserve', 'direct', 'fixed', 'random'] as const
 const groupError = ref<string | null>(null)
 const updateExtra = (patch: Record<string, unknown>) => { settings.value.extra = { ...settings.value.extra, ...patch } }
+function importBooleanDefault(key: string) {
+  return computed({
+    get: () => settings.value.extra[key] === undefined ? 'preserve' : settings.value.extra[key] ? 'enabled' : 'disabled',
+    set: value => {
+      const extra = { ...settings.value.extra }
+      if (value === 'preserve') delete extra[key]
+      else extra[key] = value === 'enabled'
+      if (key === 'openai_passthrough' && value === 'disabled') extra.openai_passthrough_model_filter = false
+      settings.value.extra = extra
+    }
+  })
+}
+const passthroughDefault = importBooleanDefault('openai_passthrough')
+const passthroughFilterDefault = importBooleanDefault('openai_passthrough_model_filter')
+const anthropicStripIdentity = computed({
+  get: () => settings.value.extra.anthropic_strip_claude_code_identity === true,
+  set: value => updateExtra({ anthropic_strip_claude_code_identity: value })
+})
+const uploadTimeout = computed({
+  get: () => readOpenAIUploadTimeout(settings.value.extra),
+  set: value => {
+    const extra = { ...settings.value.extra }
+    if (value === null) delete extra[OPENAI_UPLOAD_TIMEOUT_KEY]
+    else extra[OPENAI_UPLOAD_TIMEOUT_KEY] = value
+    settings.value.extra = extra
+  }
+})
+const errorRulesConfigured = computed({get: () => settings.value.error_rules != null, set: value => { settings.value.error_rules = value ? {enabled: false, rules: []} : null }})
+const qwenCacheOptions = computed({
+  get: () => readQwenCacheSettings(settings.value.credentials, true),
+  set: value => {
+    const credentials = { ...settings.value.credentials }
+    for (const key of qwenCacheKeys) delete credentials[key]
+    applyQwenCacheSettings(credentials, value)
+    settings.value.credentials = credentials
+  }
+})
+const errorRules = computed({get: () => settings.value.error_rules ?? {enabled: false, rules: []}, set: value => {settings.value.error_rules = value}})
+const gatewayOptions = computed({
+  get: () => gatewayOptionsFromMaps(settings.value.extra, settings.value.credentials),
+  set: value => {
+    const extra = { ...settings.value.extra }
+    const credentials = { ...settings.value.credentials }
+    delete extra.web_search_emulation
+    delete credentials.explicit_cache_upstream
+    delete credentials.explicit_cache_upstream_max_ttl_seconds
+    applyGatewayOptionsToMaps(value, extra, credentials)
+    settings.value.extra = extra
+    settings.value.credentials = credentials
+  }
+})
+const imageSizeTiers = computed<OpenAIImageSizeTier[]>({
+  get: () => readOpenAIImageSizeTiers(settings.value.extra),
+  set: value => {
+    const extra = { ...settings.value.extra }
+    applyOpenAIImageSizeTiersToExtra(extra, value)
+    settings.value.extra = extra
+  }
+})
 const openaiRequestTimezone = computed({
   get: () => typeof settings.value.extra.openai_request_timezone === 'string' ? settings.value.extra.openai_request_timezone : '',
   set: value => updateExtra({ openai_request_timezone: value.trim() })
@@ -225,7 +410,15 @@ const ticketConfigured = computed({
   set: value => { if (value) updateExtra(codexTicketProxyExtra(readCodexTicketProxy())); else clearExtra('codex_ticket_proxy_') }
 })
 const error = computed(() => {
+  const quotaError = accountQuotaPatchError(settings.value.extra)
+  if (quotaError) return quotaError
+  const uploadError = openAIUploadTimeoutError(uploadTimeout.value)
+  if (uploadError) return uploadError
   if (execution.value.mode === 'vm2api') return executionSelectionError(execution.value)
+  if (headerOverrideDefault.value === 'enabled') {
+    const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+    if (headerError) return `admin.accounts.headerOverride.${headerError}`
+  }
   if (openaiRequestTimezone.value) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value }).format() }
     catch { return 'admin.accounts.requestTimezoneInvalid' }

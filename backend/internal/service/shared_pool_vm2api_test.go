@@ -6,8 +6,25 @@ import (
 	"context"
 	"testing"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
+
+func TestVM2APISharedUpdateRejectsUserExecutionChanges(t *testing.T) {
+	for _, mode := range []string{"local", "vm2api"} {
+		for _, patch := range []SharedPoolAccountInput{{ExecutionMode: new("local")}, {ExecutionMode: new("vm2api")}, {VM2APIConnectionID: new("other")}} {
+			a := &Account{ID: 1, Extra: map[string]any{AccountExecutionModeExtraKey: mode, VM2APIConnectionIDExtraKey: "conn"}}
+			if patch.ExecutionMode != nil && *patch.ExecutionMode == mode {
+				continue
+			}
+			r := &sharedPoolRepoStub{record: SharedPoolAccountRecord{OwnerUserID: 7, AccountID: 1}}
+			s := &SharedPoolService{repo: r, accounts: sharedPoolAccountRepoStub{account: a}}
+			_, err := s.Update(context.Background(), 7, 1, patch)
+			require.Equal(t, "SHARED_EXECUTION_ADMIN_ONLY", infraerrors.Reason(err))
+			require.Zero(t, r.updateCalls)
+		}
+	}
+}
 
 func TestVM2APISharedUpdateRejectsPrismWithoutExecutionModePatch(t *testing.T) {
 	a := &Account{ID: 1, Name: "hosted", Platform: PlatformOpenAI, Type: AccountTypeOAuth,

@@ -635,6 +635,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.ModelPlazaDescription != after.ModelPlazaDescription {
 		changed = append(changed, "model_plaza_description")
 	}
+	if before.ModelPlazaUSDToCNYRate != after.ModelPlazaUSDToCNYRate {
+		changed = append(changed, "model_plaza_usd_to_cny_rate")
+	}
+	if !reflect.DeepEqual(before.ModelPlazaCurrency, after.ModelPlazaCurrency) {
+		changed = append(changed, "model_plaza_currency")
+	}
 	if before.AffiliateEnabled != after.AffiliateEnabled {
 		changed = append(changed, "affiliate_enabled")
 	}
@@ -652,6 +658,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.CyberSessionIdentityStrictEnabled != after.CyberSessionIdentityStrictEnabled {
 		changed = append(changed, "cyber_session_identity_strict_enabled")
+	}
+	if before.CyberSessionTranscriptFallbackEnabled != after.CyberSessionTranscriptFallbackEnabled {
+		changed = append(changed, "cyber_session_transcript_fallback_enabled")
 	}
 	// Default platform quotas（JSON map，整体比较）
 	if !equalPlatformQuotaSettings(before.DefaultPlatformQuotas, after.DefaultPlatformQuotas) {

@@ -33,6 +33,17 @@ func (s *AccountTestService) GetAvailableModels(ctx context.Context, account *Ac
 	if account.Platform == PlatformGrok {
 		return grokAvailableTestModels(account)
 	}
+	if account.Platform == PlatformMistral || account.Platform == PlatformQwen {
+		defaults := []claude.Model{}
+		if profile := LookupProviderProfile(account.Platform); profile != nil {
+			id := profile.DefaultTestModel
+			defaults = append(defaults, claude.Model{ID: id, Type: "model", DisplayName: id})
+		}
+		return mappedAvailableTestModels(account.GetModelMapping(), defaults, testModelAdapter[claude.Model]{
+			id:       func(m claude.Model) string { return m.ID },
+			fallback: func(id string) claude.Model { return claude.Model{ID: id, Type: "model", DisplayName: id} },
+		})
+	}
 	if account.IsOAuth() {
 		return claude.DefaultModels
 	}

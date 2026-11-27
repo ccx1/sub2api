@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +34,10 @@ func (u *cpsDelayedHeaders) Do(req *http.Request, _ string, _ int64, _ int) (*ht
 	case <-time.After(u.delay):
 		return u.response, nil
 	}
+}
+
+func (u *cpsDelayedHeaders) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxy, id, concurrency)
 }
 
 func TestOpenAICPSHTTPFirstOutputIncludesHeaderWait(t *testing.T) {

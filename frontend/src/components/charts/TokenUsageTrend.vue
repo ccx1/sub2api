@@ -35,6 +35,7 @@ import {
 import { Line } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import type { TrendDataPoint } from '@/types'
+import { formatUsageRate, usageTrendRates, type UsageTrendRateContext } from '@/utils/usageRate'
 
 ChartJS.register(
   CategoryScale,
@@ -49,10 +50,21 @@ ChartJS.register(
 
 const { t } = useI18n()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   trendData: TrendDataPoint[]
   loading?: boolean
-}>()
+  /** Add each bucket's average RPM/TPM to the tooltip, using rateContext. */
+  showRate?: boolean
+  /** The range and granularity trendData was loaded for. */
+  rateContext?: UsageTrendRateContext | null
+  /** Admin who owns the new-feature badge dismissal; omit to hide the badge. */
+  noticeUserId?: number | null
+}>(), {
+  loading: false,
+  showRate: false,
+  rateContext: null,
+  noticeUserId: null,
+})
 
 const isDarkMode = computed(() => {
   return document.documentElement.classList.contains('dark')
@@ -155,7 +167,10 @@ const lineOptions = computed(() => ({
           const dataIndex = tooltipItems[0]?.dataIndex
           if (dataIndex !== undefined && props.trendData[dataIndex]) {
             const data = props.trendData[dataIndex]
-            return `Actual: $${formatCost(data.actual_cost)} | Standard: $${formatCost(data.cost)}`
+            const cost = `Actual: $${formatCost(data.actual_cost)} | Standard: $${formatCost(data.cost)}`
+            if (!props.showRate) return cost
+            const { rpm, tpm } = usageTrendRates(data, props.rateContext)
+            return [cost, `RPM: ${formatUsageRate(rpm)} | TPM: ${formatUsageRate(tpm)}`]
           }
           return ''
         }
