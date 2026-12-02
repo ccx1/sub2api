@@ -7,11 +7,6 @@
       <div class="h-3 w-10 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
     </div>
 
-    <!-- Error state -->
-    <div v-else-if="props.error && !props.stats" class="text-xs text-red-500">
-      {{ props.error }}
-    </div>
-
     <!-- Stats data -->
     <div v-else-if="props.stats" class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs md:grid-cols-1 md:gap-y-0.5 [&>div]:whitespace-nowrap">
       <div class="flex items-center gap-1">
@@ -33,30 +28,56 @@
       <div class="flex items-center gap-1">
         <span class="text-gray-500 dark:text-gray-400">{{ t('admin.accounts.stats.todayCost') }}:</span>
         <span class="font-medium text-emerald-600 dark:text-emerald-400">{{
-          formatCurrency(props.stats.cost)
+          formatCurrency(props.stats.cost, "USD")
         }}</span>
       </div>
       <div class="flex items-center gap-1">
         <span class="text-gray-500 dark:text-gray-400">{{ t('admin.accounts.stats.lifetimeCost') }}:</span>
         <span class="font-medium text-gray-900 dark:text-gray-100">{{
-          props.stats.lifetime_cost == null ? '—' : formatCurrency(props.stats.lifetime_cost)
+          props.stats.lifetime_cost == null ? '—' : formatCurrency(props.stats.lifetime_cost, "USD")
         }}</span>
       </div>
       <div v-if="props.stats.user_cost != null" class="flex items-center gap-1">
         <span class="text-gray-500 dark:text-gray-400">{{ t('usage.userBilled') }}:</span>
         <span class="font-medium text-gray-700 dark:text-gray-300">{{ formatCurrency(props.stats.user_cost) }}</span>
       </div>
+      <!-- Upstream errors (absent when ops monitoring is disabled) -->
+      <div
+        v-if="props.stats.upstream_errors != null"
+        class="flex items-center gap-1"
+        data-testid="today-upstream-errors"
+      >
+        <span class="text-gray-500 dark:text-gray-400"
+          >{{ t('admin.accounts.stats.upstreamErrors') }}:</span
+        >
+        <span
+          :class="[
+            'font-medium',
+            props.stats.upstream_errors > 0
+              ? 'text-red-600 dark:text-red-400'
+              : 'text-gray-700 dark:text-gray-300'
+          ]"
+          >{{ formatNumber(props.stats.upstream_errors) }}</span
+        >
+      </div>
     </div>
 
     <!-- No data -->
     <div v-else class="text-xs text-gray-400">-</div>
+    <AccountStatsReadStatus :stats="stats" :error="error" :loading="loading" @retry="$emit('retry')" />
+    <p v-if="stats?.lifetime_status && stats.lifetime_status !== 'ready'" class="text-xs text-amber-600" :title="stats.lifetime_updated_at">
+      {{ t('admin.accounts.statsRead.' + (stats.lifetime_status === 'loading' ? 'lifetimePending' : stats.lifetime_status === 'stale' ? 'lifetimeStale' : 'lifetimeUnknown')) }}
+    </p>
   </div>
 </template>
 
 <script setup lang="ts">
+import AccountStatsReadStatus from './AccountStatsReadStatus.vue'
 import { useI18n } from 'vue-i18n'
 import type { WindowStats } from '@/types'
 import { formatNumber, formatCurrency } from '@/utils/format'
+
+defineEmits<{ retry: [] }>()
 
 const props = withDefaults(
   defineProps<{

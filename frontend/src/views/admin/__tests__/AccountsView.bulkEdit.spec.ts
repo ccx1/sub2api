@@ -354,7 +354,7 @@ describe('admin AccountsView bulk edit scope', () => {
     expect(getById).toHaveBeenCalledWith(1)
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toEqual({
       mode: 'selected', accountIds: [1, 2], selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'],
-      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
+      selectedPlanTypes: [], selectedExcelBPSEligible: false, selectedExternalHostingEligible: false, selectedPrismEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
     })
     wrapper.unmount()
   })
@@ -634,7 +634,7 @@ describe('admin AccountsView bulk edit scope', () => {
     await flushPromises()
 
     expect(wrapper.getComponent(BulkEditAccountModalStub).props('target')).toMatchObject({
-      mode: 'selected', accountIds: [7, 11], selectedExcelBPSEligible: eligible
+      mode: 'selected', accountIds: [7, 11], selectedExcelBPSEligible: eligible, selectedExternalHostingEligible: eligible
     })
     wrapper.unmount()
   })
@@ -1201,7 +1201,8 @@ describe('admin AccountsView bulk edit scope', () => {
     await flushPromises()
     expect(wrapper.findAll('[data-account-id]').map(item => item.attributes('data-account-id'))).toEqual(['11', '13'])
     expect(wrapper.get('[data-account-id="11"]').element).toBe(row)
-    expect(getBatchTodayStats).toHaveBeenCalledTimes(statsCalls)
+    expect(getBatchTodayStats).toHaveBeenCalledTimes(statsCalls + 1)
+    expect(getBatchTodayStats).toHaveBeenLastCalledWith([11, 13], expect.objectContaining({ signal: expect.any(AbortSignal) }))
     wrapper.unmount()
   })
 

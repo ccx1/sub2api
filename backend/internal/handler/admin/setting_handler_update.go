@@ -50,13 +50,16 @@ type UpdateSettingsRequest struct {
 	LoginAgreementDocuments             []dto.LoginAgreementDocument `json:"login_agreement_documents"`
 
 	// 邮件服务设置
-	SMTPHost     string `json:"smtp_host"`
-	SMTPPort     int    `json:"smtp_port"`
-	SMTPUsername string `json:"smtp_username"`
-	SMTPPassword string `json:"smtp_password"`
-	SMTPFrom     string `json:"smtp_from_email"`
-	SMTPFromName string `json:"smtp_from_name"`
-	SMTPUseTLS   bool   `json:"smtp_use_tls"`
+	SMTPHost            string `json:"smtp_host"`
+	SMTPPort            int    `json:"smtp_port"`
+	SMTPUsername        string `json:"smtp_username"`
+	SMTPPassword        string `json:"smtp_password"`
+	SMTPFrom            string `json:"smtp_from_email"`
+	SMTPFromName        string `json:"smtp_from_name"`
+	SMTPUseTLS          bool   `json:"smtp_use_tls"`
+	EmailProvider       string `json:"email_provider"`
+	ResendAPIKey        string `json:"resend_api_key"`
+	ResendAPIKeyChanged bool   `json:"-"`
 
 	// Cloudflare Turnstile 设置
 	TurnstileEnabled   bool   `json:"turnstile_enabled"`
@@ -381,6 +384,7 @@ type UpdateSettingsRequest struct {
 	ModelPlazaDescription  *string                             `json:"model_plaza_description"`
 	ModelPlazaUSDToCNYRate *float64                            `json:"model_plaza_usd_to_cny_rate" binding:"omitempty,gt=0"`
 	ModelPlazaCurrency     *service.ModelPlazaCurrencySettings `json:"model_plaza_currency"`
+	CreditDisplay          *service.CreditDisplaySettings      `json:"credit_display"`
 
 	// Plugin management menu visibility switch; plugin runtime is unaffected.
 	PluginManagementEnabled *bool `json:"plugin_management_enabled"`
@@ -479,6 +483,7 @@ func (h *SettingHandler) ensureActorTotpForStepUp(c *gin.Context) bool {
 // is named after its setting key.
 var settingKeyJSONAliases = map[string]string{
 	"smtp_from_email": service.SettingKeySMTPFrom,
+	"resend_api_key":  service.SettingKeyResendAPIKey,
 }
 
 // settingKeyByJSONName maps the value-typed top-level JSON fields of
@@ -527,6 +532,8 @@ func omittedSettingKeys(sentFields map[string]json.RawMessage) service.OmittedSe
 }
 
 func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
+	req.ResendAPIKeyChanged = strings.TrimSpace(req.ResendAPIKey) != ""
+	req.ResendAPIKey = ""
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
 	req.TencentCaptchaCloudSecretKey = strings.TrimSpace(req.TencentCaptchaCloudSecretKey)
@@ -738,6 +745,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	req.SMTPPassword = strings.TrimSpace(req.SMTPPassword)
 	req.SMTPFrom = strings.TrimSpace(req.SMTPFrom)
 	req.SMTPFromName = strings.TrimSpace(req.SMTPFromName)
+	req.EmailProvider = strings.TrimSpace(req.EmailProvider)
+	req.ResendAPIKey = strings.TrimSpace(req.ResendAPIKey)
 	req.TencentCaptchaAppID = strings.TrimSpace(req.TencentCaptchaAppID)
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
@@ -752,15 +761,51 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	req.AuthSourceDefaultWeChatSubscriptions = normalizeOptionalDefaultSubscriptions(req.AuthSourceDefaultWeChatSubscriptions)
 	req.AuthSourceDefaultDingTalkSubscriptions = normalizeOptionalDefaultSubscriptions(req.AuthSourceDefaultDingTalkSubscriptions)
 
-	// SMTP 配置保护：如果请求中 smtp_host 为空但数据库中已有配置，则保留已有 SMTP 配置
-	// 防止前端加载设置失败时空表单覆盖已保存的 SMTP 配置
+	if _, sent := sentFields["email_provider"]; !sent {
+		req.EmailProvider = previousSettings.EmailProvider
+	}
+	if req.EmailProvider == "" {
+		req.EmailProvider = service.EmailProviderSMTP
+	}
+	if req.EmailProvider != service.EmailProviderSMTP && req.EmailProvider != service.EmailProviderResend {
+		response.BadRequest(c, "email_provider must be smtp or resend")
+		return
+	}
+	// 保留旧 SMTP 连接配置，但不能覆盖本次显式选择的 Resend 发件人。
 	if req.SMTPHost == "" && previousSettings.SMTPHost != "" {
 		req.SMTPHost = previousSettings.SMTPHost
 		req.SMTPPort = previousSettings.SMTPPort
 		req.SMTPUsername = previousSettings.SMTPUsername
-		req.SMTPFrom = previousSettings.SMTPFrom
-		req.SMTPFromName = previousSettings.SMTPFromName
 		req.SMTPUseTLS = previousSettings.SMTPUseTLS
+		if req.EmailProvider == service.EmailProviderSMTP {
+			req.SMTPFrom = previousSettings.SMTPFrom
+			req.SMTPFromName = previousSettings.SMTPFromName
+		}
+	}
+	if req.EmailProvider == service.EmailProviderResend {
+		if _, sent := sentFields["smtp_from_email"]; !sent {
+			req.SMTPFrom = previousSettings.SMTPFrom
+		}
+		if _, sent := sentFields["smtp_from_name"]; !sent {
+			req.SMTPFromName = previousSettings.SMTPFromName
+		}
+	}
+	resendAPIKeyEncrypted := previousSettings.ResendAPIKeyEncrypted
+	if req.ResendAPIKey != "" {
+		if h.emailService == nil {
+			response.InternalError(c, "email credential encryption is unavailable")
+			return
+		}
+		var encryptErr error
+		resendAPIKeyEncrypted, encryptErr = h.emailService.EncryptResendAPIKey(req.ResendAPIKey)
+		if encryptErr != nil {
+			response.InternalError(c, "email credential encryption is unavailable")
+			return
+		}
+	}
+	if req.EmailProvider == service.EmailProviderResend && resendAPIKeyEncrypted == "" {
+		response.BadRequest(c, "Resend API key is required when Resend is selected")
+		return
 	}
 
 	turnstileEnabled := req.TurnstileEnabled
@@ -1688,6 +1733,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SMTPPort:                            req.SMTPPort,
 		SMTPUsername:                        req.SMTPUsername,
 		SMTPPassword:                        req.SMTPPassword,
+		EmailProvider:                       req.EmailProvider,
+		ResendAPIKeyEncrypted:               resendAPIKeyEncrypted,
 		SMTPFrom:                            req.SMTPFrom,
 		SMTPFromName:                        req.SMTPFromName,
 		SMTPUseTLS:                          req.SMTPUseTLS,
@@ -2324,6 +2371,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ModelPlazaCurrency
 		}(),
+		CreditDisplay: func() service.CreditDisplaySettings {
+			if req.CreditDisplay != nil {
+				return *req.CreditDisplay
+			}
+			return previousSettings.CreditDisplay
+		}(),
 		PluginManagementEnabled: func() bool {
 			if req.PluginManagementEnabled != nil {
 				return *req.PluginManagementEnabled
@@ -2560,6 +2613,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SMTPFrom:                                               updatedSettings.SMTPFrom,
 		SMTPFromName:                                           updatedSettings.SMTPFromName,
 		SMTPUseTLS:                                             updatedSettings.SMTPUseTLS,
+		EmailProvider:                                          updatedSettings.EmailProvider,
+		ResendAPIKeyConfigured:                                 updatedSettings.ResendAPIKeyConfigured,
 		TurnstileEnabled:                                       updatedSettings.TurnstileEnabled,
 		TurnstileSiteKey:                                       updatedSettings.TurnstileSiteKey,
 		TurnstileSecretKeyConfigured:                           updatedSettings.TurnstileSecretKeyConfigured,
@@ -2800,6 +2855,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ModelPlazaDescription:   updatedSettings.ModelPlazaDescription,
 		ModelPlazaUSDToCNYRate:  updatedSettings.ModelPlazaUSDToCNYRate,
 		ModelPlazaCurrency:      updatedSettings.ModelPlazaCurrency,
+		CreditDisplay:           updatedSettings.CreditDisplay,
 		PluginManagementEnabled: updatedSettings.PluginManagementEnabled,
 
 		AffiliateEnabled: updatedSettings.AffiliateEnabled,

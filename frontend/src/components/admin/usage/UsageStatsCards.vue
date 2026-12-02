@@ -51,12 +51,12 @@
     </div>
     <div class="card p-4 flex items-center gap-3">
       <div class="rounded-lg bg-green-100 p-2 dark:bg-green-900/30 text-green-600">
-        <Icon name="dollar" size="md" />
+        <Icon name="credit" size="md" />
       </div>
       <div class="min-w-0 flex-1">
         <p class="text-xs font-medium text-gray-500">{{ t('usage.totalCost') }}</p>
-        <p class="text-xl font-bold text-green-600">
-          ${{ (stats?.total_actual_cost || 0).toFixed(4) }}
+        <p class="text-xl font-bold text-green-600" data-testid="usage-total-cost">
+          {{ formatCreditValue((stats?.total_actual_cost || 0).toFixed(4)) }}
         </p>
         <p class="text-xs text-gray-400">
           <template v-if="showAccountCost && totalAccountCost != null">
@@ -65,7 +65,7 @@
           </template>
           <span>
             {{ t('usage.standardCost') }}
-            <span :class="{ 'line-through': strikeStandardCost }">${{ (stats?.total_cost || 0).toFixed(4) }}</span>
+            <span :class="{ 'line-through': strikeStandardCost }" data-testid="usage-standard-cost">{{ formatCreditValue((stats?.total_cost || 0).toFixed(4)) }}</span>
           </span>
         </p>
       </div>
@@ -80,8 +80,9 @@
   <Teleport to="body">
     <span
       v-if="isCacheBreakdownTooltipVisible"
+      ref="cacheBreakdownTooltipRef"
       id="usage-cache-breakdown-tooltip"
-      class="pointer-events-none fixed rounded-lg border border-gray-200 bg-white p-3 text-left text-xs text-gray-700 shadow-lg dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200"
+      class="pointer-events-none fixed max-h-[calc(100dvh-1rem)] overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-left text-xs text-gray-700 shadow-lg dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200"
       :style="cacheBreakdownTooltipStyle"
       role="tooltip"
       data-test="usage-cache-breakdown-tooltip"
@@ -106,7 +107,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, type CSSProperties } from 'vue'
+import { formatCreditValue } from '@/utils/creditDisplay'
+import { computed, nextTick, onBeforeUnmount, ref, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
@@ -148,6 +150,7 @@ const tooltipGap = 8
 const tooltipViewportMargin = 12
 
 const cacheBreakdownTriggerRef = ref<HTMLElement | null>(null)
+const cacheBreakdownTooltipRef = ref<HTMLElement | null>(null)
 const isCacheBreakdownTooltipVisible = ref(false)
 const cacheBreakdownTooltipStyle = ref<CSSProperties>({})
 
@@ -160,11 +163,15 @@ const updateCacheBreakdownTooltipPosition = () => {
   const rawLeft = rect.left + rect.width / 2 - width / 2
   const maxLeft = Math.max(tooltipViewportMargin, window.innerWidth - width - tooltipViewportMargin)
   const left = Math.min(Math.max(rawLeft, tooltipViewportMargin), maxLeft)
+  const height = cacheBreakdownTooltipRef.value?.getBoundingClientRect().height ?? 0
+  const preferredTop = rect.bottom + tooltipGap
+  const top = preferredTop + height <= window.innerHeight - tooltipViewportMargin
+    ? preferredTop : Math.max(tooltipViewportMargin, rect.top - tooltipGap - height)
 
   cacheBreakdownTooltipStyle.value = {
     position: 'fixed',
     zIndex: '100000020',
-    top: `${rect.bottom + tooltipGap}px`,
+    top: `${top}px`,
     left: `${left}px`,
     width: `${width}px`,
   }
@@ -174,6 +181,7 @@ const updateCacheBreakdownTooltipPosition = () => {
 const showCacheBreakdownTooltip = () => {
   if (!updateCacheBreakdownTooltipPosition()) return
   isCacheBreakdownTooltipVisible.value = true
+  void nextTick(updateCacheBreakdownTooltipPosition)
   window.addEventListener('scroll', updateCacheBreakdownTooltipPosition, true)
   window.addEventListener('resize', updateCacheBreakdownTooltipPosition)
 }

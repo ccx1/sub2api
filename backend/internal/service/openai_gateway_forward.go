@@ -87,15 +87,29 @@ func shouldUseAstraManagedTicket(s *OpenAIGatewayService, ctx context.Context, a
 
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, resultErr error) {
+	if s.sessionTurnRecoveryPolicyEnabled(ctx, account) {
+		ctx = withOpenAISessionTurnRecovery(ctx, c, body)
+	}
+	defer func() {
+		var failover *UpstreamFailoverError
+		if sessionTurnRecoveryRetried(ctx) && errors.As(resultErr, &failover) {
+			writeSessionTurnRecoveryTransportError(c, ctx)
+			resultErr = errors.New("session turn recovery failed; automatic replay disabled")
+		}
+	}()
+	ctx = WithOpenAIWSHandshakeReplay(ctx, c, body)
+	defer func() {
+		if result != nil && errors.Is(resultErr, errGatewayContextRejection) {
+			result.SLAExcluded, result.ObservedUsageOnError = true, true
+		}
+	}()
 	if account != nil && openAISameAccountRetryFromContext(ctx).accountID > 0 && !OpenAISameAccountRetryAdmissible(ctx, account.ID) {
 		return nil, denyOpenAITurn("same_account_retry_unavailable")
 	}
 	ctx = s.withOpenAIHTTPBudget(ctx, c)
-	ctx = WithOpenAICPSRequestScope(ctx, openAICPSRequestBody(c, body))
-	account = openAICPSAccountForContext(ctx, account)
 	ctx = astraBorrowingForwardContext(ctx, account)
 	ctx = WithOpenAIExcelBPSRouting(ctx, body)
-	if !account.IsVM2APIExecution() && openAICPSAllowsRequestTickets(account) && astraSchedulingAppliesToRequest(s.cfg.AstraRouting(ctx), account, gjson.GetBytes(body, "model").String(), getOpenAIGroupIDFromContext(c)) {
+	if !account.IsVM2APIExecution() && astraSchedulingAppliesToRequest(s.cfg.AstraRouting(ctx), account, gjson.GetBytes(body, "model").String(), getOpenAIGroupIDFromContext(c)) {
 		if err := s.checkAstraSchedulingRoute(ctx, account); err != nil {
 			return nil, err
 		}
@@ -118,6 +132,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	account = latest
 	var projectionErr error
+	ctx, body, projectionErr = s.prepareOpenAIAgentOAuthReplayForTransport(ctx, account, body, GetOpenAIClientTransport(c) != OpenAIClientTransportWS)
+	if projectionErr != nil {
+		return nil, projectionErr
+	}
 	ctx, body, projectionErr = s.prepareOpenAI409HTTPProjection(ctx, c, account, body)
 	if projectionErr != nil {
 		return nil, projectionErr
@@ -135,15 +153,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if AstraBorrowingRequiredFromContext(ctx) && !s.astraSchedulingUsesBorrowedProxy(ctx, account, astraSchedulingProxyRequest{model: extractOpenAICodexTicketModel(body), allowed: !isOpenAIResponsesCompactPath(c)}) {
 		return nil, ErrAstraProxyLeaseChanged
 	}
-	if shouldUseAstraManagedTicket(s, ctx, account, extractOpenAICodexTicketModel(body)) &&
-		(!account.IsOpenAICPSModeEnabled() || account.IsOpenAICPSCodexTicketEnabled()) {
+	if shouldUseAstraManagedTicket(s, ctx, account, extractOpenAICodexTicketModel(body)) {
 		ctx = WithAstraManagedTicket(ctx)
-	}
-	if account.IsOpenAICPSModeEnabled() {
-		stageMode1Request(c, account, body)
-		beginUpstreamResponseModelObservation(c)
-		ClearActualOpenAIUpstreamEndpoint(c)
-		return s.forwardOpenAICPS(ctx, c, account, openAICPSRequestBody(c, body))
 	}
 	stageMode1Request(c, account, body)
 	beginUpstreamResponseModelObservation(c)
@@ -716,7 +727,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, decodeErr
 		}
 		readableReplay := false
-		if recovery := openAIAgentRecoveryFromContext(ctx); recovery != nil && recovery.omittedHistory {
+		recovery := openAIAgentRecoveryFromContext(ctx)
+		if recovery != nil && recovery.omittedHistory {
 			if err := prepareOpenAI409OAuthReplay(ctx, c, decoded); err != nil {
 				return nil, err
 			}
@@ -729,30 +741,24 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			strings.TrimSpace(gjson.GetBytes(body, "text.format.type").String()),
 			"json_object",
 		)
-		codexResult := codexTransformResult{}
+		options := codexOAuthTransformOptions{
+			IsCodexCLI:                          isCodexCLI,
+			IsCompact:                           isCompactRequest,
+			SkipDefaultInstructions:             compatMessagesBridge || readableReplay,
+			PreserveToolCallIDs:                 compatMessagesBridge,
+			OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
+			ResponsesLite:                       responsesLite,
+		}
+		recovery.configureCodexHistory(&options, GetOpenAIClientTransport(c) != OpenAIClientTransportWS)
+		codexResult := applyCodexOAuthTransformWithOptions(decoded, options)
 		if compatMessagesBridge {
-			codexResult = applyCodexOAuthTransformWithOptions(decoded, codexOAuthTransformOptions{
-				IsCodexCLI:                          isCodexCLI,
-				IsCompact:                           isCompactRequest,
-				SkipDefaultInstructions:             true,
-				PreserveToolCallIDs:                 true,
-				PreserveReadableReplay:              readableReplay || openAIAgentRecoveryPreservesHistory(ctx),
-				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
-				ResponsesLite:                       responsesLite,
-			})
 			ensureCodexOAuthInstructionsField(decoded)
 			markDecodedModified()
-		} else {
-			codexResult = applyCodexOAuthTransformWithOptions(decoded, codexOAuthTransformOptions{
-				IsCodexCLI:                          isCodexCLI,
-				IsCompact:                           isCompactRequest,
-				SkipDefaultInstructions:             readableReplay,
-				PreserveReadableReplay:              readableReplay || openAIAgentRecoveryPreservesHistory(ctx),
-				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
-				ResponsesLite:                       responsesLite,
-			})
 		}
 		if codexResult.Error != nil {
+			if codexResult.Error == errCodexHistoryInputChanged {
+				return nil, openAIAgentRecoveryRefusal(ctx, "input_integrity")
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": codexResult.Error.Error()}})
 			return nil, codexResult.Error
 		}
@@ -1165,7 +1171,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			var capacityFailover *UpstreamFailoverError
 			if errors.As(wsErr, &capacityFailover) && !c.Writer.Written() {
-				return nil, capacityFailover
+				if capacityFailover.Reason != OpenAIWSSSEQuotaRejectedReason {
+					return nil, wsErr
+				}
+				if wsResult != nil {
+					wsResult.UpstreamModel = upstreamModel
+					wsResult.BillingModel = billingModel
+				}
+				return wsResult, wsErr
 			}
 			if IsOpenAITurnAdmissionError(wsErr) {
 				return nil, wsErr
@@ -1292,6 +1305,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		if fallbackReason == "" {
 			s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
+			if wsResult != nil && wsResult.ObservedUsageOnError {
+				wsResult.UpstreamModel = upstreamModel
+				if wsResult.BillingModel == "" {
+					wsResult.BillingModel = billingModel
+				}
+				return wsResult, wsErr
+			}
 			return nil, wsErr
 		}
 		c.Writer.Header().Del(openAIWSTurnStateHeader)
@@ -1432,7 +1452,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			stop := s.startOpenAIHeaderWaitKeepalive(c, reqStream)
 			defer stop()
 			nativeHTTPAttempts++
-			return s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+			return s.doOpenAIUpstreamWithSessionTurnRecovery(c, upstreamReq, proxyURL, account)
 		}()
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 		var phaseTimeout *openAIHTTPPhaseTimeout
@@ -1463,6 +1483,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
 			// a failover so the handler switches to a healthy account, and temporarily
 			// unschedule the account on durable faults (e.g. rejected proxy credentials).
+			if writeSessionTurnIdentityError(c, err) || writeSessionTurnRecoveryTransportError(c, ctx) {
+				return nil, fmt.Errorf("session turn recovery transport failed: %w", err)
+			}
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 		}
 		if headerGuard != nil {

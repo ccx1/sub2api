@@ -35,6 +35,9 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 	if len(cmd.SettlementReceipt) > 0 && (len(cmd.SettlementReceipt) > 64<<10 || !json.Valid(cmd.SettlementReceipt)) {
 		return nil, errors.New("invalid settlement receipt")
 	}
+	if err := validateAtomicBillingUsage(cmd); err != nil {
+		return nil, err
+	}
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -56,14 +59,22 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 			return nil, err
 		}
 		if len(receipt) > 0 {
-			return &service.UsageBillingApplyResult{SettlementReceipt: receipt}, nil
+			result := &service.UsageBillingApplyResult{SettlementReceipt: receipt}
+			if err := settleAtomicBillingUsage(ctx, tx, cmd, result); err != nil {
+				return nil, err
+			}
+			return result, nil
 		}
 		if !applied {
 			return nil, errors.New("existing charge has no settlement receipt")
 		}
 	}
 	if !applied {
-		return &service.UsageBillingApplyResult{Applied: false}, nil
+		result := &service.UsageBillingApplyResult{Applied: false}
+		if err := settleAtomicBillingUsage(ctx, tx, cmd, result); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 
 	result := &service.UsageBillingApplyResult{Applied: true}
@@ -78,6 +89,9 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 			return nil, err
 		}
 		result.SettlementReceipt = append(json.RawMessage(nil), cmd.SettlementReceipt...)
+	}
+	if err := settleAtomicBillingUsage(ctx, tx, cmd, result); err != nil {
+		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {

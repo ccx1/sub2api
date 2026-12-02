@@ -789,13 +789,17 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			upstreamMsg = http.StatusText(resp.StatusCode)
 		}
 		shouldFailover := s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody)
+		lateCredentialFailover := !preservePrevious && OpenAIWSAgentRecoveryCanRetry(ctx) &&
+			!OpenAIAgentRecoveryNoReplay(ctx) && codexWSAnchorFromContext(ctx) == nil &&
+			isOpenAIExplicitAccountCredential401(resp.StatusCode, resp.Header, respBody)
 		if account.Platform == PlatformGrok {
 			shouldFailover = s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody)
 			s.handleGrokAccountUpstreamError(withGrokTeamRateLimitModel(ctx, resolveGrokWSUpstreamModel(account, body, originalModel)), account, resp.StatusCode, resp.Header, respBody)
 			if shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
 				return nil, newOpenAIUpstreamFailoverError(resp.StatusCode, resp.Header, respBody, upstreamMsg, false).WithGrokForbiddenPolicy(account)
 			}
-		} else if shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests || isOpenAIEncryptedFunctionOutputError(respBody)) {
+		} else if ctx.Err() == nil && shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests ||
+			isOpenAIEncryptedFunctionOutputError(respBody) || lateCredentialFailover) {
 			return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, respBody)
 		}
 		if account.Platform != PlatformGrok && (shouldFailover || shouldCooldownOpenAITransientUpstreamError(resp.StatusCode, respBody)) {
@@ -1190,6 +1194,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if eventType == "response.failed" && IsUpstreamContextRejection(openAIStreamFailureStatus(upstreamMessage, extractOpenAISSEErrorMessage(upstreamMessage)), upstreamMessage) {
 			result := resultWithUsage()
 			result.ObservedUsageOnError = true
+			result.SLAExcluded = true
 			return result, errGatewayContextRejection
 		}
 		if account.IsGrok() && eventType == "response.failed" {

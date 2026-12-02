@@ -52,7 +52,7 @@ func (s *OpenAIGatewayService) observeCodexTicketCoverage(ctx context.Context) {
 			return
 		}
 		account := &accounts[i]
-		if !isOpenAICodexTicketAccount(account) || !openAICodexTicketHarvestEnabled(account) || !openAICPSAllowsRequestTickets(account) || !codexTicketCoverageSupportsModel(account, cfg) {
+		if !isOpenAICodexTicketAccount(account) || !openAICodexTicketHarvestEnabled(account) || !codexTicketCoverageSupportsModel(account, cfg) {
 			continue
 		}
 		effective := resolveCodexTicketCredentialConfig(account, cfg)

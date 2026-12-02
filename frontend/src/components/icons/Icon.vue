@@ -12,6 +12,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { getCreditDisplaySettings } from '@/utils/creditDisplay'
 
 const props = withDefaults(defineProps<{
   name: keyof typeof icons
@@ -23,6 +24,7 @@ const props = withDefaults(defineProps<{
 })
 
 const icons = {
+  credit: 'M6 3h12l4 6-10 12L2 9l4-6zm-4 6h20M6 3l6 18 6-18M6 3l6 6 6-6',
   // Capture & Operations
   requestCapture: 'M12 3v10m-3-3 3 3 3-3M7 6H5a2 2 0 00-2 2v11a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-2M3 15h5l2 3h4l2-3h5',
   monitorPulse: 'M8 21h8m-4-4v4M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2zM6 10h3l2-4 2 8 2-4h3',
@@ -146,7 +148,7 @@ const icons = {
   mcp: 'M3.98 11.4L11.59 3.79C12.64 2.74 14.34 2.74 15.39 3.79C16.44 4.84 16.44 6.54 15.39 7.59L9.64 13.34M9.72 13.26L15.39 7.59C16.44 6.54 18.14 6.54 19.2 7.59L19.24 7.63C20.29 8.68 20.29 10.39 19.24 11.44L12.35 18.32C12 18.67 12 19.24 12.35 19.59L13.77 21M13.49 5.69L7.86 11.32C6.81 12.37 6.81 14.07 7.86 15.12C8.91 16.17 10.61 16.17 11.67 15.12L17.29 9.49'
 } as const
 
-const iconPath = computed(() => icons[props.name])
+const iconPath = computed(() => props.name === 'credit' && getCreditDisplaySettings().mode === 'usd' ? icons.dollar : icons[props.name])
 
 const sizeClass = computed(() => ({
   xs: 'h-3 w-3',

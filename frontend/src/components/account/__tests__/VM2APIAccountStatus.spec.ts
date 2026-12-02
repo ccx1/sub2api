@@ -45,6 +45,22 @@ describe('VM account synchronization status', () => {
     status.mockResolvedValue({ observed_state: 'ready', sync_status: 'ok' })
     reconcile.mockResolvedValue({ queued: true })
   })
+  it('shows CPS type and remote account UUID while keeping the stable binding ID private', async () => {
+    status.mockResolvedValue({ provider: 'cps', vm_id: 'stable-binding-id', remote_account_id: 'remote-account-uuid', observed_state: 'ready', sync_status: 'ok' })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="hosting-status-provider"]').text()).toBe('CPS（codex-proxy-rs）')
+    expect(wrapper.get('[data-testid="hosting-resource-id"]').text()).toBe('remote-account-uuid')
+    expect(wrapper.text()).not.toContain('stable-binding-id')
+    expect(wrapper.text()).toContain('外部托管状态')
+  })
+  it('translates the CPS confirmation state without describing its account as a VM', async () => {
+    status.mockResolvedValue({ provider: 'cps', sync_status: 'retrying', sync_error: { code: 'sync_pending', stage: 'inspect_vm', message: 'Awaiting confirmation', retryable: true } })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="vm-sync-reason"]').text()).toContain('检查 CPS 账号')
+    expect(wrapper.get('[data-testid="vm-error-code"]').text()).toContain('远端变更待确认')
+  })
 
   it.each([
     ['zh', '已就绪', '暂时受阻，等待重试', '检查 VM', '管理接口限流'],

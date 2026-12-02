@@ -1136,6 +1136,13 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 			logOpsStreamErrorValue(c, ops, status, marked)
 			return
 		}
+		if marked, ok := service.GetOpsStreamError(c); ok && marked.RequestScoped {
+			logOpsStreamError(c, ops, status)
+			if opsStreamErrorsAllRequestScoped(service.GetOpsStreamErrors(c)) {
+				logOpsRecoveredUpstream(c, ops, status)
+			}
+			return
+		}
 		body := w.capturedBytes()
 		parsed := parseOpsErrorResponse(body)
 		if errType, code := service.OpsLocalErrorType(c); errType != "" {
@@ -1290,8 +1297,14 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 				finalStatus := status
 				entry.UpstreamStatusCode = &finalStatus
 			}
+			if service.HasOpsUpstreamSSETerminal(c) {
+				entry.UpstreamErrorDetail = nil
+			}
 		}
 		suppressOpsUpstreamAttributionForClientRejection(entry)
+		if status := c.GetInt(service.OpsContextRejectionStatusKey); status > 0 {
+			entry.UpstreamStatusCode = &status
+		}
 
 		if apiKey != nil {
 			entry.APIKeyID = &apiKey.ID
@@ -1326,6 +1339,9 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *service.OpsService, finalStatu
 
 	entry := &service.OpsInsertErrorLogInput{StatusCode: finalStatus}
 	applyOpsUpstreamFieldsFromContext(c, entry)
+	if isOpsRequestSizeRejection(c) && len(entry.UpstreamErrors) == 0 {
+		return
+	}
 	if len(entry.UpstreamErrors) > 0 {
 		visibleEvents := make([]*service.OpsUpstreamErrorEvent, 0, len(entry.UpstreamErrors))
 		for _, event := range entry.UpstreamErrors {
@@ -1643,6 +1659,10 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 		entry.UpstreamErrors = nil
 	}
 	suppressOpsUpstreamAttributionForClientRejection(entry)
+	if streamErr.RequestScoped && streamErr.Code == "context_length_exceeded" && streamErr.UpstreamStatus > 0 {
+		status := streamErr.UpstreamStatus
+		entry.UpstreamStatusCode = &status
+	}
 
 	if apiKey != nil {
 		entry.APIKeyID = &apiKey.ID
@@ -1708,8 +1728,19 @@ func applyOpsStreamErrorSnapshot(entry *service.OpsInsertErrorLogInput, streamEr
 	}
 }
 
+func isOpsRequestSizeRejection(c *gin.Context) bool {
+	if marked, ok := service.GetOpsStreamError(c); ok && marked.RequestScoped && marked.IntendedStatus == http.StatusRequestEntityTooLarge {
+		return true
+	}
+	errType, _ := service.OpsLocalErrorType(c)
+	return service.IsOpsRequestScopedError(c) && errType == "request_too_large"
+}
+
 func shouldSkipFinalOpsFailure(c *gin.Context) bool {
 	if c == nil {
+		return false
+	}
+	if isOpsRequestSizeRejection(c) || service.HasOpsUpstreamSSETerminal(c) {
 		return false
 	}
 	if v, ok := c.Get(service.OpsSkipPassthroughKey); ok {
@@ -2320,8 +2351,9 @@ func classifyOpsErrorLog(c *gin.Context, errType, message, code string, status i
 	routingCapacityLimited := isOpsRoutingCapacityLimited(c)
 	clientBusinessLimited := service.HasOpsClientBusinessLimited(c)
 	localModelConfiguration := clientBusinessLimited && service.OpsClientBusinessLimitedReason(c) == service.OpsClientBusinessLimitedReasonLocalModelConfiguration
-	upstreamError := hasOpsUpstreamErrorContext(c)
-	accountAuthFailure := hasOpsAccountAuthFailure(c)
+	upstreamTerminal := service.HasOpsUpstreamSSETerminal(c)
+	upstreamError := upstreamTerminal || hasOpsUpstreamErrorContext(c)
+	accountAuthFailure := !upstreamTerminal && hasOpsAccountAuthFailure(c)
 	if localModelConfiguration {
 		// The requested model is outside this group's configured capabilities.
 		// This is a client rejection, not a platform or account failure.

@@ -14,6 +14,8 @@ type CodexRequestStrategyPolicy struct {
 	Scope               string `json:"scope"`
 	FailureMode         string `json:"failure_mode"`
 	ProbeTimeoutSeconds int    `json:"probe_timeout_seconds"`
+	// 仅在上游明确拒绝轮数时，以新的出站会话标识重试一次。
+	SessionTurnLimitRecoveryEnabled bool `json:"session_turn_limit_recovery_enabled"`
 	// RouteAffinityMode controls whether WS connections prefer or require the
 	// route fingerprint observed during the handshake.
 	RouteAffinityMode           string `json:"route_affinity_mode"`

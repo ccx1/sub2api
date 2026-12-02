@@ -768,6 +768,8 @@ func TestAPIContracts(t *testing.T) {
 					"smtp_from_email": "no-reply@example.com",
 					"smtp_from_name": "Sub2API",
 					"smtp_use_tls": true,
+						"email_provider": "smtp",
+						"resend_api_key_configured": false,
 					"turnstile_enabled": true,
 					"turnstile_site_key": "site-key",
 					"turnstile_secret_key_configured": true,
@@ -846,6 +848,7 @@ func TestAPIContracts(t *testing.T) {
 						"api_key_acl_trust_forwarded_ip": false,
 					"forwarded_client_ip_headers": [],
 					"contact_info": "support",
+					"credit_display": {"scope": "users", "mode": "usd", "name": "美元", "symbol": "$", "position": "prefix"},
 					"doc_url": "https://docs.example.com",
 					"auth_source_default_email_balance": 0,
 					"auth_source_default_email_concurrency": 5,
@@ -1069,6 +1072,15 @@ func TestAPIContracts(t *testing.T) {
 					"model_plaza_enabled": false,
 					"model_plaza_require_auth": false,
 					"model_plaza_description": "",
+					"model_plaza_usd_to_cny_rate": 7,
+					"model_plaza_currency": {
+						"wallet_currency": "USD",
+						"wallet_unit_value": 1,
+						"customer_currency": "USD",
+						"official_currency": "USD",
+						"official_platform_currencies": {},
+						"official_model_currencies": {}
+					},
 					"plugin_management_enabled": false,
 					"risk_control_enabled": false,
 					"cyber_policy_user_allowlist": "",
@@ -1181,6 +1193,8 @@ func TestAPIContracts(t *testing.T) {
 					"smtp_from_email": "",
 					"smtp_from_name": "",
 					"smtp_use_tls": false,
+						"email_provider": "smtp",
+						"resend_api_key_configured": false,
 					"turnstile_enabled": false,
 					"turnstile_site_key": "",
 					"turnstile_secret_key_configured": false,
@@ -1255,6 +1269,7 @@ func TestAPIContracts(t *testing.T) {
 					"api_key_acl_trust_forwarded_ip": false,
 					"forwarded_client_ip_headers": [],
 					"contact_info": "",
+					"credit_display": {"scope": "users", "mode": "usd", "name": "美元", "symbol": "$", "position": "prefix"},
 					"doc_url": "",
 					"home_content": "",
 					"hide_ccs_import_button": false,
@@ -1445,6 +1460,15 @@ func TestAPIContracts(t *testing.T) {
 					"model_plaza_enabled": false,
 					"model_plaza_require_auth": false,
 					"model_plaza_description": "",
+					"model_plaza_usd_to_cny_rate": 7,
+					"model_plaza_currency": {
+						"wallet_currency": "USD",
+						"wallet_unit_value": 1,
+						"customer_currency": "USD",
+						"official_currency": "USD",
+						"official_platform_currencies": {},
+						"official_model_currencies": {}
+					},
 					"plugin_management_enabled": false,
 					"risk_control_enabled": false,
 					"cyber_policy_user_allowlist": "",
@@ -1662,7 +1686,7 @@ func newContractDeps(t *testing.T) *contractDeps {
 	adminService := service.NewAdminService(nil, userRepo, groupRepo, &accountRepo, proxyRepo, apiKeyRepo, redeemRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	authHandler := handler.NewAuthHandler(cfg, nil, userService, settingService, nil, redeemService, nil, nil)
 	apiKeyHandler := handler.NewAPIKeyHandler(apiKeyService)
-	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, nil, nil)
+	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, nil, nil, nil)
 	adminSettingHandler := adminhandler.NewSettingHandler(settingService, nil, nil, nil, nil, nil, nil)
 	adminAccountHandler := adminhandler.NewAccountHandler(adminService, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	adminGroupHandler := adminhandler.NewGroupHandler(adminService, nil, nil)

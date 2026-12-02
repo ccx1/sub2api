@@ -74,8 +74,6 @@ type Account struct {
 	randomProxyDirectResolved bool
 	// 调度仅延迟本次 Astra 目标出口解析；不会进入持久化字段或调度缓存。
 	astraBorrowingRequired bool
-	// 裸 Responses 的压缩信号不会让 CPS 改走 /compact，仅随请求快照传递。
-	openaiCPSRawResponses bool
 	// 临时故障切换的原配置只存在于请求快照，持久化时不能写回备用出口。
 	fixedProxyOrigin *Proxy
 	AccountGroups    []AccountGroup
@@ -2239,7 +2237,7 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if capability == OpenAIEndpointCapabilityVideos {
 		configured, _ := a.openAIEndpointCapabilitySet()
 		return configured["videos"] && (a.Platform == PlatformOpenAI || a.Platform == PlatformQwen) && a.Type == AccountTypeAPIKey &&
-			!a.IsShadow() && !a.IsVM2APIExecution() && !a.IsOpenAICPSModeEnabled() && strings.TrimSpace(a.GetCredential("base_url")) != ""
+			!a.IsShadow() && !a.IsVM2APIExecution() && strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == OpenAIEndpointCapabilitySeedance {
 		configured, _ := a.openAIEndpointCapabilitySet()
@@ -2539,32 +2537,6 @@ func (a *Account) IsOpenAIPassthroughEnabled() bool {
 		return enabled
 	}
 	return false
-}
-
-// IsOpenAICPSModeEnabled reports whether this OpenAI OAuth-like account uses
-// the direct CPS-compatible upstream request mode.
-func (a *Account) IsOpenAICPSModeEnabled() bool {
-	if a.IsSIWCEnabled() {
-		return false
-	}
-	if a.IsVM2APIExecution() {
-		return false
-	}
-	if a == nil || !openAICPSAccountEligible(a) || a.Extra == nil {
-		return false
-	}
-	enabled, _ := a.Extra[OpenAICPSEnabledExtraKey].(bool)
-	return enabled
-}
-
-// IsOpenAICPSCodexTicketEnabled reports whether CPS-mode requests may borrow
-// and inject Codex tickets. The default is disabled for compatibility.
-func (a *Account) IsOpenAICPSCodexTicketEnabled() bool {
-	if a == nil || !a.IsOpenAICPSModeEnabled() || a.Extra == nil {
-		return false
-	}
-	enabled, _ := a.Extra[OpenAICPSTicketEnabledExtraKey].(bool)
-	return enabled
 }
 
 const excelBPSExtraKey = "openai_excel_bps"

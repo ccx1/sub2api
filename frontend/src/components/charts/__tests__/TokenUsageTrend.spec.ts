@@ -1,11 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { Line } from 'vue-chartjs'
+import { creditUnitLabel, setCreditDisplayAudience, setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 import TokenUsageTrend from '../TokenUsageTrend.vue'
 
 const messages: Record<string, string> = {
   'admin.dashboard.tokenUsageTrend': 'Token Usage Trend',
   'admin.dashboard.noDataAvailable': 'No data available',
+  'dashboard.actual': '实际扣费',
+  'dashboard.standard': '标准价（USD）',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -13,7 +18,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string) => key === 'dashboard.standard' ? `标准价（${creditUnitLabel()}）` : messages[key] ?? key,
     }),
   }
 })
@@ -26,6 +31,24 @@ vi.mock('vue-chartjs', () => ({
 }))
 
 describe('TokenUsageTrend', () => {
+  afterEach(() => { setCreditDisplaySettings(); setCreditDisplayAudience('user') })
+
+  it('updates actual and standard charge units together in the tooltip', async () => {
+    setCreditDisplayAudience('user')
+    setCreditDisplaySettings({ mode: 'diamond' })
+    const wrapper = mount(TokenUsageTrend, {
+      props: { trendData: [{ date: '2026-05-08', requests: 1, input_tokens: 100, output_tokens: 10,
+        cache_creation_tokens: 0, cache_read_tokens: 0, cost: 2, actual_cost: 0.25 }] },
+    })
+    const footer = () => wrapper.findComponent(Line).props('options').plugins.tooltip.callbacks.footer([{ dataIndex: 0 }])
+    expect(footer()).toBe('实际扣费: 💎0.250 | 标准价（Diamonds）: 💎2.00')
+    setCreditDisplaySettings({ mode: 'custom', name: 'Stars', symbol: '★', position: 'suffix' })
+    await nextTick()
+    expect(footer()).toBe('实际扣费: 0.250 ★ | 标准价（Stars）: 2.00 ★')
+    expect(wrapper.findComponent(Line).props('data').datasets[0].data).toEqual([100])
+    wrapper.unmount()
+  })
+
   it('calculates cache hit rate against all prompt tokens', () => {
     const wrapper = mount(TokenUsageTrend, {
       props: {

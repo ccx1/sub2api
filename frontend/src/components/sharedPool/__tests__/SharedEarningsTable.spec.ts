@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SharedEarningsTable from '../SharedEarningsTable.vue'
+import { setCreditDisplaySettings } from '@/utils/creditDisplay'
+afterEach(() => setCreditDisplaySettings())
 
 const { userEarnings, adminEarnings, adminUserEarnings, transferUserEarnings, showSuccess, showError } = vi.hoisted(() => ({
   userEarnings: vi.fn(), adminEarnings: vi.fn(), adminUserEarnings: vi.fn(), transferUserEarnings: vi.fn(), showSuccess: vi.fn(), showError: vi.fn(),
@@ -37,9 +39,22 @@ describe('shared earnings rate snapshots', () => {
     const rows = wrapper.findAll('tbody tr')
     expect(rows[0].get('[data-test="settlement-amount"]').text()).toContain('$5.000000')
     expect(rows[0].text()).toContain('$10.000000 × 0.5')
-    expect(rows[0].text()).toContain('$-3.000000')
-    expect(rows[0].text()).toContain('$-1.950000')
+    expect(rows[0].text()).toContain('-$3.000000')
+    expect(rows[0].text()).toContain('-$1.950000')
     expect(rows[1].get('[data-test="settlement-amount"]').text()).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('retains negative margin and six decimal places for a custom suffix unit', async () => {
+    setCreditDisplaySettings({ mode: 'custom', name: '宝石', symbol: '宝石', position: 'suffix' })
+    userEarnings.mockResolvedValue({ total: 1, items: [
+      { ...page.items[0], base_amount: 10, settlement_multiplier: .5, settlement_amount: 5, spread_amount: -3, platform_amount: -1.95 },
+    ] })
+    const wrapper = mount(SharedEarningsTable, { global: { stubs: { Pagination: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('-3.000000 宝石')
+    expect(wrapper.text()).toContain('-1.950000 宝石')
+    expect(wrapper.text()).toContain('10.000000 宝石 × 0.5')
     wrapper.unmount()
   })
 

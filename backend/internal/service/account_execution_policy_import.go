@@ -22,7 +22,7 @@ func applyAccountImportExecutionDefaults(input *CreateAccountInput, settings *Ac
 		return nil
 	}
 	if localExplicit {
-		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 托管不能同时开启本地打票、借票、CPS、Excel / BPS 或 Prism")
+		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 托管不能同时开启本地打票、借票、Excel / BPS 或 Prism")
 	}
 	if _, exists := input.Extra[VM2APIConnectionIDExtraKey]; !exists && settings.VM2APIConnectionID != "" {
 		input.Extra[VM2APIConnectionIDExtraKey] = settings.VM2APIConnectionID

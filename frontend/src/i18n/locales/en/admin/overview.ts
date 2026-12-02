@@ -53,7 +53,7 @@ export default {
       accountCost: 'Cost',
       noDataAvailable: 'No data available',
       recentUsage: 'Recent Usage',
-      actualSpending: 'Actual spending ($)',
+      actualSpending: "Actual spending (@:{'creditDisplay.unit'})",
       viewModelDistribution: 'Model Distribution',
       viewSpendingRanking: 'User Spending Ranking',
       spendingRankingTitle: 'User Spending Ranking',
@@ -472,7 +472,7 @@ export default {
         changeUser: 'Change user',
         availableQuota: 'Available quota',
         frozenHint: 'Rebates still in the freeze period are not included in the available quota',
-        amount: 'Withdrawal amount (USD)',
+        amount: "Withdrawal amount (@:{'creditDisplay.unit'})",
         amountHint: 'Enter the amount already paid to this user outside the site',
         fillAll: 'All',
         warning: 'Recording deducts this amount from the user\'s available affiliate quota and cannot be undone. Make sure the off-site payment is complete.',
@@ -709,14 +709,14 @@ export default {
       depositAmount: 'Deposit Amount',
       withdrawAmount: 'Withdraw Amount',
       withdrawAll: 'All',
-      currentBalance: 'Current Balance',
+      currentBalance: "@:{'creditDisplay.currentBalanceLabel'}",
       depositNotesPlaceholder:
         'e.g., New user registration bonus, promotional credit, compensation, etc.',
       withdrawNotesPlaceholder:
         'e.g., Service issue refund, incorrect charge reversal, account closure refund, etc.',
       notesOptional: 'Notes are optional but helpful for record keeping',
       amountHint: 'Please enter a positive amount',
-      newBalance: 'New Balance',
+      newBalance: "@:{'creditDisplay.afterBalanceLabel'}",
       depositing: 'Depositing...',
       withdrawing: 'Withdrawing...',
       confirmDeposit: 'Confirm Deposit',
@@ -833,12 +833,12 @@ export default {
       platformQuota: {
         menuItem: 'Platform Quotas',
         title: 'Platform Quotas',
-        subtitle: 'Configure daily / weekly / monthly USD usage limits for each upstream platform for user {email}',
+        subtitle: "Configure daily / weekly / monthly @:{'creditDisplay.unit'} usage limits for each upstream platform for user {email}",
         columns: {
           platform: 'Platform',
-          daily: 'Daily (USD)',
-          weekly: 'Weekly (USD)',
-          monthly: 'Monthly (USD, 30-day rolling)',
+          daily: "Daily (@:{'creditDisplay.unit'})",
+          weekly: "Weekly (@:{'creditDisplay.unit'})",
+          monthly: "Monthly (@:{'creditDisplay.unit'}, 30-day rolling)",
           usage: 'Current Usage',
         },
         placeholder: 'unlimited',
@@ -871,14 +871,14 @@ export default {
     // Groups
     groups: {
       antiDistillation: {
-        title: 'OpenAI anti-distillation protection (zero-cache rule)',
-        enable: 'Enable protection for this OpenAI group',
-        rule: 'Across a customer’s API keys and protected OpenAI groups, pause new requests to protected groups when at least 18 of the latest 20 fully completed text requests with explicit cache statistics report zero cache reads. An email notification is sent asynchronously to the customer’s account email. Unknown cache statistics are excluded.',
+        title: 'Anti-distillation protection (non-streaming zero-cache rule)',
+        enable: 'Protect non-streaming requests in this group',
+        rule: 'Across a customer’s API keys, pause new non-streaming requests for the same group and model when at least 18 of its latest 20 fully completed non-streaming text requests with explicit cache statistics report zero cache reads. Email notification is asynchronous. Streaming requests and unknown cache statistics are excluded.',
         signalHint: 'Zero cache is a protection signal, not a finding of distillation. Normal new conversations and uncached workloads can also trigger it.',
         pauseMinutes: 'Pause duration (minutes)',
         minutesHint: 'Set an integer from 1 to 1440; default: 5 minutes. The triggering group determines the duration. An active pause is never extended.',
         invalidMinutes: 'Enter an integer between 1 and 1440.',
-        scopeHint: 'Only new requests to protected groups are affected; existing streams finish normally. Unprotected groups remain available. Requests are not automatically moved to a more expensive group.',
+        scopeHint: 'Streaming requests remain exempt, including during a pause. Other customers, groups and models are unaffected. A downstream relay is treated as one customer; its end users are not identified. Requests are not moved to a more expensive group.',
         saveHint: 'Save this setting separately; it takes effect within 10 seconds. The group save button below is not required. Disabling protection releases this group once the setting takes effect.',
         createHint: 'Disabled by default. Create the group first, then edit it to configure and save protection separately.',
         save: 'Save protection settings',
@@ -1150,9 +1150,9 @@ export default {
         typeNotEditable: 'Billing type cannot be changed after group creation.',
         standard: 'Standard (Balance)',
         subscription: 'Subscription (Quota)',
-        dailyLimit: 'Daily Limit (USD)',
-        weeklyLimit: 'Weekly Limit (USD)',
-        monthlyLimit: 'Monthly Limit (USD)',
+        dailyLimit: "Daily Limit (@:{'creditDisplay.unit'})",
+        weeklyLimit: "Weekly Limit (@:{'creditDisplay.unit'})",
+        monthlyLimit: "Monthly Limit (@:{'creditDisplay.unit'})",
         defaultValidityDays: 'Default Validity (Days)',
         validityHint: 'Number of days the subscription is valid when assigned to a user',
         noLimit: 'No limit'
@@ -1177,7 +1177,7 @@ export default {
       videoPricing: {
         title: 'Video Generation Pricing',
         description:
-          'Configure Grok video generation prices in USD per second of output video. Leave empty to use the default per-second rates (grok-imagine-video: $0.05/s 480p, $0.07/s 720p; video-1.5: $0.08/s 480p, $0.14/s 720p, $0.25/s 1080p).',
+          "Configure Grok video generation prices in @:{'creditDisplay.unit'} per second of output video. Leave empty to use the default per-second rates (grok-imagine-video: 0.05 @:{'creditDisplay.unit'}/s 480p, 0.07 @:{'creditDisplay.unit'}/s 720p; video-1.5: 0.08 @:{'creditDisplay.unit'}/s 480p, 0.14 @:{'creditDisplay.unit'}/s 720p, 0.25 @:{'creditDisplay.unit'}/s 1080p).",
         modelOverridesTitle: 'Per-model video price overrides',
         modelOverridesDescription: 'Each populated cell overrides the flat resolution price for that model family. Preview and legacy aliases for video-1.5 use the same family; empty cells fall back to the flat resolution price.',
         independentMultiplier: 'Use independent video multiplier',
@@ -1189,8 +1189,8 @@ export default {
       },
       explicitPricing: {
         title: 'Grok Search & Voice Pricing',
-        description: 'Optional per-group prices for web_search (per 1k calls) and Voice realtime / TTS / STT (USD). Leave empty if unused.',
-        searchPricePer1k: 'Search price per 1k calls (USD)',
+        description: "Optional per-group prices for web_search (per 1k calls) and Voice realtime / TTS / STT (@:{'creditDisplay.unit'}). Leave empty if unused.",
+        searchPricePer1k: "Search price per 1k calls (@:{'creditDisplay.unit'})",
         pricePlaceholder: 'optional'
       },
       modelPricing: {
@@ -1202,17 +1202,17 @@ export default {
       },
       voicePricing: {
         title: 'Grok Voice Pricing',
-        description: 'Optional per-group prices for Voice realtime / TTS / STT (USD). Leave empty to leave unpriced.',
-        audioRealtimePerMin: 'Realtime price per minute (USD)',
-        audioTtsPerMillionChars: 'TTS price per million chars (USD)',
-        audioSttPerHour: 'STT price per hour (USD)',
+        description: "Optional per-group prices for Voice realtime / TTS / STT (@:{'creditDisplay.unit'}). Leave empty to leave unpriced.",
+        audioRealtimePerMin: "Realtime price per minute (@:{'creditDisplay.unit'})",
+        audioTtsPerMillionChars: "TTS price per million chars (@:{'creditDisplay.unit'})",
+        audioSttPerHour: "STT price per hour (@:{'creditDisplay.unit'})",
         pricePlaceholder: 'optional'
       },
       webSearchPricing: {
         title: 'Codex Web Search Pricing',
-        pricePerCall: 'Price per search call (USD)',
+        pricePerCall: "Price per search call (@:{'creditDisplay.unit'})",
         pricePerCallHint:
-          'Leave empty to use the default $0.01 per call (official pricing: $10 per 1,000 calls); 0 means free. The group rate multiplier is applied on top.',
+          "Leave empty to use the default 0.01 @:{'creditDisplay.unit'} per call (official pricing: $10 per 1,000 calls); 0 means free. The group rate multiplier is applied on top.",
         finalPricePreview: 'Per-call price after current multiplier: {price}'
       },
       peakRate: {

@@ -91,47 +91,30 @@ function getLocaleMessage(locale: 'en' | 'zh', key: string): string {
 }
 
 describe('admin account ImportDataModal', () => {
+  it('drops retired mode fields from file imports while keeping unrelated account settings', async () => {
+    const account = { ...accountPayload, extra: { openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_profile: {}, custom: 'keep' } }
+    const payload = { ...dataPayload, accounts: [account] }
+    const wrapper = mountModal()
+    const input = wrapper.get('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [new File([JSON.stringify(payload)], 'legacy-account.json', { type: 'application/json' })] })
+    await input.trigger('change')
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(importData).toHaveBeenCalledOnce())
+    expect(importData).toHaveBeenCalledWith({ data: { ...payload, accounts: [{ ...account, extra: { custom: 'keep' } }] }, skip_default_group_bind: true, use_import_defaults: true })
+    wrapper.unmount()
+  })
   it('applies batch VM only to accounts without their own execution mode', async () => {
     const wrapper = mountModal()
     const accounts = [accountPayload, { ...accountPayload, name: 'local', extra: { execution_mode: 'local', openai_cps_enabled: true } }]
     wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
     await wrapper.get('textarea').setValue(JSON.stringify(accounts)); await wrapper.get('form').trigger('submit'); await flushPromises()
     expect(batchCreate.mock.lastCall?.[0][0].extra).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
-    expect(batchCreate.mock.lastCall?.[0][1]).toEqual(accounts[1])
-    wrapper.unmount()
-  })
-  it.each(['array', 'accounts', 'bundle'])('preserves missing CPS fields and explicit off/default identities in %s imports', async format => {
-    batchCreate.mockResolvedValue({ success: 3, failed: 0, results: [{ success: true, id: 71 }, { success: true, id: 72 }, { success: true, id: 73 }] })
-    const accounts = [
-      accountPayload,
-      { ...accountPayload, name: 'explicit-off', extra: { openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_cps_tls_strategy: 'inherit' } },
-      { ...accountPayload, name: 'explicit-default', extra: { openai_cps_enabled: true, openai_cps_profile: { client: 'desktop', platform: 'macos', versionMode: 'latest' } } }
-    ]
-    const payload = format === 'array' ? accounts : format === 'accounts' ? { accounts } : { ...dataPayload, accounts }
-    const wrapper = mountModal()
-    await wrapper.get('textarea').setValue(JSON.stringify(payload))
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-    if (format === 'bundle') expect(importData).toHaveBeenCalledWith({ data: payload, skip_default_group_bind: true, use_import_defaults: true })
-    else expect(batchCreate).toHaveBeenCalledWith(accounts, { use_import_defaults: true })
+    expect(batchCreate.mock.lastCall?.[0][1]).toEqual({ ...accounts[1], extra: { execution_mode: 'local' } })
     wrapper.unmount()
   })
 
-  it('preserves CPS profile, borrowing and TLS fields in a file import payload', async () => {
-    const account = { ...accountPayload, extra: {
-      openai_cps_enabled: true, openai_cps_ticket_enabled: false, openai_cps_tls_strategy: 'compat',
-      openai_cps_profile: { client: 'cli', platform: 'linux', versionMode: 'latest', versionLag: 2 }
-    } }
-    const payload = { ...dataPayload, accounts: [account] }
-    const wrapper = mountModal()
-    const input = wrapper.get('input[type="file"]')
-    Object.defineProperty(input.element, 'files', { value: [new File([JSON.stringify(payload)], 'cps.json', { type: 'application/json' })] })
-    await input.trigger('change')
-    await wrapper.get('form').trigger('submit')
-    await vi.waitFor(() => expect(importData).toHaveBeenCalledOnce())
-    expect(importData).toHaveBeenCalledWith({ data: payload, skip_default_group_bind: true, use_import_defaults: true })
-    wrapper.unmount()
-  })
+
+
 
   it.each([false, true])('preserves explicit Prism fields over enabled import defaults: %s', async enabled => {
     batchCreate.mockResolvedValue({ success: 1, failed: 0, results: [{ success: true, id: 71 }] })

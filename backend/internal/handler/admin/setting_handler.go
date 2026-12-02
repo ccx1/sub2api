@@ -191,6 +191,8 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		SMTPFrom:                                               settings.SMTPFrom,
 		SMTPFromName:                                           settings.SMTPFromName,
 		SMTPUseTLS:                                             settings.SMTPUseTLS,
+		EmailProvider:                                          settings.EmailProvider,
+		ResendAPIKeyConfigured:                                 settings.ResendAPIKeyConfigured,
 		TurnstileEnabled:                                       settings.TurnstileEnabled,
 		TurnstileSiteKey:                                       settings.TurnstileSiteKey,
 		TurnstileSecretKeyConfigured:                           settings.TurnstileSecretKeyConfigured,
@@ -447,6 +449,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ModelPlazaDescription:   settings.ModelPlazaDescription,
 		ModelPlazaUSDToCNYRate:  settings.ModelPlazaUSDToCNYRate,
 		ModelPlazaCurrency:      settings.ModelPlazaCurrency,
+		CreditDisplay:           settings.CreditDisplay,
 
 		AffiliateEnabled: settings.AffiliateEnabled,
 

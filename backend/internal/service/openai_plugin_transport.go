@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 )
@@ -36,34 +35,26 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		request = request.WithContext(WithRegionalEgressBypassForAccount(request.Context(), account))
 	}
 	ctx := request.Context()
-	release := func() {}
-	if !openAICPSBypassed(ctx) || account.IsOpenAICPSCodexTicketEnabled() {
-		var err error
-		ctx, release, err = s.beginCodexTicketBusinessHold(ctx, account)
-		if err != nil {
-			return nil, err
-		}
+	ctx, release, err := s.beginCodexTicketBusinessHold(ctx, account)
+	if err != nil {
+		return nil, err
 	}
 	request = request.WithContext(ctx)
 	defer func() { attachCodexTicketBusinessHold(response, err, release) }()
-	if !openAICPSBypassed(request.Context()) {
-		if err := s.applyOpenAIRequestTimezone(request, account); err != nil {
-			return nil, err
-		}
+	if err := s.applyOpenAIRequestTimezone(request, account); err != nil {
+		return nil, err
 	}
 	scope := codexRequestStrategyConnectionScope(request.Context())
 	if scope == "" {
 		scope = CodexRequestStrategyScopeDedicated
 	}
-	if policy, enabled := s.codexRequestStrategyPolicyForScope(request.Context(), scope); enabled && !openAICPSBypassed(request.Context()) {
+	if policy, enabled := s.codexRequestStrategyPolicyForScope(request.Context(), scope); enabled {
 		if err := ApplyCodexRequestHeaderPolicy(request.Header, policy, account); err != nil {
 			return nil, err
 		}
 	}
-	if !openAICPSBypassed(request.Context()) || account.IsOpenAICPSCodexTicketEnabled() {
-		if err := s.validateOpenAICodexTicketSend(request, account); err != nil {
-			return nil, err
-		}
+	if err := s.validateOpenAICodexTicketSend(request, account); err != nil {
+		return nil, err
 	}
 	if nextProxy, applied, err := s.applyStoredAstraBusinessRequest(request, account); err != nil {
 		return nil, err
@@ -185,12 +176,6 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 	account *Account,
 	useTLSFallback bool,
 ) (response *http.Response, err error) {
-	if account.IsOpenAICPSModeEnabled() && openAICPSBypassed(request.Context()) {
-		if s.openaiGatewayService == nil {
-			return nil, errors.New("CPS gateway service is unavailable")
-		}
-		return s.openaiGatewayService.sendOpenAICPS(request, account)
-	}
 	request, release, managed, err := s.prepareOpenAIAccountTestTicket(request, account)
 	if err != nil {
 		return nil, err

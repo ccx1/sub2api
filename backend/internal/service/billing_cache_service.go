@@ -84,6 +84,7 @@ const (
 
 // cacheWriteTask 缓存写入任务
 type cacheWriteTask struct {
+	generation       string
 	kind             cacheWriteKind
 	userID           int64
 	groupID          int64
@@ -222,9 +223,9 @@ func (s *BillingCacheService) cacheWriteWorker(ch <-chan cacheWriteTask) {
 		ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 		switch task.kind {
 		case cacheWriteSetBalance:
-			s.setBalanceCache(ctx, task.userID, task.balance)
+			s.writeFencedBalance(ctx, task.userID, task.balance, task.generation)
 		case cacheWriteSetSubscription:
-			s.setSubscriptionCache(ctx, task.userID, task.groupID, task.subscriptionData)
+			s.writeFencedSubscription(ctx, task)
 		case cacheWriteUpdateSubscriptionUsage:
 			if s.cache != nil {
 				if err := s.cache.UpdateSubscriptionUsage(ctx, task.userID, task.groupID, task.amount); err != nil {
@@ -327,6 +328,7 @@ func (s *BillingCacheService) GetUserBalance(ctx context.Context, userID int64) 
 	value, err, _ := s.balanceLoadSF.Do(strconv.FormatInt(userID, 10), func() (any, error) {
 		loadCtx, cancel := context.WithTimeout(context.Background(), balanceLoadTimeout)
 		defer cancel()
+		generation := s.cacheGeneration(loadCtx, BillingCacheBalanceGeneration, userID, 0)
 
 		balance, err := s.getUserBalanceFromDB(loadCtx, userID)
 		if err != nil {
@@ -335,9 +337,10 @@ func (s *BillingCacheService) GetUserBalance(ctx context.Context, userID int64) 
 
 		// 异步建立缓存
 		_ = s.enqueueCacheWrite(cacheWriteTask{
-			kind:    cacheWriteSetBalance,
-			userID:  userID,
-			balance: balance,
+			generation: generation,
+			kind:       cacheWriteSetBalance,
+			userID:     userID,
+			balance:    balance,
 		})
 		return balance, nil
 	})
@@ -427,6 +430,7 @@ func (s *BillingCacheService) GetSubscriptionStatus(ctx context.Context, userID,
 	}
 
 	// 缓存未命中，从数据库读取
+	generation := s.cacheGeneration(ctx, BillingCacheSubscriptionGeneration, userID, groupID)
 	data, err := s.getSubscriptionFromDB(ctx, userID, groupID)
 	if err != nil {
 		return nil, err
@@ -434,6 +438,7 @@ func (s *BillingCacheService) GetSubscriptionStatus(ctx context.Context, userID,
 
 	// 异步建立缓存
 	_ = s.enqueueCacheWrite(cacheWriteTask{
+		generation:       generation,
 		kind:             cacheWriteSetSubscription,
 		userID:           userID,
 		groupID:          groupID,
@@ -600,6 +605,7 @@ func (s *BillingCacheService) checkAPIKeyRateLimitsWithPending(ctx context.Conte
 		if s.apiKeyRateLimitLoader == nil {
 			return nil
 		}
+		generation := s.cacheGeneration(ctx, BillingCacheRateLimitGeneration, apiKey.ID, 0)
 		dbData, dbErr := s.apiKeyRateLimitLoader.GetRateLimitData(ctx, apiKey.ID)
 		if dbErr != nil {
 			return nil // Don't block requests on DB errors
@@ -619,7 +625,7 @@ func (s *BillingCacheService) checkAPIKeyRateLimitsWithPending(ctx context.Conte
 		if dbData.Window7dStart != nil {
 			cacheEntry.Window7d = dbData.Window7dStart.Unix()
 		}
-		_ = s.cache.SetAPIKeyRateLimit(ctx, apiKey.ID, cacheEntry)
+		s.writeFencedRateLimit(ctx, apiKey.ID, cacheEntry, generation)
 		cacheData = cacheEntry
 	}
 

@@ -170,7 +170,7 @@ func (c *billingCache) DeductUserBalance(ctx context.Context, userID int64, amou
 
 func (c *billingCache) InvalidateUserBalance(ctx context.Context, userID int64) error {
 	key := billingBalanceKey(userID)
-	return c.rdb.Del(ctx, key).Err()
+	return c.invalidateGeneration(ctx, key)
 }
 
 func (c *billingCache) GetSubscriptionCache(ctx context.Context, userID, groupID int64) (*service.SubscriptionCacheData, error) {
@@ -254,7 +254,7 @@ func (c *billingCache) UpdateSubscriptionUsage(ctx context.Context, userID, grou
 
 func (c *billingCache) InvalidateSubscriptionCache(ctx context.Context, userID, groupID int64) error {
 	key := billingSubKey(userID, groupID)
-	return c.rdb.Del(ctx, key).Err()
+	return c.invalidateGeneration(ctx, key)
 }
 
 func (c *billingCache) PublishSubscriptionCacheInvalidation(ctx context.Context, cacheKey string) error {
@@ -367,7 +367,7 @@ func (c *billingCache) UpdateAPIKeyRateLimitUsage(ctx context.Context, keyID int
 
 func (c *billingCache) InvalidateAPIKeyRateLimit(ctx context.Context, keyID int64) error {
 	key := billingRateLimitKey(keyID)
-	return c.rdb.Del(ctx, key).Err()
+	return c.invalidateGeneration(ctx, key)
 }
 
 // ============================================

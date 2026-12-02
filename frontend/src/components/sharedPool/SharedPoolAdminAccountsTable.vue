@@ -55,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
@@ -67,7 +68,7 @@ defineProps<{ accounts: SharedAccount[]; loading?: boolean; searching?: boolean 
 const emit = defineEmits<{ allocate: [account: SharedAccount]; identity: [account: SharedAccount]; revoke: [account: SharedAccount] }>()
 const { t, te } = useI18n()
 const groupPreviewLimit = 3
-const money = (amount: number) => `$${Number(amount || 0).toFixed(4)}`
+const money = (amount: number) => formatCreditValue(Number(amount || 0).toFixed(4))
 function visibleGroups(account: SharedAccount) { return account.groups?.slice(0, groupPreviewLimit) || [] }
 function hiddenGroupCount(account: SharedAccount) { return Math.max(0, (account.groups?.length || 0) - groupPreviewLimit) }
 function allGroupNames(account: SharedAccount) { return (account.groups || []).map(group => group.name).join('\n') }

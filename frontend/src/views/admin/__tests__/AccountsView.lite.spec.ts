@@ -100,7 +100,6 @@ const DataTableStub = defineComponent({
         <slot name="cell-proxy" :row="row" />
         <slot name="cell-codex_ticket" :row="row" />
         <slot name="cell-usage" :row="row" />
-        <slot name="cell-openai_cps" :row="row" />
         <slot name="cell-capacity" :row="row" />
         <slot name="cell-upstream_billing_rate" :row="row" />
         <slot name="cell-actions" :row="row" />
@@ -115,7 +114,7 @@ const AccountGroupsCellStub = defineComponent({
 })
 
 const EditAccountModalStub = defineComponent({
-  props: { show: Boolean, account: { type: Object, default: null } },
+  props: { show: Boolean, account: { type: Object, default: null }, proxies: Array },
   template: '<div data-test="edit-account">{{ show ? account?.name : "" }}</div>'
 })
 
@@ -130,8 +129,8 @@ const AccountStatsModalStub = defineComponent({
 })
 
 const AccountTableActionsStub = defineComponent({
-  emits: ['refresh'],
-  template: '<div><button data-test="manual-refresh" @click="$emit(\'refresh\')">Refresh</button><slot name="after" /></div>'
+  emits: ['refresh', 'create'],
+  template: '<div><button data-test="manual-refresh" @click="$emit(\'refresh\')">Refresh</button><button data-test="open-create" @click="$emit(\'create\')">Create</button><slot name="after" /></div>'
 })
 
 function mountView(stubActionMenu = true, realUsageCell = false) {
@@ -219,11 +218,112 @@ function useFixedTicketProxyAccount() {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(complete => { resolve = complete })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((complete, fail) => { resolve = complete; reject = fail })
+  return { promise, resolve, reject }
 }
 
 describe('admin AccountsView lite account list', () => {
+  it('hides retired mode switches even for accounts carrying legacy settings', async () => {
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, extra: { openai_cps_enabled: true } }], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="account-cps-mode"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="account-cps-ticket"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('keeps the last usage on failures or missing rows and distinguishes a confirmed zero', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, type: 'apikey' }], total: 1, page: 1, page_size: 20, pages: 1 })
+    const stats = { requests: 7, tokens: 1200, cost: 2, standard_cost: 2, user_cost: 1, updated_at: '2026-11-30T00:00:00Z' }
+    getBatchTodayStats.mockResolvedValueOnce({ stats: { '42': stats } }).mockRejectedValueOnce(new Error('fixture timeout')).mockResolvedValueOnce({ stats: {} })
+    const wrapper = mountView(true, true); await flushPromises()
+    const cell = () => wrapper.findComponent(AccountUsageCell)
+    expect(cell().text()).toContain('1.2K')
+    cell().vm.$emit('retry-stats'); await flushPromises()
+    expect(cell().text()).toContain('1.2K')
+    expect(cell().text()).toContain('admin.accounts.statsRead.stale')
+    cell().vm.$emit('retry-stats'); await flushPromises()
+    expect(cell().text()).toContain('1.2K')
+    expect(cell().text()).toContain('admin.accounts.statsRead.missing')
+    getBatchTodayStats.mockResolvedValue({ stats: { '42': { ...stats, requests: 0, tokens: 0, cost: 0, user_cost: 0 } } })
+    cell().vm.$emit('retry-stats'); await flushPromises()
+    expect(cell().text()).not.toContain('1.2K')
+    expect(cell().find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('refreshes saved statistics and declarations independently with automatic list refresh off', async () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const wrapper = mountView(); await flushPromises()
+    const before = getBatchTodayStats.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30_000); await flushPromises()
+    expect(getBatchTodayStats.mock.calls.length).toBeGreaterThan(before)
+    expect(getUpstreamBillingRatesWithEtag).toHaveBeenCalled()
+    expect(listWithEtag).not.toHaveBeenCalled()
+    hidden.mockReturnValue(true)
+    const paused = getBatchTodayStats.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30_000); await flushPromises()
+    expect(getBatchTodayStats).toHaveBeenCalledTimes(paused)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange')); await flushPromises()
+    expect(getBatchTodayStats.mock.calls.length).toBeGreaterThan(paused)
+    wrapper.unmount()
+  })
+
+  it('cancels a previous statistics read when the visible account membership changes', async () => {
+    const first = deferred<{ stats: Record<string, unknown> }>()
+    getBatchTodayStats.mockReturnValueOnce(first.promise).mockResolvedValue({ stats: {} })
+    const wrapper = mountView(); await flushPromises()
+    const signal = getBatchTodayStats.mock.calls[0][1].signal as AbortSignal
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, id: 43 }], total: 1, page: 1, page_size: 20, pages: 1 })
+    await wrapper.get('[data-test="manual-refresh"]').trigger('click'); await flushPromises()
+    expect(signal.aborted).toBe(true)
+    first.resolve({ stats: { '42': { requests: 999 } } }); await flushPromises()
+    expect(wrapper.findComponent(AccountUsageCell).props('todayStats')).toBeNull()
+    wrapper.unmount()
+  })
+  it('does not let a late proxy failure overwrite a newer successful catalog state', async () => {
+    useFixedTicketProxyAccount()
+    const older = deferred<typeof ticketProxy[]>()
+    getAllProxies.mockReturnValueOnce(older.promise).mockResolvedValueOnce([])
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountView(); await flushPromises()
+    await wrapper.get('[data-test="open-create"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="account-ticket-proxy"]').text()).toContain('admin.accounts.codexTicketProxy.listUnavailable')
+    older.reject(new Error('late error')); await flushPromises()
+    expect(wrapper.get('[data-testid="account-ticket-proxy"]').text()).toContain('admin.accounts.codexTicketProxy.listUnavailable')
+    expect(wrapper.get('[data-testid="account-ticket-proxy"]').text()).not.toContain('admin.proxies.failedToLoad')
+    wrapper.unmount()
+  })
+  it('refreshes proxy counts on opening and partial creation while retaining the last success on failure', async () => {
+    const first = [{ ...ticketProxy, account_count: 3 }]
+    const next = [{ ...ticketProxy, account_count: 4 }]
+    getAllProxies.mockResolvedValueOnce(first).mockResolvedValueOnce(next).mockRejectedValueOnce(new Error('offline'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountView(); await flushPromises()
+    const dialog = () => wrapper.findComponent({ name: 'CreateAccountModal' })
+    expect(dialog().props('proxies')).toEqual(first)
+    await wrapper.get('[data-test="open-create"]').trigger('click'); await flushPromises()
+    expect(dialog().props('proxies')).toEqual(next)
+    dialog().vm.$emit('created'); await flushPromises()
+    expect(dialog().props('proxies')).toEqual(next)
+    expect(getAllProxies).toHaveBeenCalledTimes(3)
+    wrapper.unmount()
+  })
+  it.each([true, false])('applies successful proxy response ordering when a newer request succeeds=%s', async newerSucceeds => {
+    const older = deferred<typeof ticketProxy[]>()
+    const newer = deferred<typeof ticketProxy[]>()
+    getAllProxies.mockReturnValueOnce(older.promise).mockImplementationOnce(() => newerSucceeds ? newer.promise : Promise.reject(new Error('offline')))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountView(); await flushPromises()
+    await wrapper.get('[data-test="open-create"]').trigger('click'); await flushPromises()
+    if (newerSucceeds) { newer.resolve([{ ...ticketProxy, account_count: 7 }]); await flushPromises() }
+    older.resolve([{ ...ticketProxy, account_count: 4 }]); await flushPromises()
+    expect(wrapper.findComponent({ name: 'CreateAccountModal' }).props('proxies')[0].account_count).toBe(newerSucceeds ? 7 : 4)
+    wrapper.unmount()
+  })
   beforeEach(() => {
     localStorage.clear()
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
@@ -244,42 +344,49 @@ describe('admin AccountsView lite account list', () => {
     showWarning.mockReset()
   })
 
-  it('patches a single CPS field without replacing stale extra or outbound settings', async () => {
-    const row = { ...listRow, extra: { openai_cps_enabled: false, openai_cps_ticket_enabled: true, proxy_mode: 'random', random_proxy_empty_pool_policy: 'direct', custom: 'keep' } }
-    listAccounts.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
-    const wrapper = mountView()
-    await flushPromises()
-    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
-    await flushPromises()
-    expect(bulkUpdate).toHaveBeenLastCalledWith([42], { extra: { openai_cps_enabled: true } })
-    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('true')
-    await wrapper.get('[data-testid="account-cps-ticket"]').trigger('click')
-    await flushPromises()
-    expect(bulkUpdate).toHaveBeenLastCalledWith([42], { extra: { openai_cps_ticket_enabled: false } })
-    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('true')
-    wrapper.unmount()
-  })
 
-  it('locks the row while saving and retains the old value on a failed CPS patch', async () => {
-    const request = deferred<{ success: number; failed: number; results: Array<{ account_id: number; success: boolean; error: string }> }>()
-    bulkUpdate.mockReturnValue(request.promise)
-    const wrapper = mountView()
-    await flushPromises()
-    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
-    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="account-cps-mode"]').trigger('click')
-    expect(bulkUpdate).toHaveBeenCalledTimes(1)
-    request.resolve({ success: 0, failed: 1, results: [{ account_id: 42, success: false, error: 'save rejected' }] })
-    await flushPromises()
-    expect(showError).toHaveBeenCalledWith('save rejected')
-    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('aria-checked')).toBe('false')
-    expect(wrapper.get('[data-testid="account-cps-mode"]').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
+
+
 
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it.each([null, undefined, 0])('keeps explicit concurrency %s distinct from an omitted runtime field', async count => {
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, current_concurrency: 1 }], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    const usage = wrapper.findComponent(AccountUsageCell)
+    usage.vm.$emit('account-updated', { ...listRow, current_concurrency: count })
+    await flushPromises()
+    const expected = count === undefined ? 1 : count
+    expect(usage.props('account').current_concurrency).toBe(expected)
+    expect(wrapper.get('[data-testid="account-concurrency"]').text().replace(/\s/g, '')).toBe(`${expected ?? '—'}/2`)
+    wrapper.unmount()
+  })
+
+  it('refreshes zero to unknown and recovers without an account timestamp change', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    const initial = { ...listRow, updated_at: '2026-11-27T00:00:00Z', current_concurrency: 0 }
+    const page = { items: [initial], total: 1, page: 1, page_size: 20, pages: 1 }
+    listAccounts.mockResolvedValue(page)
+    listWithEtag.mockResolvedValueOnce({ notModified: false, etag: 'unknown', data: { ...page, items: [{ ...initial, current_concurrency: null }] } })
+    listWithEtag.mockResolvedValueOnce({ notModified: false, etag: 'zero', data: page })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const badge = () => wrapper.get('[data-testid="account-concurrency"]').text().replace(/\s/g, '')
+      expect(badge()).toBe('0/2')
+      await vi.advanceTimersByTimeAsync(6000)
+      await flushPromises()
+      expect(badge()).toBe('—/2')
+      await vi.advanceTimersByTimeAsync(6000)
+      await flushPromises()
+      expect(badge()).toBe('0/2')
+    } finally { wrapper.unmount() }
   })
 
   it('opens the full editor for one imported account outside the current page', async () => {
@@ -313,7 +420,7 @@ describe('admin AccountsView lite account list', () => {
     expect(bulkEditor.props('target')).toEqual({
       mode: 'selected', accountIds: [71, 72],
       selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['oauth', 'apikey'], selectedPlanTypes: [],
-      selectedExcelBPSEligible: false, selectedPrismEligible: false, selectedCPSEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
+      selectedExcelBPSEligible: false, selectedExternalHostingEligible: false, selectedPrismEligible: false, selectedOpenAIRPMEligible: false, selectedUpstreamGroupSyncEligible: false
     })
     expect(wrapper.getComponent(EditAccountModalStub).props('show')).toBe(false)
     wrapper.unmount()

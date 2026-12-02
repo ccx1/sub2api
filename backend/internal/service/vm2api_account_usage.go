@@ -41,6 +41,13 @@ type vm2apiUsageProbe struct {
 }
 
 func (s *VM2APIService) accountUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
+	session, err := s.cpsQuotaSession(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	if session != nil {
+		return s.cpsAccountUsage(ctx, account, force, session)
+	}
 	client, id, err := s.accountManagementClient(ctx, account, false)
 	if err != nil {
 		return nil, err

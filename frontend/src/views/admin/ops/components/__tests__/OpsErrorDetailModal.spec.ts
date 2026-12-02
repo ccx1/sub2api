@@ -36,6 +36,17 @@ vi.mock('vue-i18n', async (importOriginal) => {
 })
 
 describe('OpsErrorDetailModal', () => {
+  it('keeps the requester visible for a provider 400 recorded in request details', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({ id: 2, phase: 'upstream', type: 'upstream_error',
+      status_code: 400, upstream_status_code: 400, platform: 'openai', account_id: 7,
+      account_name: 'provider-account', user_id: 42, user_email: 'requester@example.test' })
+    const wrapper = shallowMount(OpsErrorDetailModal, { props: { show: true, errorId: 2, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('provider-account')
+    expect(wrapper.text()).toContain('requester@example.test')
+    wrapper.unmount()
+  })
   beforeEach(() => {
     mocks.getRequestErrorDetail.mockReset()
     mocks.listRequestErrorUpstreamErrors.mockReset()

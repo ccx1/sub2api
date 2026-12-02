@@ -697,8 +697,6 @@ func (s *OpenAIGatewayService) ForwardImages(
 	if account.IsExcelOAuth() {
 		return nil, writeExcelOAuthRouteError(c)
 	}
-	ctx = withOpenAICPSImagesScope(ctx)
-	account = openAICPSAccountForContext(ctx, account)
 	requestModel := strings.TrimSpace(parsed.Model)
 	if mapped := strings.TrimSpace(channelMappedModel); mapped != "" {
 		requestModel = mapped
@@ -710,9 +708,6 @@ func (s *OpenAIGatewayService) ForwardImages(
 	account = latest
 	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
 		return nil, err
-	}
-	if account.IsOpenAICPSModeEnabled() {
-		return s.forwardOpenAICPSImages(ctx, c, account, body, parsed, channelMappedModel)
 	}
 	switch account.Type {
 	case AccountTypeAPIKey:

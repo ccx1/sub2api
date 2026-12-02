@@ -492,10 +492,10 @@ const balanceLowEmailTemplate = `<!DOCTYPE html>
         <div class="content">
             <p style="font-size: 18px; color: #333;">%s，您的余额不足</p>
             <p style="color: #666;">Dear %s, your balance is running low</p>
-            <div class="balance">$%.2f</div>
+            <div class="balance">%s</div>
             <div class="info">
-                <p>您的账户余额已低于提醒阈值 <strong>$%.2f</strong>。</p>
-                <p>Your account balance has fallen below the alert threshold of <strong>$%.2f</strong>.</p>
+                <p>您的账户余额已低于提醒阈值 <strong>%s</strong>。</p>
+                <p>Your account balance has fallen below the alert threshold of <strong>%s</strong>.</p>
                 <p>请及时充值以免服务中断。</p>
                 <p>Please top up to avoid service interruption.</p>
             </div>
@@ -554,7 +554,14 @@ func (s *BalanceNotifyService) buildBalanceLowEmailBody(userName string, balance
 	if rechargeURL != "" {
 		rechargeBlock = fmt.Sprintf(`<a href="%s" class="recharge-btn">立即充值 / Top Up Now</a>`, html.EscapeString(rechargeURL))
 	}
-	return fmt.Sprintf(balanceLowEmailTemplate, siteName, userName, userName, balance, threshold, threshold, rechargeBlock)
+	ctx, cancel := context.WithTimeout(context.Background(), gatewayForwardingDBTimeout)
+	defer cancel()
+	display := readCreditDisplay(ctx, s.settingRepo)
+	balanceDisplay := html.EscapeString(display.FormatNumber(fmt.Sprintf("%.2f", balance), "zh"))
+	thresholdNumber := fmt.Sprintf("%.2f", threshold)
+	thresholdZH := html.EscapeString(display.FormatNumber(thresholdNumber, "zh"))
+	thresholdEN := html.EscapeString(display.FormatNumber(thresholdNumber, "en"))
+	return fmt.Sprintf(balanceLowEmailTemplate, siteName, userName, userName, balanceDisplay, thresholdZH, thresholdEN, rechargeBlock)
 }
 
 // buildQuotaAlertEmailBody builds HTML email for account quota alert.

@@ -23,6 +23,8 @@ type UsageBillingCommand struct {
 	RequestFingerprint string
 	RequestPayloadHash string
 	SettlementReceipt  json.RawMessage
+	// Usage 与扣费同事务持久化；不参与既有幂等指纹，重试读取首次落账记录。
+	Usage *UsageLog
 
 	UserID              int64
 	AccountID           int64
@@ -189,6 +191,7 @@ type AccountQuotaState struct {
 }
 
 type UsageBillingApplyResult struct {
+	Usage                *UsageLog
 	SettlementReceipt    json.RawMessage
 	Applied              bool
 	APIKeyQuotaExhausted bool
@@ -250,6 +253,11 @@ type UsageBillingRepository interface {
 	ReserveBatchImageBalance(ctx context.Context, cmd *BatchImageBalanceHoldCommand) (*BatchImageBalanceHoldResult, error)
 	CaptureBatchImageBalance(ctx context.Context, cmd *BatchImageBalanceHoldCommand) (*BatchImageBalanceHoldResult, error)
 	ReleaseBatchImageBalance(ctx context.Context, cmd *BatchImageBalanceHoldCommand) (*BatchImageBalanceHoldResult, error)
+}
+
+// AtomicUsageBillingRepository 标识能够原子保存扣费与用量的仓储，兼容旧测试替身。
+type AtomicUsageBillingRepository interface {
+	AtomicUsageBilling() bool
 }
 
 // UsageBillingBatchOutcome 是合并结算中单条命令的结果：Err 非空时 Result 为 nil。

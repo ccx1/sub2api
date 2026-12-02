@@ -345,6 +345,52 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('edits VM image declarations while retaining the binding and credentials boundary', async () => {
+    const account = { ...buildOpenAIOAuthParentAccount(), extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', image_input_models: ['old-vision'], openai_chat_reasoning_content: true } }
+    const wrapper = mountModal(account); await flushPromises()
+    await wrapper.get('[data-testid="model-image-models"]').setValue('new-vision')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ extra: {
+      execution_mode: 'vm2api', vm2api_connection_id: 'conn', image_input_models: ['new-vision']
+    } })
+    expect(updateAccountMock.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    expect(updateAccountMock.mock.lastCall?.[1].extra).not.toHaveProperty('openai_chat_reasoning_content')
+    wrapper.unmount()
+  })
+  it('keeps an existing image declaration when unchecked and clears it only through an empty saved list', async () => {
+    const account = { ...buildAccount(), extra: { image_input_models: ['vision-model'], local_policy: 'keep' } }
+    const wrapper = mountModal(account); await flushPromises()
+    expect(wrapper.text()).toContain('admin.accounts.modelCapabilities.imageHint')
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(false)
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const kept = updateAccountMock.mock.lastCall?.[1].extra
+    expect(kept.image_input_models).toEqual(['vision-model'])
+    wrapper.unmount()
+    const reopened = mountModal({ ...account, extra: kept }); await flushPromises()
+    expect((reopened.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('vision-model')
+    await reopened.get('[data-testid="model-image-models"]').setValue('')
+    await reopened.get('form').trigger('submit.prevent'); await flushPromises()
+    const cleared = updateAccountMock.mock.lastCall?.[1].extra
+    expect(cleared.image_input_models).toEqual([])
+    expect(cleared.local_policy).toBe('keep')
+    reopened.unmount()
+    const final = mountModal({ ...account, extra: cleared }); await flushPromises()
+    expect((final.get('[data-testid="model-image-participate"]').element as HTMLInputElement).checked).toBe(true)
+    expect((final.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('')
+    final.unmount()
+  })
+  it('restores and clears model capabilities without changing unrelated extra', async () => {
+    const account = { ...buildAccount(), extra: { image_input_models: ['vision-model'], openai_chat_reasoning_content: true, local_policy: 'keep' } }
+    const wrapper = mountModal(account); await flushPromises()
+    expect((wrapper.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('vision-model')
+    await wrapper.get('[data-testid="model-image-models"]').setValue('')
+    await wrapper.get('[data-testid="model-reasoning-content"]').setValue('disabled')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ extra: {
+      image_input_models: [], openai_chat_reasoning_content: false, local_policy: 'keep'
+    } })
+    wrapper.unmount()
+  })
   it.each([{}, []])('preserves Qwen inherited text capabilities on an untouched save (%j)', async capabilities => {
     const account={...buildAccount(),platform:'qwen',type:'apikey',credentials:{api_key:'synthetic',base_url:'https://example.test/v1',openai_capabilities:capabilities},extra:{}} as any
     updateAccountMock.mockResolvedValue(account);checkMixedChannelRiskMock.mockResolvedValue({has_risk:false})
@@ -380,12 +426,13 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
   it('reloads and clears a native OpenAI RPM ceiling independently', async () => {
-    const wrapper = mountModal({ ...buildOpenAIOAuthParentAccount(), extra: { base_rpm: 12 } })
+    const wrapper = mountModal({ ...buildOpenAIOAuthParentAccount(), extra: { base_rpm: 12, openai_cps_enabled: true } })
     await flushPromises()
     expect((wrapper.get('[data-testid="openai-rpm-limit"]').element as HTMLInputElement).value).toBe('12')
     await wrapper.get('[data-testid="openai-rpm-limit"]').setValue('0')
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
     expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ extra: { base_rpm: 0 } })
+    expect(updateAccountMock.mock.lastCall?.[1].extra).not.toHaveProperty('openai_cps_enabled')
     wrapper.unmount()
   })
   it('reloads and disables Qwen cache without enabling strict affinity', async () => {
@@ -399,14 +446,29 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({ credentials: { qwen_session_cache_enabled: false, qwen_strict_session_affinity: false } })
     wrapper.unmount()
   })
-  it('saves a ready VM account without local OAuth tokens or local strategies', async () => {
-    const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: true, openai_excel_bps: true, openai_codex_ticket_enabled: true } }
+  it.each(['vm2api', 'cps'] as const)('saves a ready %s account without local OAuth tokens or local strategies', async provider => {
+    const account = { ...buildOpenAIOAuthParentAccount(), credentials: {}, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', vm2api_provider: provider, openai_cps_enabled: true, openai_excel_bps: true, openai_codex_ticket_enabled: true } }
     const wrapper = mountModal(account)
     await flushPromises()
     expect(wrapper.getComponent(AccountExecutionSettings).props('modelValue')).toEqual({ mode: 'vm2api', connectionId: 'conn' })
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
-    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: false, openai_excel_bps: false, openai_codex_ticket_enabled: false }) }))
+    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ extra: expect.objectContaining({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_excel_bps: false, openai_codex_ticket_enabled: false }) }))
     expect(updateAccountMock.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    expect(updateAccountMock.mock.lastCall?.[1].extra).not.toHaveProperty('vm2api_provider')
+    wrapper.unmount()
+  })
+  it('ignores retired mode settings while preserving proxy and ordinary account options', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.proxy_id = 7
+    account.extra = { openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_profile: { mode: 'custom' }, openai_cps_tls_strategy: 'compat', custom_flag: 'keep' }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="edit-openai-cps-mode-toggle"]').exists()).toBe(false)
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.lastCall?.[1]
+    expect(payload).toMatchObject({ proxy_id: 7, extra: { custom_flag: 'keep' } })
+    expect(Object.keys(payload.extra).some(key => key.startsWith('openai_cps_'))).toBe(false)
     wrapper.unmount()
   })
   it('loads and clears the upload override while preserving independent settings', async () => {
@@ -431,55 +493,12 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.lastCall?.[1].extra.openai_request_timezone).toBe('')
     wrapper.unmount()
   })
-  it('restores CPS identity and keeps it and TLS when CPS is disabled', async () => {
-    const profile = { mode: 'custom', userAgent: 'codex_exec/0.155.0' }
-    const account = buildOpenAIOAuthParentAccount()
-    account.extra = { openai_cps_enabled: true, openai_cps_profile: profile, openai_cps_tls_strategy: 'compat' }
-    const wrapper = mountModal(account)
-    await flushPromises()
-    expect((wrapper.get('[data-testid="cps-profile-settings"] textarea').element as HTMLTextAreaElement).value).toBe(profile.userAgent)
-    expect((wrapper.get('[data-testid="edit-cps-tls"]').element as HTMLSelectElement).value).toBe('compat')
-    await wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('#edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: false, openai_cps_profile: profile, openai_cps_tls_strategy: 'compat' })
-    wrapper.unmount()
-  })
-  it('restores CPS switches and preserves borrowing and outbound settings when CPS is disabled', async () => {
-    const account = buildOpenAIOAuthParentAccount()
-    account.proxy_id = 7
-    account.extra = { openai_cps_enabled: true, openai_cps_ticket_enabled: true, custom_flag: 'keep', proxy_mode: 'random', random_proxy_pool_scope: 'all', random_proxy_empty_pool_policy: 'direct' }
-    const wrapper = mountModal(account)
-    await flushPromises()
-    expect(wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').attributes('aria-checked')).toBe('true')
-    expect(wrapper.get('[data-testid="edit-openai-cps-ticket-toggle"]').attributes('aria-checked')).toBe('true')
-    await wrapper.get('[data-testid="edit-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('#edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: false, openai_cps_ticket_enabled: true, custom_flag: 'keep', proxy_mode: 'random', random_proxy_empty_pool_policy: 'direct' })
-    wrapper.unmount()
-  })
 
-  it.each(['oauth', 'setup-token'])('saves independent CPS borrowing on a %s account', async type => {
-    const account = { ...buildOpenAIOAuthParentAccount(), type, proxy_id: 7, extra: { openai_cps_enabled: true, openai_cps_ticket_enabled: false } }
-    const wrapper = mountModal(account)
-    await flushPromises()
-    await wrapper.get('[data-testid="edit-openai-cps-ticket-toggle"]').trigger('click')
-    await wrapper.get('#edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(updateAccountMock.mock.lastCall?.[1].extra).toMatchObject({ openai_cps_enabled: true, openai_cps_ticket_enabled: true })
-    expect(updateAccountMock.mock.lastCall?.[1].proxy_id).toBe(7)
-    wrapper.unmount()
-  })
 
-  it.each([
-    { parent_account_id: 5 }, { credentials: { auth_mode: 'agentIdentity' } },
-    { credentials: { auth_mode: 'personalAccessToken' } }, { type: 'apikey' }
-  ])('hides CPS for unsupported account %j', override => {
-    const wrapper = mountModal({ ...buildOpenAIOAuthParentAccount(), ...override })
-    expect(wrapper.find('[data-testid="edit-openai-cps-mode-toggle"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
+
+
+
+
   it('passes the resolved subscription country only for OAuth accounts', () => {
     const oauth = buildOpenAIOAuthParentAccount()
     oauth.credentials = { access_token: 'oauth-token', price_country: ' jp ' }

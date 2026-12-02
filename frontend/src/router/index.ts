@@ -266,6 +266,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/lottery',
+    name: 'Lottery',
+    component: () => import('@/views/user/LotteryView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Lucky Draw', titleKey: 'lottery.title' }
+  },
+  {
     path: '/affiliate',
     name: 'Affiliate',
     component: () => import('@/views/user/AffiliateView.vue'),
@@ -680,7 +686,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'VM Management',
+      title: 'External Hosting',
       titleKey: 'vm2api.managementTitle',
       descriptionKey: 'vm2api.managementDescription'
     }
@@ -740,6 +746,12 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'admin.proxies.title',
       descriptionKey: 'admin.proxies.description'
     }
+  },
+  {
+    path: '/admin/lottery',
+    name: 'AdminLottery',
+    component: () => import('@/views/admin/LotteryView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Lottery Management', titleKey: 'lottery.admin.heading' }
   },
   {
     path: '/admin/redeem',

@@ -18,9 +18,6 @@ func normalizeOpenAIWSTransportCompatibility(req openAIWSAcquireRequest) openAIW
 	if profile, err := resolveMode1TLSProfile(req.Account); err == nil && profile != nil {
 		key.tlsProfile = profile.CacheKey()
 	}
-	if profile := resolveOpenAICPSTLSProfile(req.Account, "ws"); profile != nil && strings.HasPrefix(req.AnchorScope, "cps/") {
-		key.tlsProfile = profile.CacheKey()
-	}
 	return key
 }
 
@@ -29,19 +26,12 @@ func (p *openAIWSConnPool) dialWithAccountTransport(ctx context.Context, req ope
 	if (req.ExplicitDirectEgress || req.CodexTicketReceipt != nil) && strings.TrimSpace(req.ProxyURL) == "" {
 		ctx = WithRegionalEgressBypass(ctx)
 	}
-	cpsProfile := resolveOpenAICPSTLSProfile(req.Account, "ws")
-	if !openAICPSBypassed(ctx) {
-		cpsProfile = nil
-	}
-	if cpsProfile == nil && (p.cfg == nil || !p.cfg.Gateway.TLSFingerprint.Enabled) {
+	if p.cfg == nil || !p.cfg.Gateway.TLSFingerprint.Enabled {
 		return p.clientDialer.Dial(ctx, req.WSURL, headers, req.ProxyURL)
 	}
 	profile, err := resolveMode1TLSProfile(req.Account)
 	if err != nil {
 		return nil, 0, nil, err
-	}
-	if cpsProfile != nil {
-		profile = cpsProfile
 	}
 	if profile == nil {
 		return p.clientDialer.Dial(ctx, req.WSURL, headers, req.ProxyURL)

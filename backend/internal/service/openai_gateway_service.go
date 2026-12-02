@@ -244,6 +244,7 @@ type OpenAIUsage struct {
 
 // OpenAIForwardResult represents the result of forwarding
 type OpenAIForwardResult struct {
+	SLAExcluded               bool
 	antiDistillationRequestID string
 	HeaderTimeoutRetries      int
 	RequestID                 string
@@ -252,9 +253,7 @@ type OpenAIForwardResult struct {
 	UpstreamHeaders http.Header
 	Usage           OpenAIUsage
 	// UsageUnavailable marks a response whose upstream protocol did not provide
-	// authoritative token totals. Non-CPS callers reject it before billing;
-	// CPS callers persist a usage row even when the upstream omits token totals;
-	// known partial totals are billed and unknown tokens remain zero.
+	// authoritative token totals. Reject it before recording or billing usage.
 	UsageUnavailable bool
 	Model            string // 原始模型（用于响应和日志显示）
 	// BillingModel is the model used for cost calculation.
@@ -488,8 +487,6 @@ type OpenAIGatewayService struct {
 	excelGrant                *OpenAIExcelOAuthService
 	excelBPSModelCooldowns    excelBPSModelCooldowns
 	excelBPSModelsCache       openAIModelsCache
-	openaiCPSRuntimeOnce      sync.Once
-	openaiCPSRuntime          *openAICPSRuntime
 	stopAstraSetup            func()
 	codexWSAnchors            codexWSAnchorStore
 	excelBPSImagesMu          sync.Mutex
@@ -569,6 +566,7 @@ type OpenAIGatewayService struct {
 	// 剥离跨账号回带（openai_codex_turn_state.go）。
 	openaiCodexTurnStateOrigins sync.Map
 	openaiCodexTurnStateWrites  atomic.Uint64
+	openaiSessionTurnRecovery   openAISessionTurnRecoveryState
 	// openaiCodexTickets: accountID\x00model → *openAICodexTicket，292 长度门票。
 	openaiCodexTickets             sync.Map
 	openaiCodexTicketPending       sync.Map

@@ -58,8 +58,9 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('vue-i18n', () => ({
-  createI18n: () => ({
+  createI18n: (options: { locale: string }) => ({
     global: {
+      locale: { value: options.locale },
       t: (key: string) => key,
     },
   }),

@@ -102,9 +102,6 @@ func mode1ConfigurationIssues(a *Account) []string {
 // explicitly configured template while enabled globally; TLS is not a claim
 // about model quality. Invalid identity/policy state still fails explicitly.
 func resolveMode1TLSProfile(a *Account) (*tlsfingerprint.Profile, error) {
-	if err := ValidateOpenAICPSTLSStrategy(a); err != nil {
-		return nil, err
-	}
 	if !isMode1ProtectionRequested(a) {
 		if err := validateRegisteredProtection(a); err != nil {
 			return nil, err

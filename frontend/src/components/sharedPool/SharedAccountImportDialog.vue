@@ -63,6 +63,7 @@
             </div>
             <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="importing" test-id-prefix="shared-import-prism" @update:model-value="result = null" />
             <OpenAIImageSizeTiersField v-model="imageSizeTiers" :disabled="importing" test-id-prefix="shared-import-image-size-tier" @update:model-value="result = null" />
+            <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="config.platforms.includes('openai')" :allow-reasoning="false" :disabled="importing" @update:model-value="result = null" />
             <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="importing" @update:model-value="openAIRPMTouched = true" />
             <AccountGatewayOptionsFields v-model="gatewayOptions" :allow-cache="false" :disabled="importing" @update:model-value="result = null" />
           </div>
@@ -100,6 +101,8 @@ import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vu
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import ModelCapabilitiesFields from '@/components/account/ModelCapabilitiesFields.vue'
+import { readModelCapabilities, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
 import { validOpenAIRPM } from '@/utils/openaiRPM'
 import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
@@ -126,6 +129,7 @@ const { excel_bps_options: initialExcelBPSOptions, ...initialDefaults } = {
   ...resolveSharedAccountImportDefaults(props.config.import_defaults, props.initialDefaults)
 }
 const defaults = reactive<SharedImportDefaults & { excel_bps_enabled: boolean }>({ name: '', concurrency: 1, proxy_url: '', ...initialDefaults, enabled: true })
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: initialDefaults.image_input_models }))
 const exclusive = ref(props.initialDefaults?.exclusive === true)
 const excelBPSOptions = ref(sharedExcelBPSOptions(initialExcelBPSOptions))
 const prismEnabled = ref(initialDefaults.prism_browser_enabled === true)
@@ -202,6 +206,7 @@ async function submit() {
       ? { daily_cooldown: withDailyCooldownExtra(undefined, dailyCooldown.value).daily_cooldown } : {}
     const input: SharedImportInput = { sources: await getSources(), defaults: { ...defaults, ...(exclusive.value || defaults.exclusive !== undefined ? { exclusive: exclusive.value } : {}), enabled: !exclusive.value, dispatch_consent: !exclusive.value, ...cooldown, name: defaults.name?.trim(),
       web_search_emulation: gatewayOptions.value.web_search_emulation,
+      ...(modelCapabilities.value.image_input_models !== undefined ? { image_input_models: [...modelCapabilities.value.image_input_models] } : {}),
       ...(openAIRPMEligible.value && openAIRPMLimit.value !== null ? { openai_rpm_limit: openAIRPMLimit.value } : {}),
       ...(openaiRequestTimezone.value.trim() ? { openai_request_timezone: openaiRequestTimezone.value.trim() } : {}),
       prism_browser_enabled: prismEnabled.value, prism_browser_models: prismEnabled.value ? [...prismOptions.value.models] : [],
@@ -210,6 +215,7 @@ async function submit() {
     // 混合平台文件由后端逐账号应用规则，不能按整批 VM 默认清掉本地账号的设置。
     delete input.defaults.execution_mode
     delete input.defaults.vm2api_connection_id
+    if (modelCapabilities.value.image_input_models === undefined) delete input.defaults.image_input_models
     const payload = JSON.stringify(input)
     // 网络失败重试沿用同一请求号；凭证只在弹窗内存中保留。
     if (payload !== lastPayload) {

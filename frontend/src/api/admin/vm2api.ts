@@ -1,9 +1,11 @@
 import { apiClient } from '../client'
+export type ExternalHostingProvider = 'vm2api' | 'cps'
 export interface VM2APIConnection {
+  provider?: ExternalHostingProvider
   id: string; name: string; base_url: string; management_key?: string; management_key_set: boolean
   tenant_user_id: string; runtime_type: string; proxy_id: string; enabled: boolean
 }
-export interface VM2APIConnectionOption { id: string; name: string }
+export interface VM2APIConnectionOption { id: string; name: string; provider?: ExternalHostingProvider }
 export interface VM2APISyncError {
   code: string
   stage: string
@@ -15,6 +17,8 @@ export interface VM2APISyncError {
   recovered?: boolean
 }
 export interface VM2APIStatus {
+  provider?: ExternalHostingProvider
+  remote_account_id?: string
   vm_id?: string
   state?: string
   desired_state?: string

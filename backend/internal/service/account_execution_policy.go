@@ -67,7 +67,7 @@ func NormalizeAccountExecutionExtra(extra map[string]any) error {
 	if raw, exists := extra[VM2APIConnectionIDExtraKey]; exists {
 		id, ok := raw.(string)
 		if !ok {
-			return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 托管必须选择有效连接")
+			return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "外部托管必须选择有效连接")
 		}
 		extra[VM2APIConnectionIDExtraKey] = strings.TrimSpace(id)
 	}
@@ -76,8 +76,7 @@ func NormalizeAccountExecutionExtra(extra map[string]any) error {
 
 var vm2APILocalExecutionKeys = []string{
 	OpenAISIWCEnabledKey,
-	OpenAICodexTicketEnabledExtraKey, "openai_cps_enabled",
-	"openai_cps_ticket_enabled", excelBPSExtraKey, PrismBrowserEnabledKey,
+	OpenAICodexTicketEnabledExtraKey, excelBPSExtraKey, PrismBrowserEnabledKey,
 }
 
 func hasLocalExecutionStrategy(extra map[string]any) bool {
@@ -100,13 +99,13 @@ func ValidateAccountExecutionPolicy(account *Account) error {
 		return nil
 	}
 	if !VM2APIAccountEligible(account) {
-		return infraerrors.BadRequest("VM2API_ACCOUNT_INELIGIBLE", "VM 托管仅支持非影子 Claude 和 OpenAI OAuth / Setup Token 账号（不含 Excel OAuth、Agent Identity 与个人访问令牌）")
+		return infraerrors.BadRequest("VM2API_ACCOUNT_INELIGIBLE", "外部托管仅支持非影子 Claude 和 OpenAI OAuth / Setup Token 账号（不含 Excel OAuth、Agent Identity 与个人访问令牌），CPS 仅支持 OpenAI")
 	}
 	if strings.TrimSpace(stringExtra(account.Extra, VM2APIConnectionIDExtraKey)) == "" {
-		return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 托管必须选择有效连接")
+		return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "外部托管必须选择有效连接")
 	}
 	if hasLocalExecutionStrategy(account.Extra) {
-		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 托管不能同时开启打票、借票、CPS、Excel / BPS、Prism 或 SIWC")
+		return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "外部托管不能同时开启打票、借票、Excel / BPS、Prism 或 SIWC")
 	}
 	return nil
 }

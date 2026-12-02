@@ -345,9 +345,6 @@ func openAICompactSupportTier(account *Account) int {
 	if !account.IsOpenAI() {
 		return 0
 	}
-	if openAICPSUsesRawResponses(nil, account) {
-		return 2
-	}
 	supported, known := account.OpenAICompactSupportKnown()
 	if !known {
 		return 1
@@ -837,9 +834,6 @@ func prioritizeOpenAICompactAccounts(accounts []*Account) []*Account {
 // would be sent for a given request, honoring the legacy compact-only mapping
 // when the caller is on the /responses/compact path.
 func resolveOpenAIAccountUpstreamModelForRequest(account *Account, requestedModel string, requireCompact bool) string {
-	if account.IsOpenAICPSModeEnabled() {
-		return strings.TrimSpace(requestedModel)
-	}
 	if account.IsExcelBPSEnabledForModel(requestedModel) {
 		return account.GetMappedModel(requestedModel)
 	}
@@ -1574,7 +1568,6 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 		if err != nil {
 			return accounts, err
 		}
-		accounts = openAICPSAccountsForContext(ctx, accounts)
 		accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, accounts)
 		if platform == PlatformGrok {
 			accounts = s.filterGrokFreeQuotaAccountsForOpenAI(ctx, accounts)
@@ -1593,7 +1586,6 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 	if err != nil {
 		return nil, fmt.Errorf("query accounts failed: %w", err)
 	}
-	accounts = openAICPSAccountsForContext(ctx, accounts)
 	accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, accounts)
 	if platform == PlatformGrok {
 		accounts = s.filterGrokFreeQuotaAccountsForOpenAI(ctx, accounts)
@@ -1636,7 +1628,6 @@ func (s *OpenAIGatewayService) resolveFreshSchedulableOpenAIAccountBeforeProfit(
 		}
 		fresh = current
 	}
-	fresh = openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(account, fresh))
 
 	if !isOpenAICompatibleAccountEligibleForRequestBeforeProfit(ctx, fresh, groupID, platform, requestedModel, requireCompact, requiredCapability) {
 		return nil
@@ -1689,7 +1680,6 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 	if account == nil {
 		return nil
 	}
-	account = openAICPSAccountForContext(ctx, account)
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	if s.schedulerSnapshot == nil || s.accountRepo == nil {
 		if s.openAIGroupRequiresPrivacySet(ctx, groupID) && !account.IsPrivacySet() {
@@ -1714,7 +1704,6 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 	if err != nil || latest == nil {
 		return nil
 	}
-	latest = openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(account, latest))
 	if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
 		return nil
 	}
@@ -1763,7 +1752,6 @@ func (s *OpenAIGatewayService) getSchedulableAccount(ctx context.Context, accoun
 	if err != nil || account == nil {
 		return account, err
 	}
-	account = openAICPSAccountForContext(ctx, account)
 	if s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, account) {
 		return nil, nil
 	}
@@ -1839,7 +1827,6 @@ func (s *OpenAIGatewayService) hydrateSelectedAccount(ctx context.Context, accou
 			return nil, fmt.Errorf("selected openai account %d not found during hydration", account.ID)
 		}
 	}
-	hydrated = openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(account, hydrated))
 	hydrated = cloneOpenAICodexTicketAccount(hydrated)
 	if err := s.resolveSelectedOpenAIProxy(ctx, hydrated); err != nil {
 		return nil, err

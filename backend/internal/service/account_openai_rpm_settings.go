@@ -6,7 +6,7 @@ import (
 )
 
 func (a *Account) SupportsOpenAIRPMLimit() bool {
-	return a != nil && a.IsOpenAIOAuth() && !a.IsVM2APIExecution() && !a.IsOpenAICPSModeEnabled() &&
+	return a != nil && a.IsOpenAIOAuth() && !a.IsVM2APIExecution() &&
 		!a.IsSIWCEnabled() && !a.IsExcelBPSEnabled() && !a.IsCopilotSDKEnabled() && !accountHasPrismBrowser(a) && !a.IsShadow()
 }
 

@@ -113,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -140,7 +141,7 @@ const userTotalsLoading = ref(false)
 const userTotalsError = ref('')
 const transferUser = ref<SharedUserEarnings | null>(null)
 const transferringUserId = ref<number | null>(null)
-const money = (amount: number) => `$${Number(amount || 0).toFixed(6)}`
+const money = (amount: number) => formatCreditValue(Number(amount || 0).toFixed(6))
 async function load() {
   loading.value = true; error.value = ''
   userTotalsError.value = ''

@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 import UsageFilters from '../UsageFilters.vue'
 import { observerUsageContext } from '../observerUsageContext'
+import { creditBalanceLabel, setCreditDisplayAudience, setCreditDisplayLocale, setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 // --- i18n messages (only what UsageFilters needs) ---
 const messages: Record<string, string> = {
@@ -50,7 +51,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string) => key === 'admin.usage.billingTypeBalance' ? creditBalanceLabel() : messages[key] ?? key,
     }),
   }
 })
@@ -92,6 +93,8 @@ const defaultFilters = () => ({
   start_date: '',
   end_date: '',
 })
+
+afterEach(() => { setCreditDisplaySettings(); setCreditDisplayAudience('user'); setCreditDisplayLocale('en') })
 
 function mountFilters(filters = defaultFilters()) {
   return mount(UsageFilters, {
@@ -236,6 +239,29 @@ describe('UsageFilters — user search dropdown', () => {
     pendingSearch.resolve([{ id: 3, email: 'stale@test.com', deleted: false }])
     await flushPromises()
     expect(wrapper.text()).not.toContain('stale@test.com')
+  })
+})
+
+describe('UsageFilters credit labels', () => {
+  it('reactively updates the billing option label and respects the admin scope', async () => {
+    setCreditDisplayLocale('en')
+    setCreditDisplayAudience('admin')
+    const wrapper = mountFilters()
+    await flushPromises()
+    const billingLabel = () => wrapper.findAllComponents({ name: 'Select' })
+      .flatMap(select => select.props('options') ?? [])
+      .find(option => option.value === 0)?.label
+    expect(billingLabel()).toBe('Balance')
+    setCreditDisplaySettings({ mode: 'diamond', scope: 'users' })
+    await flushPromises()
+    expect(billingLabel()).toBe('Balance')
+    setCreditDisplaySettings({ mode: 'diamond', scope: 'all' })
+    await flushPromises()
+    expect(billingLabel()).toBe('💎')
+    setCreditDisplaySettings({ mode: 'custom', scope: 'all', name: 'Stars', symbol: '★', position: 'suffix' })
+    await flushPromises()
+    expect(billingLabel()).toBe('Stars')
+    wrapper.unmount()
   })
 })
 

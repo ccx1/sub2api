@@ -48,6 +48,7 @@ type openAIAgentRecoveryState struct {
 }
 
 type openAIAgentRecoveryRequest struct {
+	codexHTTPHistory
 	attemptFinish        func(bool)
 	omitted400History    bool // one authorized, same-route HTTP 400 history replacement
 	retry400Route        *openAIAgentRecoveryBinding
@@ -56,7 +57,6 @@ type openAIAgentRecoveryRequest struct {
 	previousResponseID   string
 	inputDigest          [32]byte
 	replaySource         []byte // immutable pre-builder source, never a retry's mutable wire
-	nativeInputDigest    [32]byte
 	nativeReplayPrepared bool
 	nativeAccountID      int64
 	replayControlsDigest [32]byte
@@ -397,7 +397,7 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryDispatch(ctx context.Cont
 	// rechecked against the owner's exact wire at send time. The legacy
 	// /responses/compact bridge rewrites the body and endpoint, so it remains
 	// outside this contract.
-	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsOpenAICPSModeEnabled() || account.IsVM2APIExecution() || account.IsShadow() ||
+	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
 		(account.IsOpenAIPassthroughEnabled() && !openAI409UsesNativeAPIKey(ctx, account)) || account.IsCopilotSDKEnabled() || account.IsSIWCEnabled() ||
 		account.IsExcelBPSEnabledForModel(model) || account.IsPrismBrowserEnabledForModel(model) ||
 		isOpenAIResponsesCompactPath(c) ||
@@ -456,7 +456,7 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 		}
 	}
 	// Managed credentials and adapters need their own route ownership contract.
-	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsOpenAICPSModeEnabled() || account.IsVM2APIExecution() || account.IsShadow() ||
+	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
 		(account.IsOpenAIPassthroughEnabled() && !openAI409UsesNativeAPIKey(ctx, account)) || account.IsCopilotSDKEnabled() || account.IsSIWCEnabled() {
 		if request.owner != nil || request.preservesHistory() {
 			return noop, openAIAgentRecoveryRefusal(ctx, "unsupported_adapter")
@@ -496,6 +496,12 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 			return noop, openAIAgentRecoveryRefusal(ctx, "route_identity")
 		}
 		expectedInput = request.nativeInputDigest
+		if request.nativeInstructions != "" {
+			instructions := gjson.GetBytes(body, "instructions")
+			if instructions.Type != gjson.String || instructions.String() != request.nativeInstructions {
+				return noop, openAIAgentRecoveryRefusal(ctx, "input_integrity")
+			}
+		}
 	}
 	if request.omittedHistory && account.IsOpenAIApiKey() && request.apiReplayPrepared {
 		expectedInput, expectedControls = request.apiInputDigest, request.apiControlsDigest
@@ -734,7 +740,7 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryCompaction(ctx context.Co
 	if err := s.checkOpenAIAgentRecoveryAccount(ctx, account); err != nil {
 		return err
 	}
-	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsOpenAICPSModeEnabled() || account.IsVM2APIExecution() || account.IsShadow() ||
+	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
 		account.IsOpenAIPassthroughEnabled() || account.IsCopilotSDKEnabled() || account.IsSIWCEnabled() ||
 		req == nil || req.URL == nil || req.GetBody == nil {
 		return openAIAgentRecoveryError("wire_changed")

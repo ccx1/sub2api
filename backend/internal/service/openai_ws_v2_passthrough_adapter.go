@@ -1595,6 +1595,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					if contextRejected.Load() {
 						turnErr = errGatewayContextRejection
 						turnResult.ObservedUsageOnError = true
+						turnResult.SLAExcluded = true
 					}
 					hooks.AfterTurn(turnNo, turnResult, turnErr)
 				}

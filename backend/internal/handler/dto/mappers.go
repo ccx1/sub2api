@@ -455,7 +455,7 @@ func redactAccountManagedExtra(extra map[string]any) map[string]any {
 			continue
 		case service.IsOpenAICodexTicketPrivateExtraKey(key):
 			continue
-		case service.IsOpenAICPSCookiePrivateExtraKey(key):
+		case service.IsRetiredAccountPrivateExtraKey(key):
 			continue
 		default:
 			redacted[key] = value
@@ -603,6 +603,7 @@ func ProxyWithAccountCountFromService(p *service.ProxyWithAccountCount) *ProxyWi
 		QualityGrade:   p.QualityGrade,
 		QualitySummary: p.QualitySummary,
 		QualityChecked: p.QualityChecked,
+		LatencyChecked: p.LatencyChecked,
 	}
 }
 
@@ -652,6 +653,7 @@ func ProxyWithAccountCountFromServiceAdmin(p *service.ProxyWithAccountCount) *Ad
 		QualityGrade:   p.QualityGrade,
 		QualitySummary: p.QualitySummary,
 		QualityChecked: p.QualityChecked,
+		LatencyChecked: p.LatencyChecked,
 	}
 }
 
@@ -708,10 +710,13 @@ func redeemCodeFromServiceBase(rc *service.RedeemCode) RedeemCode {
 		out.Status = service.StatusExpired
 	}
 
-	// For admin_balance/admin_concurrency types, include notes so users can see
-	// why they were charged or credited by admin
-	if (rc.Type == "admin_balance" || rc.Type == "admin_concurrency" || rc.Type == service.RedeemTypeSharedPoolTransfer) && rc.Notes != "" {
-		out.Notes = &rc.Notes
+	// 仅允许用户可见的余额来源说明，普通兑换码的管理员备注仍保持私有。
+	switch rc.Type {
+	case "admin_balance", "admin_concurrency", service.RedeemTypeSharedPoolTransfer,
+		service.RedeemTypeLotteryReward, service.RedeemTypeLotteryExchange, service.RedeemTypeLotteryPurchase:
+		if rc.Notes != "" {
+			out.Notes = &rc.Notes
+		}
 	}
 
 	return out
@@ -805,6 +810,28 @@ func UsageLogFromService(l *service.UsageLog) *UsageLog {
 	}
 	u := usageLogFromServiceUser(l)
 	return &u
+}
+
+// ApplyResponseModel fills ResponseModel with the final response model of l
+// (upstream_response_model → upstream_model → model). It is left empty when the
+// final model equals the client-facing requested model, so users only ever see
+// "requested model" and "final response model", never the mapping chain.
+func (u *UsageLog) ApplyResponseModel(l *service.UsageLog) {
+	if u == nil || l == nil {
+		return
+	}
+	final := strings.TrimSpace(derefString(l.UpstreamResponseModel))
+	if final == "" {
+		final = strings.TrimSpace(derefString(l.UpstreamModel))
+	}
+	if final == "" {
+		final = strings.TrimSpace(l.Model)
+	}
+	if final == "" || final == u.Model {
+		u.ResponseModel = nil
+		return
+	}
+	u.ResponseModel = &final
 }
 
 // UsageLogFromServiceAdmin converts a service UsageLog to DTO for admin users.

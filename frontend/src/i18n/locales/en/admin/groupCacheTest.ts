@@ -45,7 +45,7 @@ export default {
   "cacheWrite": "Cache write",
   "reportedRounds": "{count} complete reports",
   "repeatOnly": "Sum of repeat rounds",
-  "billed": "Actual charge (USD)",
+  "billed": "Actual charge (@:{'creditDisplay.unit'})",
   "billsMatched": "{count} / {total} bills matched",
   "resultHint": "Hit rate is cache-read tokens divided by total input tokens; repeats are weighted by tokens. Gateway reports do not prove physical upstream caching. Even the first round may hit; account changes, model mapping, and cache thresholds affect results.",
   "round": "Round",

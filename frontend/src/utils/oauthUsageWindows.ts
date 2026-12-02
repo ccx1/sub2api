@@ -103,13 +103,13 @@ function buildRollingUsageWindows(platform: string, usage: AccountUsageInfo): OA
   if (usage.five_hour) {
     windows.push({
       ...progressWindow(usage.five_hour, { key: 'five_hour', label: '5h', color: 'indigo' }),
-      ...(isOpenAI ? { showNowWhenIdle: true } : {})
+      ...(isOpenAI ? { showNowWhenIdle: usage.source !== 'cps' } : {})
     })
   }
   if (usage.seven_day) {
     windows.push({
       ...progressWindow(usage.seven_day, { key: 'seven_day', label: '7d', color: 'emerald' }, isOpenAI),
-      ...(isOpenAI ? { estimatedTotalCost: estimateUsageWindowCost(usage.seven_day), showNowWhenIdle: true } : {})
+      ...(isOpenAI ? { estimatedTotalCost: estimateUsageWindowCost(usage.seven_day), showNowWhenIdle: usage.source !== 'cps' } : {})
     })
   }
   if (!isOpenAI && usage.seven_day_sonnet) {

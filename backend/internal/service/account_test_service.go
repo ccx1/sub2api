@@ -939,10 +939,6 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	if mode == AccountTestModeBPSTools {
 		return s.testExcelBPSToolRoundtrip(c, account, testModelID)
 	}
-	// CPS 复用真实请求构造、Cookie/TLS 与原生传输，避免旧探测绕开协议却显示成功。
-	if account.IsOpenAICPSModeEnabled() {
-		return s.testOpenAICPSConnection(c, account, testModelID, prompt, mode)
-	}
 	// Image models use the image test below, which applies the gateway's BPS
 	// image routing; the text BPS test would send them to /responses.
 	if account.IsExcelBPSEnabledForModel(testModelID) && s.openaiGatewayService != nil && !isOpenAIImageModel(account.GetMappedModel(strings.TrimSpace(testModelID))) {

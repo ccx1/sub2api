@@ -1,6 +1,6 @@
 <template>
   <div class="flex flex-col items-start gap-1">
-    <span v-if="account.extra?.execution_mode === 'vm2api'" class="badge text-xs badge-info" data-testid="vm-execution-badge">{{ t('vm2api.vm') }}</span>
+    <span v-if="account.extra?.execution_mode === 'vm2api'" class="badge text-xs badge-info" data-testid="vm-execution-badge">{{ t('vm2api.external') }}</span>
     <span v-else-if="isVMCleanupPending" class="badge text-xs badge-warning" data-testid="vm-cleanup-badge" :title="t('vm2api.cleanupPendingHint')">{{ t('vm2api.cleanupPending') }}</span>
     <ExcelBPSCredentialStatus :state="account.excel_bps_credential_state" />
     <span

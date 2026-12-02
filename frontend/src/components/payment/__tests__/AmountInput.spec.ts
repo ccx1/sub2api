@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import AmountInput from '../AmountInput.vue'
+import { setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
@@ -9,12 +10,26 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 enableAutoUnmount(afterEach)
+afterEach(() => setCreditDisplaySettings())
 
 function mountInput(value: number | null = null) {
   return mount(AmountInput, { props: { modelValue: value } })
 }
 
 describe('recharge amount input', () => {
+  it.each([
+    ['CNY', '¥100.00'],
+    ['USD', '$100.00'],
+  ])('labels quick amounts as %s cash and emits the unchanged numeric payment', async (currency, expected) => {
+    setCreditDisplaySettings({ mode: 'diamond' })
+    const wrapper = mount(AmountInput, { props: { modelValue: null, amounts: [100], currency } })
+    const button = wrapper.get('[data-testid="quick-amount-100"]')
+    expect(button.get('[data-testid="quick-amount-payment"]').text()).toBe(expected)
+    expect(button.text()).not.toContain('💎')
+    await button.trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[100]])
+  })
+
   it.each(['10abc', '10.555', '-10', '1e2'])('restores the accepted amount after rejecting %s', async (value) => {
     const wrapper = mountInput(10)
     const input = wrapper.get('input')
@@ -46,6 +61,18 @@ describe('recharge bonus hints on quick amounts', () => {
     { min_amount: 100, bonus_percent: 20 },
     { min_amount: 500, bonus_percent: 30 },
   ]
+
+  it.each([
+    [{ mode: 'diamond' as const }, '💎120.00'],
+    [{ mode: 'custom' as const, name: '宝石', symbol: '宝石', position: 'suffix' as const }, '120.00 宝石'],
+  ])('uses the credit unit for credited balance and CNY for the cash input', (settings, expected) => {
+    setCreditDisplaySettings(settings)
+    const wrapper = mount(AmountInput, { props: {
+      modelValue: null, amounts: [100], bonusTiers: tiers, currency: 'CNY',
+    } })
+    expect(wrapper.get('[data-testid="quick-amount-credited"]').text()).toContain(expected)
+    expect(wrapper.get('input').element.parentElement?.textContent).toContain('¥')
+  })
 
   it('renders no badge or second line when no tiers are configured', () => {
     const wrapper = mount(AmountInput, { props: { modelValue: null, amounts: [50, 100, 500] } })

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AccountExecutionSettings from '../AccountExecutionSettings.vue'
 import OpenAIUploadTimeoutSettings from '../OpenAIUploadTimeoutSettings.vue'
 vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
-vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }, { id: 'cps', name: 'CPS', provider: 'cps', enabled: true }]) } }))
 import {
   BUILTIN_PLATFORM_CATALOG,
   resetPlatformCatalog,
@@ -225,6 +225,72 @@ async function openCodexImportStep(toggleClicks = 0, bpsToggleClicks = 0) {
 }
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
+  it.each(['unchanged', 'direct', 'fixed', 'random'])('describes manual API Key proxy settings and preserves the %s payload', async proxyMode => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ proxies: [{ id: 7, name: 'Proxy 7', host: 'proxy.example.test', port: 8080, protocol: 'http' }] as any })
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.text()).toContain('admin.accountImportSettings.proxyInheritHint')
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.text()).toContain('admin.accountImportSettings.manualApiKeyProxyHint')
+    expect(wrapper.text()).not.toContain('admin.accountImportSettings.proxyInheritHint')
+    if (proxyMode === 'direct' || proxyMode === 'fixed') {
+      wrapper.getComponent(ProxySelector).vm.$emit('update:modelValue', proxyMode === 'fixed' ? 7 : null)
+    } else if (proxyMode === 'random') {
+      await wrapper.get('[data-testid="random-proxy-settings"] input[type="checkbox"]').setValue(true)
+    }
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('manual key')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic-api-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = createAccountMock.mock.lastCall?.[0]
+    expect(payload.type).toBe('apikey')
+    expect(payload.proxy_id).toBe(proxyMode === 'fixed' ? 7 : proxyMode === 'direct' ? 0 : null)
+    expect(payload).not.toHaveProperty('use_import_defaults')
+    if (proxyMode === 'random') expect(payload.extra).toMatchObject({ proxy_mode: 'random', random_proxy_pool_scope: 'all' })
+    else expect(payload.extra ?? {}).not.toHaveProperty('proxy_mode')
+    wrapper.unmount()
+  })
+  it('retains the inherited proxy hint for OAuth imports and other manual account types', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.text()).toContain('admin.accountImportSettings.proxyInheritHint')
+    expect(wrapper.text()).not.toContain('admin.accountImportSettings.manualApiKeyProxyHint')
+    await selectButtonByText(wrapper, 'Anthropic')
+    await selectButtonByText(wrapper, 'admin.accounts.claudeConsole')
+    expect(wrapper.text()).toContain('admin.accountImportSettings.manualApiKeyProxyHint')
+    await selectButtonByText(wrapper, 'admin.accounts.bedrockLabel')
+    expect(wrapper.text()).toContain('admin.accountImportSettings.proxyInheritHint')
+    expect(wrapper.text()).not.toContain('admin.accountImportSettings.manualApiKeyProxyHint')
+    wrapper.unmount()
+  })
+  it('creates an OpenAI API key with explicitly selected image models and raw reasoning output', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue(' Vision-Model,vision-model\nsecond-model ')
+    await wrapper.get('[data-testid="model-reasoning-content"]').setValue('enabled')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Capabilities')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(createAccountMock.mock.lastCall?.[0]).toMatchObject({ extra: {
+      image_input_models: ['Vision-Model', 'second-model'], openai_chat_reasoning_content: true
+    } })
+    wrapper.unmount()
+  })
+  it('passes image declarations to an actual Codex session import without API-key-only reasoning', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find('[data-testid="model-reasoning-content"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue('vision-model')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Codex import')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click'); await flushPromises()
+    expect(importCodexSessionMock.mock.lastCall?.[0].extra.image_input_models).toEqual(['vision-model'])
+    expect(importCodexSessionMock.mock.lastCall?.[0].extra).not.toHaveProperty('openai_chat_reasoning_content')
+    wrapper.unmount()
+  })
   it('creates an Anthropic API key with explicitly requested cache TTL billing', async () => {
     const wrapper=mountModal();await selectButtonByText(wrapper,'admin.accounts.claudeConsole')
     await wrapper.get('[data-testid="request-cache-ttl"]').setValue(true)
@@ -254,14 +320,19 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await flushPromises()
     expect(createAccountMock.mock.lastCall?.[0]).toMatchObject({ platform: 'qwen', type: 'apikey', credentials: { qwen_session_cache_enabled: true, qwen_strict_session_affinity: false } })
   })
-  it('imports a Codex account with VM execution and no active local policy', async () => {
+  it.each(['conn', 'cps'])('imports a Codex account with external connection %s and no active local policy', async connectionId => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
-    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue('vm-vision')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('VM import')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click'); await flushPromises()
-    expect(importCodexSessionMock.mock.lastCall?.[0]).toMatchObject({ proxy_id: 0, codex_ticket_enabled: false, extra: { execution_mode: 'vm2api', vm2api_connection_id: 'conn', openai_cps_enabled: false, openai_excel_bps: false, openai_codex_ticket_enabled: false } })
+    expect(importCodexSessionMock.mock.lastCall?.[0]).toMatchObject({ proxy_id: 0, codex_ticket_enabled: false, extra: { execution_mode: 'vm2api', vm2api_connection_id: connectionId, openai_excel_bps: false, openai_codex_ticket_enabled: false } })
+    expect(importCodexSessionMock.mock.lastCall?.[0].extra).not.toHaveProperty('vm2api_provider')
+    expect(importCodexSessionMock.mock.lastCall?.[0].extra.image_input_models).toEqual(['vm-vision'])
   })
   it('saves the request timezone and blocks draft model synchronization through a random pool', async () => {
     const wrapper = mountModal()
@@ -276,18 +347,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('form#create-account-form').trigger('submit.prevent'); await flushPromises()
     expect(createAccountMock.mock.lastCall?.[0].extra.openai_request_timezone).toBe('Asia/Shanghai')
   })
-  it('saves account-level CPS identity and TLS preferences on Codex imports', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'OpenAI')
-    await wrapper.get('[data-testid="create-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').trigger('click')
-    await wrapper.get('[data-testid="create-cps-tls"]').setValue('compat')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('CPS profile import')
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
-    await flushPromises()
-    expect(importCodexSessionMock.mock.lastCall?.[0].extra).toMatchObject({ openai_cps_profile: { client: 'desktop', platform: 'macos', versionMode: 'latest' }, openai_cps_tls_strategy: 'compat' })
-  })
+
   it('passes an explicit upload limit through the actual import payload', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
@@ -297,48 +357,20 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click'); await flushPromises()
     expect(importCodexSessionMock.mock.lastCall?.[0].extra.openai_upload_timeout_seconds).toBe(0)
   })
-  it('leaves untouched CPS fields omitted so import defaults can apply', async () => {
+  it('imports through the ordinary account path without retired mode controls or fields', async () => {
     const wrapper = await openCodexImportStep()
+    expect(wrapper.find('[data-testid="create-openai-cps-mode-toggle"]').exists()).toBe(false)
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
     await flushPromises()
-    expect(importCodexSessionMock.mock.lastCall?.[0].extra).not.toHaveProperty('openai_cps_enabled')
-    expect(importCodexSessionMock.mock.lastCall?.[0].extra).not.toHaveProperty('openai_cps_ticket_enabled')
+    expect(Object.keys(importCodexSessionMock.mock.lastCall?.[0].extra ?? {}).some(key => key.startsWith('openai_cps_'))).toBe(false)
   })
 
-  it('saves explicit CPS enablement and ticket preferences without altering the proxy', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'OpenAI')
-    await wrapper.get('[data-testid="create-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('[data-testid="create-openai-cps-ticket-toggle"]').trigger('click')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('CPS import')
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
-    await flushPromises()
-    expect(importCodexSessionMock.mock.lastCall?.[0]).toMatchObject({ proxy_id: null, extra: { openai_cps_enabled: true, openai_cps_ticket_enabled: true } })
-  })
 
-  it('writes explicit false after CPS is toggled off instead of inheriting enabled defaults', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'OpenAI')
-    await wrapper.get('[data-testid="create-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('[data-testid="create-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('CPS disabled')
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
-    await flushPromises()
-    expect(importCodexSessionMock.mock.lastCall?.[0].extra).toMatchObject({ openai_cps_enabled: false })
-  })
 
-  it('does not copy CPS flags to Personal Access Token imports', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'OpenAI')
-    await wrapper.get('[data-testid="create-openai-cps-mode-toggle"]').trigger('click')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('PAT import')
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await wrapper.get('[data-testid="import-codex-pat"]').trigger('click')
-    await flushPromises()
-    expect(createOpenAICodexPATMock.mock.lastCall?.[0].extra).not.toHaveProperty('openai_cps_enabled')
-  })
+
+
+
+
   it('preserves omitted Prism defaults and submits an explicit model scope', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

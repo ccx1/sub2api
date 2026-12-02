@@ -72,6 +72,8 @@ func TestRanxiContextRejectionActualHTTP(t *testing.T) {
 				if stream {
 					require.NotNil(t, result)
 					require.Equal(t, 17, result.Usage.InputTokens)
+					require.True(t, result.SLAExcluded)
+					require.True(t, result.ObservedUsageOnError)
 				}
 			})
 		}

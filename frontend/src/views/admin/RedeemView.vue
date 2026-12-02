@@ -90,10 +90,11 @@
             />
           </template>
 
-          <template #cell-code="{ value }">
+          <template #cell-code="{ value, row }">
             <div class="flex items-center space-x-2">
               <code class="font-mono text-sm text-gray-900 dark:text-gray-100">{{ value }}</code>
               <button
+                v-if="row.type !== 'lottery_purchase'"
                 @click="copyToClipboard(value)"
                 :class="[
                   'flex items-center transition-colors',
@@ -133,7 +134,9 @@
 
           <template #cell-value="{ value, row }">
             <span class="text-sm font-medium text-gray-900 dark:text-white">
-              <template v-if="row.type === 'balance' || row.type === 'shared_pool_transfer'">${{ value.toFixed(2) }}</template>
+              <template v-if="row.type === 'lottery_chances'">{{ t('redeem.drawChanceCount', { count: value }) }}</template>
+              <template v-else-if="row.type === 'lottery_purchase'">{{ formatCreditValue('-' + formatBalance(Math.abs(value))) }}</template>
+              <template v-else-if="['balance', 'shared_pool_transfer', 'lottery_reward', 'lottery_exchange'].includes(row.type)">{{ formatCreditValue(value.toFixed(2)) }}</template>
               <template v-else-if="row.type === 'subscription'">
                 {{ row.validity_days || 30 }} {{ t('admin.redeem.days') }}
                 <span v-if="row.group" class="ml-1 text-xs text-gray-500 dark:text-gray-400"
@@ -285,10 +288,10 @@
           <h2 class="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
             {{ t('admin.redeem.generateCodesTitle') }}
           </h2>
-          <form @submit.prevent="handleGenerateCodes" class="space-y-4">
+          <form data-test="generate-code-form" @submit.prevent="handleGenerateCodes" class="space-y-4">
             <div>
               <label class="input-label">{{ t('admin.redeem.codeType') }}</label>
-              <Select v-model="generateForm.type" :options="typeOptions" />
+              <Select v-model="generateForm.type" :options="typeOptions" data-test="generate-code-type" />
             </div>
             <!-- 余额/并发类型：显示数值输入 -->
             <div v-if="generateForm.type !== 'subscription' && generateForm.type !== 'invitation'">
@@ -296,14 +299,18 @@
                 {{
                   generateForm.type === 'balance'
                     ? t('admin.redeem.amount')
-                    : t('admin.redeem.columns.value')
+                    : generateForm.type === 'lottery_chances'
+                      ? t('admin.redeem.chancesPerCode')
+                      : t('admin.redeem.columns.value')
                 }}
               </label>
               <input
                 v-model.number="generateForm.value"
+                data-test="generate-code-value"
                 type="number"
                 :step="generateForm.type === 'balance' ? '0.01' : '1'"
                 :min="generateForm.type === 'balance' ? '0.01' : '1'"
+                :max="generateForm.type === 'lottery_chances' ? 10000 : undefined"
                 required
                 class="input"
               />
@@ -571,6 +578,9 @@
           </div>
           <!-- Content -->
           <div class="p-5">
+            <p v-if="generatedCodes[0]?.type === 'lottery_chances'" class="mb-3 text-sm text-gray-700 dark:text-gray-200">
+              {{ t('admin.redeem.chancesPerCode') }}: {{ t('redeem.drawChanceCount', { count: generatedCodes[0].value }) }}
+            </p>
             <div class="relative">
               <textarea
                 readonly
@@ -614,6 +624,8 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
+import { formatBalance } from '@/features/lottery/money'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -749,6 +761,7 @@ const typeOptions = computed(() => [
   { value: 'balance', label: t('admin.redeem.balance') },
   { value: 'concurrency', label: t('admin.redeem.concurrency') },
   { value: 'subscription', label: t('admin.redeem.subscription') },
+  { value: 'lottery_chances', label: t('admin.redeem.types.lottery_chances') },
   { value: 'invitation', label: t('admin.redeem.invitation') }
 ])
 
@@ -757,6 +770,7 @@ const filterTypeOptions = computed(() => [
   { value: 'balance', label: t('admin.redeem.balance') },
   { value: 'concurrency', label: t('admin.redeem.concurrency') },
   { value: 'subscription', label: t('admin.redeem.subscription') },
+  { value: 'lottery_chances', label: t('admin.redeem.types.lottery_chances') },
   { value: 'invitation', label: t('admin.redeem.invitation') }
 ])
 
@@ -1032,6 +1046,12 @@ const buildBatchUpdateFields = (): BatchUpdateRedeemCodeFields | null => {
 }
 
 const handleGenerateCodes = async () => {
+  if (generating.value) return
+  if (generateForm.type === 'lottery_chances' &&
+      (!Number.isInteger(generateForm.value) || generateForm.value < 1 || generateForm.value > 10000)) {
+    appStore.showError(t('admin.redeem.invalidLotteryChances'))
+    return
+  }
   // 订阅类型必须选择分组
   if (generateForm.type === 'subscription' && !generateForm.group_id) {
     appStore.showError(t('admin.redeem.groupRequired'))

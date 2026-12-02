@@ -36,6 +36,7 @@ func RegisterAdminRoutes(
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	registerOpenAIReauthAdminRoutes(admin, h)
 	registerAdminSharedPoolRoutes(admin, h.SharedPool)
+	registerLotteryAdminRoutes(admin, h)
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)

@@ -54,6 +54,9 @@ func validateVM2APIURL(raw string) (string, error) {
 }
 
 func newVM2APIClient(c *VM2APIConnection, encryptor SecretEncryptor) (*vm2apiClient, error) {
+	if c == nil || c.HostingProvider() != ExternalHostingProviderVM2API {
+		return nil, errors.New("该外部托管连接不使用 VM 管理接口")
+	}
 	base, err := validateVM2APIURL(c.BaseURL)
 	if err != nil || encryptor == nil {
 		return nil, errors.New("vm2api 连接配置不可用")

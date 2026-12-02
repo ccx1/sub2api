@@ -128,6 +128,11 @@ func (c *UsageBillingLaneCombiner) GetSettlementReceipt(ctx context.Context, req
 	return reader.GetSettlementReceipt(ctx, requestID, apiKeyID)
 }
 
+func (c *UsageBillingLaneCombiner) AtomicUsageBilling() bool {
+	repo, ok := c.repo.(AtomicUsageBillingRepository)
+	return ok && repo.AtomicUsageBilling()
+}
+
 // Stop 拒收新命令（之后的 Apply 直接调用底层仓储），并等待所有通道结算完已排队的命令。可重复调用。
 func (c *UsageBillingLaneCombiner) Stop() {
 	if c == nil {

@@ -18,7 +18,6 @@ type AntiDegradeStrategyProfile struct {
 	RequiresOpenAI bool            `json:"requires_openai_oauth"`
 	DiagnosticOnly bool            `json:"diagnostic_only"`
 	Overlay        bool            `json:"overlay,omitempty"`
-	RequiresCPS    bool            `json:"requires_cps,omitempty"`
 }
 
 var antiDegradeStrategyProfiles = []AntiDegradeStrategyProfile{
@@ -31,7 +30,6 @@ var antiDegradeStrategyProfiles = []AntiDegradeStrategyProfile{
 	{ID: AntiDegradeModeTLSNode24, Name: "Node.js 24 对照", Description: "保持设备身份，单独对照 Node.js 24 TLS。", Category: "诊断", IdentityMode: "device", TLSProfile: "nodejs24", MaxConcurrency: 8, Risk: "中", ApplySupported: true, RequiresOpenAI: true, DiagnosticOnly: true},
 	{ID: AntiDegradeModeTLSCodexCLI, Name: "Codex CLI 对照", Description: "保持设备身份，单独对照 Codex macOS CLI 0.155.1 的 TLS 1.2 握手模板。", Category: "诊断", IdentityMode: "device", TLSProfile: "codex_cli", MaxConcurrency: 8, Risk: "中", ApplySupported: true, RequiresOpenAI: true, DiagnosticOnly: true},
 	{ID: AntiDegradeModeLowConcurrency, Name: "低并发稳定", Description: "会话兼容配合低并发，用于排查限流和连接复用。", Category: "诊断", IdentityMode: "session", TLSProfile: "standard", MaxConcurrency: 4, Risk: "低", ApplySupported: true, RequiresOpenAI: true, DiagnosticOnly: true},
-	{ID: AntiDegradeModeTLSCPS, Name: "CPS TLS 兼容策略", Description: "仅为 CPS 请求叠加 Go/uTLS 握手兼容模板：HTTP 参考 native-tls，WS 参考 rustls/aws-lc；不替换现有身份、代理和并发策略。", Category: "CPS", IdentityMode: "account", TLSProfile: "cps_compat", MaxConcurrency: 0, Risk: "中", ApplySupported: false, RequiresOpenAI: true, Overlay: true, RequiresCPS: true},
 }
 
 func ListAntiDegradeStrategyProfiles() []AntiDegradeStrategyProfile {

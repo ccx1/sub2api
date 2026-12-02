@@ -6,7 +6,7 @@ import ProxySelector from '@/components/common/ProxySelector.vue'
 import RandomProxySettings from '@/components/account/RandomProxySettings.vue'
 import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
 vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }) }))
-vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }]) } }))
+vi.mock('@/api/admin/vm2api', () => ({ vm2apiAPI: { connections: vi.fn().mockResolvedValue([{ id: 'conn', name: 'VM', enabled: true }, { id: 'cps', name: 'CPS', provider: 'cps', enabled: true }]) } }))
 import { defaultAccountImportSettings } from '@/api/admin/accountImportSettings'
 
 const { getSettings, saveSettings, getProxies, getGroups, listGroups, showSuccess } = vi.hoisted(() => ({
@@ -36,6 +36,35 @@ const enable = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('[data-te
 const submit = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('form').trigger('submit')
 
 describe('AccountImportSettingsModal', () => {
+  it('keeps VM image model defaults editable while explaining local-only reasoning', async () => {
+    const wrapper = mountModal(); await flushPromises(); await enable(wrapper)
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue('vm-vision')
+    expect(wrapper.get('[data-testid="model-reasoning-content"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('admin.accounts.modelCapabilities.reasoningVMHint')
+    await submit(wrapper); await flushPromises()
+    expect(saveSettings.mock.lastCall?.[0]).toMatchObject({ execution_mode: 'vm2api', extra: { image_input_models: ['vm-vision'] } })
+    wrapper.unmount()
+  })
+  it('saves and restores explicit model capability defaults, including clearing and false', async () => {
+    const wrapper = mountModal(); await flushPromises(); await enable(wrapper)
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue('vision-model')
+    await wrapper.get('[data-testid="model-reasoning-content"]').setValue('enabled')
+    await submit(wrapper); await flushPromises()
+    const saved = saveSettings.mock.lastCall?.[0]
+    expect(saved.extra).toMatchObject({ image_input_models: ['vision-model'], openai_chat_reasoning_content: true })
+    wrapper.unmount(); getSettings.mockResolvedValue(saved)
+    const reopened = mountModal(); await flushPromises()
+    expect((reopened.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('vision-model')
+    await reopened.get('[data-testid="model-image-models"]').setValue('')
+    await reopened.get('[data-testid="model-reasoning-content"]').setValue('disabled')
+    await submit(reopened); await flushPromises()
+    expect(saveSettings.mock.lastCall?.[0].extra).toMatchObject({ image_input_models: [], openai_chat_reasoning_content: false })
+    reopened.unmount()
+  })
   it('saves explicit OAuth scheduling and adopted TTL defaults then restores them', async () => {
     const wrapper=mountModal();await flushPromises();await enable(wrapper)
     await wrapper.get('[data-testid="json_import_auto_schedule-openai"]').setValue(false)
@@ -233,13 +262,13 @@ describe('AccountImportSettingsModal', () => {
     expect(wrapper.text()).not.toContain('vm2api.addConnection')
     wrapper.unmount()
   })
-  it('saves VM defaults with local strategy defaults disabled', async () => {
+  it.each(['conn', 'cps'])('saves external connection %s defaults with local strategy defaults disabled', async connectionId => {
     const wrapper = mountModal(); await flushPromises(); await enable(wrapper)
     await wrapper.get('[data-testid="import-upstream-group-sync"]').trigger('click')
-    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId: 'conn' })
+    wrapper.getComponent(AccountExecutionSettings).vm.$emit('update:modelValue', { mode: 'vm2api', connectionId })
     await flushPromises(); await submit(wrapper); await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0]).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn', codex_ticket_enabled: false, excel_bps_enabled: false, protection_enabled: false, upstream_billing_probe_enabled: false, upstream_billing_group_sync_enabled: false, proxy_mode: 'preserve', proxy_id: null })
-    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_prism_browser: false })
+    expect(saveSettings.mock.lastCall?.[0]).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: connectionId, codex_ticket_enabled: false, excel_bps_enabled: false, protection_enabled: false, upstream_billing_probe_enabled: false, upstream_billing_group_sync_enabled: false, proxy_mode: 'preserve', proxy_id: null })
+    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_prism_browser: false })
     wrapper.unmount()
   })
   it('reloads VM defaults and allows independently enabling local ticket and BPS switches', async () => {
@@ -251,7 +280,7 @@ describe('AccountImportSettingsModal', () => {
     await submit(wrapper)
     await flushPromises()
     const vmSettings = saveSettings.mock.lastCall?.[0]
-    expect(vmSettings.extra).toEqual({ openai_request_timezone: 'Asia/Shanghai', openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_prism_browser: false })
+    expect(vmSettings.extra).toEqual({ openai_request_timezone: 'Asia/Shanghai', openai_prism_browser: false })
     getSettings.mockResolvedValue(vmSettings)
     await wrapper.setProps({ show: false })
     await wrapper.setProps({ show: true })
@@ -282,134 +311,31 @@ describe('AccountImportSettingsModal', () => {
     expect(saveSettings).not.toHaveBeenCalled()
     wrapper.unmount()
   })
-  it('clears a custom CPS profile without restoring it as an explicit Desktop default', async () => {
+  it('drops retired mode defaults while keeping other account defaults editable', async () => {
     getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: {
       openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_tls_strategy: 'compat',
-      openai_cps_profile: { mode: 'custom', userAgent: 'codex_exec/0.155.0 (Linux 6.8.0; x86_64) unknown' }
+      openai_cps_profile: { mode: 'custom' }, custom: 'keep'
     } })
     const wrapper = mountModal()
     await flushPromises()
-    await wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').trigger('click')
-    expect(wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="import-settings-cps"]').exists()).toBe(false)
     await submit(wrapper)
     await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_tls_strategy: 'compat' })
-    getSettings.mockResolvedValue(saveSettings.mock.lastCall?.[0])
-    await wrapper.setProps({ show: false })
-    await wrapper.setProps({ show: true })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').attributes('aria-checked')).toBe('false')
+    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ custom: 'keep' })
     wrapper.unmount()
   })
 
-  it('ignores an unapplied Profile draft when CPS is disabled while retaining valid preferences', async () => {
-    const profile = { client: 'cli', platform: 'linux', versionMode: 'latest' }
-    getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: {
-      openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_tls_strategy: 'compat', openai_cps_profile: profile
-    } })
-    const wrapper = mountModal()
-    await flushPromises()
-    await wrapper.get('[data-testid="cps-profile-settings"] textarea').setValue('{bad')
-    expect(wrapper.get('[data-testid="import-settings-save"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="import-settings-cps"]').trigger('click')
-    expect(wrapper.get('[data-testid="import-settings-save"]').attributes('disabled')).toBeUndefined()
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_cps_enabled: false, openai_cps_ticket_enabled: true, openai_cps_tls_strategy: 'compat', openai_cps_profile: profile })
-    await wrapper.get('[data-testid="import-settings-cps"]').trigger('click')
-    expect(wrapper.get('[data-testid="import-settings-save"]').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
 
-  it('allows clearing an invalid Profile draft while CPS stays enabled', async () => {
-    getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: {
-      openai_cps_enabled: true, openai_cps_profile: { client: 'cli', platform: 'linux', versionMode: 'latest' }
-    } })
-    const wrapper = mountModal()
-    await flushPromises()
-    await wrapper.get('[data-testid="cps-profile-settings"] textarea').setValue('{bad')
-    await wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').trigger('click')
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_cps_enabled: true })
-    expect(wrapper.get('[data-testid="import-settings-save"]').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
 
-  it.each(['bps', 'prism'])('blocks CPS with %s and saves after the conflicting mode is disabled', async mode => {
-    getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: { openai_cps_enabled: true } })
-    const wrapper = mountModal()
-    await flushPromises()
-    if (mode === 'bps') await wrapper.get('[data-testid="import-settings-excel-bps"]').trigger('click')
-    else await wrapper.get('[data-testid="import-settings-prism-toggle"]').setValue(true)
-    expect(wrapper.text()).toContain('admin.accounts.openai.cpsProfile.modeConflict')
-    await submit(wrapper)
-    expect(saveSettings).not.toHaveBeenCalled()
-    if (mode === 'bps') await wrapper.get('[data-testid="import-settings-excel-bps"]').trigger('click')
-    else await wrapper.get('[data-testid="import-settings-prism-toggle"]').setValue(false)
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings).toHaveBeenCalledOnce()
-    expect(saveSettings.mock.lastCall?.[0].extra.openai_cps_enabled).toBe(true)
-    wrapper.unmount()
-  })
 
-  it('persists explicit CPS borrowing off and TLS inheritance independently', async () => {
-    getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: {
-      openai_cps_enabled: true, openai_cps_ticket_enabled: true, openai_cps_tls_strategy: 'compat'
-    } })
-    const wrapper = mountModal()
-    await flushPromises()
-    await wrapper.get('[data-testid="import-settings-cps-ticket"]').trigger('click')
-    await wrapper.get('[data-testid="import-cps-tls"]').setValue('inherit')
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toEqual({ openai_cps_enabled: true, openai_cps_ticket_enabled: false, openai_cps_tls_strategy: 'inherit' })
-    getSettings.mockResolvedValue(saveSettings.mock.lastCall?.[0])
-    await wrapper.setProps({ show: false })
-    await wrapper.setProps({ show: true })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="import-settings-cps-ticket"]').attributes('aria-checked')).toBe('false')
-    expect(wrapper.get<HTMLSelectElement>('[data-testid="import-cps-tls"]').element.value).toBe('inherit')
-    wrapper.unmount()
-  })
 
-  it('saves and reloads CPS identity and TLS defaults independently', async () => {
-    getSettings.mockResolvedValue({ ...defaultAccountImportSettings(), enabled: true, extra: { openai_cps_enabled: true } })
-    const wrapper = mountModal()
-    await flushPromises()
-    await wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').trigger('click')
-    await wrapper.get('[data-testid="import-cps-tls"]').setValue('compat')
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toMatchObject({ openai_cps_profile: { client: 'desktop', platform: 'macos', versionMode: 'latest' }, openai_cps_tls_strategy: 'compat' })
-    getSettings.mockResolvedValue(saveSettings.mock.lastCall?.[0])
-    await wrapper.setProps({ show: false }); await wrapper.setProps({ show: true }); await flushPromises()
-    expect(wrapper.get('[data-testid="cps-profile-settings"] [role="switch"]').attributes('aria-checked')).toBe('true')
-    expect((wrapper.get('[data-testid="import-cps-tls"]').element as HTMLSelectElement).value).toBe('compat')
-    wrapper.unmount()
-  })
-  it('saves and restores CPS switches without changing proxy or ticket defaults', async () => {
-    const original = { ...defaultAccountImportSettings(), enabled: true, proxy_mode: 'random' as const, extra: { custom: 'keep', random_proxy_empty_pool_policy: 'direct' } }
-    getSettings.mockResolvedValue(original)
-    const wrapper = mountModal()
-    await flushPromises()
-    await wrapper.get('[data-testid="import-settings-cps"]').trigger('click')
-    await wrapper.get('[data-testid="import-settings-cps-ticket"]').trigger('click')
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0]).toMatchObject({ proxy_mode: 'random', codex_ticket_enabled: original.codex_ticket_enabled, extra: { custom: 'keep', openai_cps_enabled: true, openai_cps_ticket_enabled: true, random_proxy_empty_pool_policy: 'direct' } })
-    getSettings.mockResolvedValue(saveSettings.mock.lastCall?.[0])
-    await wrapper.setProps({ show: false })
-    await wrapper.setProps({ show: true })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="import-settings-cps-ticket"]').attributes('aria-checked')).toBe('true')
-    await wrapper.get('[data-testid="import-settings-cps"]').trigger('click')
-    await submit(wrapper)
-    await flushPromises()
-    expect(saveSettings.mock.lastCall?.[0].extra).toMatchObject({ openai_cps_enabled: false, openai_cps_ticket_enabled: true })
-    wrapper.unmount()
-  })
+
+
+
+
+
+
+
   it('saves, restores and clears Prism defaults as one configuration family', async () => {
     const wrapper = mountModal()
     await flushPromises()

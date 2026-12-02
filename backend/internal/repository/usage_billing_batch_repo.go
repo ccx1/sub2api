@@ -91,6 +91,13 @@ func (r *usageBillingRepository) ApplyBatch(ctx context.Context, cmds []*service
 	if err := applyUsageBillingBatchAccountQuotas(ctx, tx, cmds, applied, outcomes); err != nil {
 		return nil, err
 	}
+	for i, cmd := range cmds {
+		if outcomes[i].Err == nil {
+			if err := settleAtomicBillingUsage(ctx, tx, cmd, outcomes[i].Result); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -114,6 +121,9 @@ func validateUsageBillingBatch(cmds []*service.UsageBillingCommand) (int64, erro
 			return 0, errUsageBillingBatchReceipt
 		}
 		cmd.Normalize()
+		if err := validateAtomicBillingUsage(cmd); err != nil {
+			return 0, err
+		}
 		if cmd.RequestID == "" {
 			return 0, service.ErrUsageBillingRequestIDRequired
 		}

@@ -31,7 +31,7 @@
           <div class="flex-shrink-0 text-right">
             <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('admin.users.currentBalance') }}</p>
             <p class="text-xl font-bold text-gray-900 dark:text-white">
-              ${{ user.balance?.toFixed(2) || '0.00' }}
+              {{ formatCreditValue(user.balance?.toFixed(2) || '0.00') }}
             </p>
           </div>
         </div>
@@ -42,7 +42,7 @@
             <template v-else>&nbsp;</template>
           </p>
           <p class="ml-4 flex-shrink-0 text-xs text-gray-500 dark:text-dark-400">
-            {{ t('admin.users.totalRecharged') }}: <span class="font-semibold text-emerald-600 dark:text-emerald-400">${{ totalRecharged.toFixed(2) }}</span>
+            {{ t('admin.users.totalRecharged') }}: <span class="font-semibold text-emerald-600 dark:text-emerald-400">{{ formatCreditValue(totalRecharged.toFixed(2)) }}</span>
           </p>
         </div>
       </div>
@@ -172,6 +172,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI, type BalanceHistoryItem } from '@/api/admin'
@@ -253,7 +254,7 @@ const isSubscriptionType = (type: string) => type === 'subscription'
 
 // Icon name based on type
 const getIconName = (item: BalanceHistoryItem) => {
-  if (isBalanceType(item.type)) return 'dollar'
+  if (isBalanceType(item.type)) return 'credit'
   if (isSubscriptionType(item.type)) return 'badge'
   return 'bolt' // concurrency
 }
@@ -308,6 +309,8 @@ const getItemTitle = (item: BalanceHistoryItem) => {
       return item.value >= 0 ? t('redeem.balanceAddedAdmin') : t('redeem.balanceDeductedAdmin')
     case 'concurrency':
       return t('redeem.concurrencyAddedRedeem')
+    case 'lottery_chances':
+      return t('redeem.lotteryChancesRedeemed')
     case 'admin_concurrency':
       return item.value >= 0 ? t('redeem.concurrencyAddedAdmin') : t('redeem.concurrencyReducedAdmin')
     case 'subscription':
@@ -319,9 +322,10 @@ const getItemTitle = (item: BalanceHistoryItem) => {
 
 // Format display value
 const formatValue = (item: BalanceHistoryItem) => {
+  if (item.type === 'lottery_chances') return `+${t('redeem.drawChanceCount', { count: item.value })}`
   if (isBalanceType(item.type)) {
     const sign = item.value >= 0 ? '+' : ''
-    return `${sign}$${item.value.toFixed(2)}`
+    return formatCreditValue(`${sign}${item.value.toFixed(2)}`)
   }
   if (isSubscriptionType(item.type)) {
     const days = item.validity_days || Math.round(item.value)

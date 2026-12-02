@@ -26,15 +26,16 @@
             <span class="text-xs text-gray-400 ml-2">{{ t('profile.balanceNotify.thresholdHint') }}</span>
           </label>
           <div class="flex items-center gap-2">
-            <span class="text-gray-500">$</span>
+            <span v-if="creditPrefix()" class="shrink-0 text-gray-500">{{ creditPrefix() }}</span>
             <input
               v-model.number="customThreshold"
               type="number"
               min="0"
               step="0.01"
-              class="input flex-1"
-              :placeholder="systemDefaultThreshold > 0 ? `${t('profile.balanceNotify.systemDefault')} $${systemDefaultThreshold}` : t('profile.balanceNotify.thresholdPlaceholder')"
+              class="input min-w-0 flex-1"
+              :placeholder="systemDefaultThreshold > 0 ? `${t('profile.balanceNotify.systemDefault')} ${formatCreditValue(systemDefaultThreshold)}` : t('profile.balanceNotify.thresholdPlaceholder')"
             />
+            <span v-if="creditSuffix()" class="shrink-0 text-gray-500">{{ creditSuffix() }}</span>
             <button
               @click="handleThresholdUpdate"
               :disabled="savingThreshold"
@@ -135,7 +136,7 @@
             <input
               v-model="newEmail"
               type="email"
-              class="input flex-1"
+              class="input min-w-0 flex-1"
               :placeholder="t('profile.balanceNotify.emailPlaceholder')"
               @keyup.enter="addPendingEmail"
             />
@@ -157,6 +158,7 @@
 </template>
 
 <script setup lang="ts">
+import { creditPrefix, creditSuffix, formatCreditValue } from '@/utils/creditDisplay'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'

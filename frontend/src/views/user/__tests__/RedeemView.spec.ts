@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import RedeemView from '../RedeemView.vue'
 
 const { redeem, getHistory, refreshUser, fetchActiveSubscriptions, showError, showWarning, showSuccess } = vi.hoisted(() => ({
@@ -27,7 +27,11 @@ vi.mock('@/stores/app', () => ({
 }))
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  return { ...actual, useI18n: () => ({ t: (key: string, params?: { count?: number }) => {
+    if (key === 'redeem.lotteryChancesAdded') return `已获得 ${params?.count} 次抽奖机会`
+    if (key === 'redeem.drawChanceCount') return `${params?.count} 次`
+    return key
+  } }) }
 })
 
 async function submitCode() {
@@ -65,6 +69,68 @@ describe('RedeemView refresh after redemption', () => {
     expect(wrapper.text()).toContain('共享收益转入余额')
     expect(wrapper.text()).not.toContain('redeem.balanceAddedRedeem')
     expect(wrapper.text()).not.toContain('12.3456 redeem.requests')
+    expect(redeem).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('redeems a chance code, shows the awarded draw count and refreshes its history', async () => {
+    redeem.mockResolvedValue({ type: 'lottery_chances', value: 7, message: 'Code applied', new_balance: 10, new_concurrency: 2 })
+    getHistory.mockResolvedValueOnce({ items: [], total: 0 }).mockResolvedValueOnce({
+      items: [{ id: 18, code: 'CHANCES-CODE', type: 'lottery_chances', value: 7, used_at: '2026-11-27T00:00:00Z' }], total: 1
+    })
+    const wrapper = mount(RedeemView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true, RouterLink: RouterLinkStub } }
+    })
+    await flushPromises()
+    await wrapper.get('input#code').setValue(' CHANCES-CODE ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(redeem).toHaveBeenCalledWith('CHANCES-CODE')
+    expect(wrapper.get('[data-test="lottery-chances-success"]').text()).toBe('已获得 7 次抽奖机会')
+    expect(wrapper.findComponent(RouterLinkStub).props('to')).toBe('/lottery')
+    expect(wrapper.text()).toContain('redeem.lotteryChancesRedeemed')
+    expect(wrapper.text()).toContain('+7 次')
+    expect(wrapper.text()).not.toContain('7 redeem.requests')
+    expect(wrapper.text()).not.toContain('redeem.newBalance')
+    expect(wrapper.text()).not.toContain('redeem.newConcurrency')
+    expect(fetchActiveSubscriptions).not.toHaveBeenCalled()
+    expect(getHistory).toHaveBeenCalledTimes(2)
+    expect(showSuccess).toHaveBeenCalledWith('redeem.codeRedeemSuccess')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['lottery_reward', 'lotteryReward', 'LOTTERY-D-9223372036854775807', '幸运抽奖获得：幸运红包'],
+    ['lottery_exchange', 'lotteryExchange', 'LOTTERY-E-9223372036854775807', '幸运抽奖碎片兑换：星耀碎片'],
+  ])('shows %s as a balance credit with its own source and full reference', async (type, title, code, notes) => {
+    getHistory.mockResolvedValue({ items: [{ id: 12, code, type, value: 10.2, notes, used_at: '2026-11-27T00:00:00Z' }], total: 21 })
+    const wrapper = mount(RedeemView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain(`redeem.${title}`)
+    expect(wrapper.text()).toContain('+$10.20')
+    expect(wrapper.text()).toContain(code)
+    expect(wrapper.text()).toContain(notes)
+    expect(wrapper.text()).not.toContain('redeem.balanceAddedRedeem')
+    expect(wrapper.text()).not.toContain('10.2 redeem.requests')
+    const source = wrapper.findAll('p').find(item => item.attributes('title') === code)!
+    expect(source.text()).toBe(code)
+    expect(source.classes()).toContain('break-all')
+    await wrapper.findAll('button').find(button => button.text() === 'pagination.next')!.trigger('click')
+    await flushPromises()
+    expect(getHistory).toHaveBeenLastCalledWith(2, 20)
+    expect(redeem).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([-1.25, -0.00000001])('shows a chance purchase as a balance deduction (%s USD)', async value => {
+    getHistory.mockResolvedValue({ items: [{ id: 18, code: 'LOTTERY-P-18', type: 'lottery_purchase', value, notes: '余额兑换抽奖次数：7 次', used_at: '2026-11-27T00:00:00Z' }], total: 1 })
+    const wrapper = mount(RedeemView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('redeem.lotteryPurchase')
+    expect(wrapper.text()).toContain(value === -1.25 ? '-$1.25' : '-$0.00000001')
+    expect(wrapper.text()).toContain('余额兑换抽奖次数：7 次')
+    expect(wrapper.text()).toContain('LOTTERY-P-18')
+    expect(wrapper.findAll('p').some(item => item.text().startsWith('-$') && item.classes().includes('text-red-600'))).toBe(true)
     expect(redeem).not.toHaveBeenCalled()
     wrapper.unmount()
   })

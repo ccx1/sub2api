@@ -35,6 +35,7 @@
           <thead>
             <tr class="border-b border-gray-100 text-left text-gray-500 dark:border-dark-700 dark:text-gray-400">
               <th class="px-4 py-3">{{ t('vm2api.name') }}</th>
+              <th class="px-4 py-3">{{ t('vm2api.provider') }}</th>
               <th class="px-4 py-3">{{ t('vm2api.address') }}</th>
               <th class="px-4 py-3">{{ t('vm2api.tenant') }}</th>
               <th class="px-4 py-3">{{ t('vm2api.runtime') }}</th>
@@ -45,9 +46,10 @@
           <tbody>
             <tr v-for="item in connections" :key="item.id" :data-testid="`vm-row-${item.id}`" class="border-b border-gray-100 last:border-b-0 dark:border-dark-700">
               <td class="max-w-48 break-words px-4 py-3 font-medium text-gray-900 dark:text-white">{{ item.name || item.id }}</td>
+              <td class="whitespace-nowrap px-4 py-3" data-testid="hosting-provider-label">{{ t(externalHostingProviderKey(item.provider)) }}</td>
               <td class="max-w-64 break-all px-4 py-3 font-mono text-xs">{{ item.base_url }}</td>
-              <td class="max-w-40 break-all px-4 py-3">{{ item.tenant_user_id }}</td>
-              <td class="whitespace-nowrap px-4 py-3">{{ item.runtime_type === 'docker' ? 'Docker' : item.runtime_type.toUpperCase() }}</td>
+              <td class="max-w-40 break-all px-4 py-3">{{ externalHostingProvider(item.provider) === 'vm2api' ? item.tenant_user_id : '—' }}</td>
+              <td class="whitespace-nowrap px-4 py-3">{{ externalHostingProvider(item.provider) === 'vm2api' ? item.runtime_type === 'docker' ? 'Docker' : item.runtime_type.toUpperCase() : '—' }}</td>
               <td class="px-4 py-3"><span class="badge whitespace-nowrap" :class="item.enabled ? 'badge-success' : 'badge-gray'">{{ t(item.enabled ? 'common.enabled' : 'common.disabled') }}</span></td>
               <td class="px-4 py-3">
                 <div class="flex flex-wrap gap-2">
@@ -88,6 +90,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import VMConnectionDialog from '@/components/admin/vm2api/VMConnectionDialog.vue'
 import { vm2apiAPI, type VM2APIConnection } from '@/api/admin/vm2api'
+import { externalHostingProvider, externalHostingProviderKey } from '@/utils/externalHosting'
 
 const { t } = useI18n()
 const connections = ref<VM2APIConnection[]>([])

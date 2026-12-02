@@ -194,23 +194,8 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 		ctx = context.WithValue(ctx, videoSettlementKey{}, videoReceipt)
 	}
-	// CPS 原始生图响应可以没有 token totals，已确认交付的图片仍按原图片计费规则结算。
-	// CPS 普通请求也必须保留可见的 usage 行；上游只报告部分 token 时按已知 token
-	// 计费，完全没有权威 token 时保留 0 token，避免把未知消耗伪造成可计费 token。
-	usageUnavailable := result.UsageUnavailable
-	cpsAccount := input.Account != nil && input.Account.IsOpenAICPSModeEnabled()
-	if usageUnavailable && !cpsAccount {
+	if result.UsageUnavailable {
 		return errors.New("upstream usage unavailable; token usage was not recorded and request was not billed")
-	}
-	if usageUnavailable && cpsAccount && result.ImageCount == 0 {
-		logger.L().With(
-			zap.String("component", "service.openai_gateway"),
-			zap.Int64("account_id", input.Account.ID),
-			zap.String("request_id", result.RequestID),
-			zap.String("model", result.Model),
-			zap.String("upstream_model", result.UpstreamModel),
-			zap.String("upstream_endpoint", result.UpstreamEndpoint),
-		).Warn("openai_usage.cps_upstream_usage_missing")
 	}
 	if s.rateLimitService != nil && input.Account != nil && input.Account.Platform == PlatformOpenAI {
 		s.rateLimitService.ResetOpenAI403Counter(ctx, input.Account.ID)
@@ -486,6 +471,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		imageSizeBreakdown["image_cache_read_tokens"] = result.Usage.ImageCacheReadTokens
 	}
 	usageLog := &UsageLog{
+		SLAExcluded:              result.SLAExcluded,
 		CustomerCostDetails:      customerCostDetails,
 		UserID:                   user.ID,
 		APIKeyID:                 apiKey.ID,

@@ -2,7 +2,6 @@
  * Core Type Definitions for Sub2API Frontend
  */
 
-import type { OpenAICPSProfile } from '@/utils/openaiCPSProfile'
 
 // ==================== Common Types ====================
 
@@ -215,6 +214,7 @@ export interface LoginAgreementDocument {
 }
 
 export interface PublicSettings {
+  credit_display?: import('./creditDisplay').CreditDisplaySettings
   excel_bps_enabled?: boolean
   prism_browser_enabled?: boolean
   registration_enabled: boolean
@@ -1191,6 +1191,7 @@ export interface Proxy {
   quality_grade?: string
   quality_summary?: string
   quality_checked?: number
+  latency_checked_at?: string
   expires_at: string | null
   fallback_mode: 'none' | 'proxy' | 'direct'
   backup_proxy_id?: number | null
@@ -1231,6 +1232,8 @@ export interface ProxyQualityCheckResult {
   exit_ip?: string
   country?: string
   country_code?: string
+  region?: string
+  city?: string
   base_latency_ms?: number
   passed_count: number
   warn_count: number
@@ -1642,6 +1645,7 @@ export interface Account {
   opencode_go_usage?: OpenCodeGoUsageState
   // Extra fields including Codex usage, OpenAI compact capability, and model-level rate limits.
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
+    readonly vm2api_provider?: 'vm2api' | 'cps'
     proxy_mode?: 'random'
     random_proxy_pool_scope?: 'all' | 'selected' | 'group'
     random_proxy_group_id?: number | null
@@ -1660,10 +1664,6 @@ export interface Account {
     upstream_billing_probe_enabled?: boolean
     upstream_billing_group_sync_enabled?: boolean
     upstream_billing_rate_sync_enabled?: boolean
-    openai_cps_enabled?: boolean
-    openai_cps_ticket_enabled?: boolean
-    openai_cps_profile?: OpenAICPSProfile
-    openai_cps_tls_strategy?: 'inherit' | 'compat'
     upstream_billing_probe?: UpstreamBillingProbeSnapshot
     codex_reset_credit_snapshot?: {
       available_count?: number
@@ -1691,7 +1691,7 @@ export interface Account {
   proxy_fallback_origin_name?: string | null
   concurrency: number
   load_factor?: number | null
-  current_concurrency?: number // Real-time concurrency count from Redis
+  current_concurrency?: number | null // Redis slot count; null means observation unavailable
   scheduler_score?: {
     base_score: number
     sticky_score?: number
@@ -1809,6 +1809,10 @@ export interface AccountSchedulerGroupScore {
 
 // Account Usage types
 export interface WindowStats {
+  updated_at?: string
+  lifetime_status?: 'loading' | 'ready' | 'stale' | 'unavailable'
+  lifetime_updated_at?: string
+  upstream_errors?: number | null // 运维监控关闭或统计失败时不返回
   requests: number
   tokens: number
   cost: number // Account cost (account multiplier)
@@ -1891,7 +1895,7 @@ export interface GrokBillingSummary {
 }
 
 export interface AccountUsageInfo {
-  source?: 'passive' | 'active'
+  source?: 'passive' | 'active' | 'cps'
   updated_at: string | null
   five_hour: UsageProgress | null
   seven_day: UsageProgress | null
@@ -2237,7 +2241,7 @@ export interface CodexSessionImportResult {
 
 // ==================== Usage & Redeem Types ====================
 
-export type RedeemCodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation' | 'shared_pool_transfer'
+export type RedeemCodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation' | 'shared_pool_transfer' | 'lottery_reward' | 'lottery_exchange' | 'lottery_purchase' | 'lottery_chances'
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber' | 'live'
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 export type ImageSizeBreakdown = Record<string, number>
@@ -2267,6 +2271,8 @@ export interface UsageLog {
   account_id: number | null
   request_id: string
   model: string
+  /** Final response model; only present for user rows when the channel enables expose_response_model. */
+  response_model?: string | null
   service_tier?: string | null
   reasoning_effort?: string | null
   inbound_endpoint?: string | null
@@ -2771,6 +2777,7 @@ export interface AccountUsageHistory {
   cost: number
   actual_cost: number // Account cost (account multiplier)
   user_cost: number // User/API key billed cost (group multiplier)
+  upstream_errors?: number | null // Absent when ops monitoring is disabled
 }
 
 export interface AccountUsageSummary {
@@ -2786,6 +2793,8 @@ export interface AccountUsageSummary {
   avg_daily_requests: number
   avg_daily_tokens: number
   avg_duration_ms: number
+  total_upstream_errors?: number | null // Absent when ops monitoring is disabled
+  today_upstream_errors?: number | null
   today: {
     date: string
     cost: number

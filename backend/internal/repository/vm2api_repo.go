@@ -16,13 +16,13 @@ type vm2apiRepository struct{ db *sql.DB }
 
 func NewVM2APIRepository(db *sql.DB) service.VM2APIRepository { return &vm2apiRepository{db: db} }
 
-const vm2apiConnectionColumns = `id,name,base_url,management_key_ciphertext,tenant_user_id,runtime_type,proxy_id,enabled`
+const vm2apiConnectionColumns = `id,name,base_url,management_key_ciphertext,tenant_user_id,runtime_type,proxy_id,enabled,provider`
 
 type vm2apiScanner interface{ Scan(...any) error }
 
 func scanVM2APIConnection(row vm2apiScanner) (*service.VM2APIConnection, error) {
 	c := &service.VM2APIConnection{}
-	err := row.Scan(&c.ID, &c.Name, &c.BaseURL, &c.ManagementKeyCiphertext, &c.TenantUserID, &c.RuntimeType, &c.ProxyID, &c.Enabled)
+	err := row.Scan(&c.ID, &c.Name, &c.BaseURL, &c.ManagementKeyCiphertext, &c.TenantUserID, &c.RuntimeType, &c.ProxyID, &c.Enabled, &c.Provider)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -48,24 +48,36 @@ func (r *vm2apiRepository) GetConnection(ctx context.Context, id string) (*servi
 	return scanVM2APIConnection(r.featureReader(ctx).QueryRowContext(ctx, `SELECT `+vm2apiConnectionColumns+` FROM vm2api_connections WHERE id=$1`, id))
 }
 func (r *vm2apiRepository) SaveConnection(ctx context.Context, c *service.VM2APIConnection) error {
-	_, err := r.db.ExecContext(ctx, `INSERT INTO vm2api_connections(`+vm2apiConnectionColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	result, err := r.db.ExecContext(ctx, `INSERT INTO vm2api_connections(`+vm2apiConnectionColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
         ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,base_url=EXCLUDED.base_url,
         management_key_ciphertext=EXCLUDED.management_key_ciphertext,tenant_user_id=EXCLUDED.tenant_user_id,
-        runtime_type=EXCLUDED.runtime_type,proxy_id=EXCLUDED.proxy_id,enabled=EXCLUDED.enabled,updated_at=NOW()`, c.ID, c.Name, c.BaseURL, c.ManagementKeyCiphertext, c.TenantUserID, c.RuntimeType, c.ProxyID, c.Enabled)
+		runtime_type=EXCLUDED.runtime_type,proxy_id=EXCLUDED.proxy_id,enabled=EXCLUDED.enabled,provider=EXCLUDED.provider,updated_at=NOW()
+        WHERE vm2api_connections.provider=EXCLUDED.provider`, c.ID, c.Name, c.BaseURL, c.ManagementKeyCiphertext, c.TenantUserID, c.RuntimeType, c.ProxyID, c.Enabled, c.HostingProvider())
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count != 1 {
+		return errors.New("外部托管类型已变化，请刷新后新增连接")
+	}
 	return err
 }
 
-const vm2apiBindingColumns = `account_id,connection_id,vm_id,key_id,key_ciphertext,handoff_ciphertext,credential_digest,imported_digest,identity_digest,desired_state,observed_state,generation,last_error,last_sync_at,attempts`
+const vm2apiBindingColumns = `account_id,connection_id,vm_id,key_id,key_ciphertext,handoff_ciphertext,credential_digest,imported_digest,identity_digest,desired_state,observed_state,generation,last_error,last_sync_at,attempts,provider_state`
 
 func scanVM2APIBinding(row vm2apiScanner) (*service.VM2APIAccountBinding, error) {
 	b := &service.VM2APIAccountBinding{}
 	var last sql.NullTime
-	err := row.Scan(&b.AccountID, &b.ConnectionID, &b.VMID, &b.KeyID, &b.KeyCiphertext, &b.HandoffCiphertext, &b.CredentialDigest, &b.ImportedDigest, &b.IdentityDigest, &b.DesiredState, &b.ObservedState, &b.Generation, &b.LastError, &last, &b.Attempts)
+	var providerState []byte
+	err := row.Scan(&b.AccountID, &b.ConnectionID, &b.VMID, &b.KeyID, &b.KeyCiphertext, &b.HandoffCiphertext, &b.CredentialDigest, &b.ImportedDigest, &b.IdentityDigest, &b.DesiredState, &b.ObservedState, &b.Generation, &b.LastError, &last, &b.Attempts, &providerState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if last.Valid {
 		b.LastSyncAt = &last.Time
+	}
+	if err == nil && len(providerState) > 0 {
+		err = json.Unmarshal(providerState, &b.ProviderState)
 	}
 	return b, err
 }
@@ -205,7 +217,7 @@ func (r *vm2apiRepository) refreshAccount(ctx context.Context, id int64, force b
 	if b.ObservedState == "deleted" && service.VM2APIDesiredState(state) != "deleted" && conn != "" && hasVM2APIImportCredentials(state.Account) {
 		_, err = tx.ExecContext(ctx, `UPDATE vm2api_account_bindings SET connection_id=$2,vm_id=$3,
                 key_id='',key_ciphertext='',handoff_ciphertext='',credential_digest='',imported_digest='',
-				identity_digest='',desired_state=$4,observed_state='pending',generation=generation+1,
+				identity_digest='',provider_state='{}'::jsonb,desired_state=$4,observed_state='pending',generation=generation+1,
 				attempts=0,last_error='',next_attempt_at=NOW(),updated_at=NOW() WHERE account_id=$1`, id, conn, "sub2api-"+uuid.NewString(), desiredForConnection)
 		if err != nil {
 			return err

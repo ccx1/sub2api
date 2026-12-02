@@ -7,6 +7,7 @@ import (
 
 // AdminHandlers contains all admin-related HTTP handlers
 type AdminHandlers struct {
+	Lottery                *admin.LotteryHandler
 	OpenAIOAuthReauth      *admin.OpenAIOAuthReauthHandler
 	AccountTokenGuardV2    *admin.AccountTokenGuardV2Handler
 	OpenAIExcelOAuth       *admin.OpenAIExcelOAuthHandler
@@ -58,6 +59,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
+	Lottery          *LotteryHandler
 	SharedPool       *SharedPoolHandler
 	Auth             *AuthHandler
 	User             *UserHandler

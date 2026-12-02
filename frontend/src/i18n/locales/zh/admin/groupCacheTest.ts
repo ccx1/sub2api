@@ -45,7 +45,7 @@ export default {
   "cacheWrite": "缓存写入",
   "reportedRounds": "{count} 轮完整报告",
   "repeatOnly": "重复轮次合计",
-  "billed": "实际扣费（USD）",
+  "billed": "实际扣费（@:{'creditDisplay.unit'}）",
   "billsMatched": "已核对 {count} / {total} 笔",
   "resultHint": "命中率按缓存读取 token ÷ 总输入 token 计算；重复轮次按 token 加权。数据来自网关响应，不保证上游物理缓存。首轮也可能命中，账号切换、模型映射或缓存门槛会影响结果。",
   "round": "轮次",

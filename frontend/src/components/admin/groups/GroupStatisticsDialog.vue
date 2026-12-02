@@ -42,7 +42,7 @@
         >
           <p class="text-xs text-gray-500 dark:text-gray-400">{{ item.label }}</p>
           <p class="mt-2 break-all text-lg font-semibold tabular-nums text-gray-900 dark:text-white">
-            ${{ money(item.value) }}
+            {{ item.isCredit ? formatCreditValue(money(item.value)) : '$' + money(item.value) }}
           </p>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ item.note }}</p>
         </div>
@@ -75,11 +75,11 @@
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-gray-400">{{ t("admin.groups.statistics.balanceCost") }}</dt>
-          <dd>${{ money(stats.balance_cost) }}</dd>
+          <dd>{{ formatCreditValue(money(stats.balance_cost)) }}</dd>
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-gray-400">{{ t("admin.groups.statistics.subscriptionCost") }}</dt>
-          <dd>${{ money(stats.subscription_cost) }}</dd>
+          <dd>{{ formatCreditValue(money(stats.subscription_cost)) }}</dd>
         </div>
         <div>
           <dt class="text-xs text-gray-500 dark:text-gray-400">{{ t("admin.groups.statistics.zeroChargeRequests") }}</dt>
@@ -104,6 +104,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -134,16 +135,19 @@ const amounts = computed(() =>
         {
           label: t("admin.groups.statistics.actualCost"),
           value: stats.value.total_actual_cost,
+          isCredit: true,
           note: t("admin.groups.statistics.actualCostNote"),
         },
         {
           label: t("admin.groups.statistics.bookCost"),
           value: stats.value.total_cost,
+          isCredit: false,
           note: t("admin.groups.statistics.bookCostNote"),
         },
         {
           label: t("admin.groups.statistics.accountCost"),
           value: stats.value.total_account_cost,
+          isCredit: false,
           note: t("admin.groups.statistics.accountCostNote"),
         },
       ]

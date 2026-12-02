@@ -102,6 +102,7 @@ type codexOAuthTransformOptions struct {
 	PreserveToolCallIDs                 bool
 	OmitPromotedSystemMessagesFromInput bool
 	PreserveReadableReplay              bool
+	protectedHistory                    *codexHTTPHistory
 	// ResponsesLite selects where an injected hosted tool is declared.
 	ResponsesLite bool
 }
@@ -278,6 +279,11 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	if normalizeCodexTools(reqBody) {
 		result.Modified = true
 	}
+	history := opts.protectedHistory
+	if history != nil && openAIAgentRecoveryInputValueDigest(reqBody["input"]) != history.nativeInputDigest {
+		result.Error = errCodexHistoryInputChanged
+		return result
+	}
 	// Collect aliases only after prompt/functions/function_call compatibility
 	// has produced the final Responses protocol nodes. Otherwise references
 	// introduced by those migrations can retain the reserved name.
@@ -289,6 +295,14 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 	result.ToolNameReverse = toolNameReverse
 	if toolNamesChanged {
 		result.Modified = true
+	}
+	// 受保护的 HTTP 历史保留完整 system 项，仅将角色转为 developer 并复制指令。
+	promoted := extractSystemMessagesFromInput(reqBody, opts.OmitPromotedSystemMessagesFromInput && history == nil)
+	if promoted {
+		result.Modified = true
+	}
+	if history != nil && (promoted || toolNamesChanged) {
+		history.nativeInputDigest = openAIAgentRecoveryInputValueDigest(reqBody["input"])
 	}
 	if normalizeCodexToolChoice(reqBody) {
 		result.Modified = true
@@ -302,21 +316,15 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		}
 	}
 
-	// ChatGPT internal Codex endpoint does not accept role:"system".
-	// Mirror its text into instructions because Codex OAuth requires it. Some
-	// callers must also keep the guidance in input as developer (notably
-	// Responses JSON object mode), while Chat Completions compatibility can
-	// omit text-only messages after promoting them losslessly.
-	if extractSystemMessagesFromInput(reqBody, opts.OmitPromotedSystemMessagesFromInput) {
-		result.Modified = true
-	}
-
 	// instructions 处理逻辑：根据是否是 Codex CLI 分别调用不同方法
 	if !opts.SkipDefaultInstructions && applyInstructions(reqBody, opts.IsCodexCLI) {
 		result.Modified = true
 	}
 	if isCodexSparkModel(normalizedModel) && applyCodexSparkImageUnsupportedInstructions(reqBody) {
 		result.Modified = true
+	}
+	if history != nil && promoted {
+		history.nativeInstructions, _ = reqBody["instructions"].(string)
 	}
 	// gpt-5.3-codex-spark rejects the image_generation tool upstream (HTTP 400,
 	// param=tools); Codex CLI advertises it by default, so strip it for spark.

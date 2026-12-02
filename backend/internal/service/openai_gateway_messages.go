@@ -33,8 +33,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	ctx = WithOpenAICPSRequestScope(ctx, body)
-	account = openAICPSAccountForContext(ctx, account)
 	ctx = WithOpenAIExcelBPSRouting(ctx, nil)
 	latest, admissionErr := s.admitOpenAITurn(
 		context.WithoutCancel(ctx),
@@ -51,10 +49,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 	if account.IsVM2APIExecution() {
 		return s.forwardVM2APIAnthropic(ctx, c, account, body, promptCacheKey, defaultMappedModel)
-	}
-	if account.IsOpenAICPSModeEnabled() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": "CPS mode requires the Responses API (/v1/responses)"}})
-		return nil, errors.New("CPS mode requires Responses protocol")
 	}
 	// 工具 Schema 清洗必须先于所有分流：下游每条路径（原生 Anthropic 直通、
 	// Chat Completions 转换、Responses 转换）都会把 tools 原样带给上游，而

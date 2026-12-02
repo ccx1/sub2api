@@ -277,6 +277,28 @@ input:focus {
   margin-top: 14px;
 }
 
+.registration-hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.registration-hint a {
+  display: inline-flex;
+  padding: 3px 0;
+  color: var(--primary);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.registration-hint a:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
 button {
   min-height: 44px;
   border-radius: 6px;

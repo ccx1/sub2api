@@ -1,5 +1,16 @@
 export default {
     settings: {
+      creditDisplay: {
+        title: 'Credit display', description: 'Choose the display unit for balances, charges, subscription quotas, rebates and rewards.',
+        scope: 'Applies to', scopeUsers: 'User pages only (admin pages keep USD)', scopeAll: 'All user and admin pages',
+        unit: 'Display unit', usd: 'USD credits ($)', diamond: 'Diamonds (💎)', points: 'Points', custom: 'Custom',
+        name: 'Unit name', symbol: 'Display symbol', position: 'Symbol position', prefix: 'Before amount', suffix: 'After amount',
+        preview: 'Preview', consumption: 'Charge', quota: 'Subscription quota',
+        hint: 'By default, only user pages change and admin pages keep USD. Select all pages to include admin pages. Changes display only, without converting or scaling amounts. Payments, upstream costs and official reference prices keep their actual currencies. Saved custom email and promotional text may need separate updates.',
+        adminPreview: 'Admin balance preview',
+        invalid: 'Enter a unit name (up to 32 characters) and symbol (up to 16 characters), without control characters.',
+        plazaOverride: 'Your prices use the site-wide {unit} unit; official references keep their actual currencies.',
+      },
       gatewayFeatures: {
         title: 'Routes and request options',
         excelBps: 'Enable BPS routes',
@@ -563,9 +574,9 @@ export default {
       },
       platformQuota: {
         platform:    'Platform',
-        daily:       'Daily (USD)',
-        weekly:      'Weekly (USD)',
-        monthly:     'Monthly (USD, 30d rolling)',
+        daily:       "Daily (@:{'creditDisplay.unit'})",
+        weekly:      "Weekly (@:{'creditDisplay.unit'})",
+        monthly:     "Monthly (@:{'creditDisplay.unit'}, 30d rolling)",
         placeholder: 'Unlimited',
       },
       claudeCode: {
@@ -913,8 +924,8 @@ export default {
         maxAmount: 'Maximum Amount',
         dailyLimit: 'Daily Limit',
         balanceRechargeMultiplier: 'Balance Recharge Multiplier',
-        balanceRechargeMultiplierHint: 'How many USD balance the user receives for each 1 CNY paid (up to 6 decimal places, e.g. for live FX rates)',
-        balanceRechargePreview: 'Preview: 1 CNY = {usd} USD',
+        balanceRechargeMultiplierHint: "How many @:{'creditDisplay.unit'} balance the user receives for each 1 CNY paid (up to 6 decimal places, e.g. for live FX rates)",
+        balanceRechargePreview: "Preview: 1 CNY = {usd} @:{'creditDisplay.unit'}",
         subscriptionUsdToCnyRate: 'Subscription USD to CNY Rate',
         subscriptionUsdToCnyRateHint:
           'CNY charged per 1 USD of plan price on CNY channels (e.g. 7.15). 0 or empty = disabled, plan price is charged as-is. When enabled, all plan prices must be set in USD',
@@ -1138,8 +1149,16 @@ export default {
         enabledHint: 'When enabled, the system sends reminders 7, 3, and 1 day before expiry.'
       },
       smtp: {
-        title: 'SMTP Settings',
-        description: 'Configure email sending for verification codes',
+        title: 'Email Delivery Settings',
+        description: 'Configure the service used to send account and notification emails',
+        provider: 'Email Provider',
+        smtpHint: 'Use your existing SMTP server. SMTP remains the default provider.',
+        resendHint: 'Send mail with Resend. Create an API key and verify the sender domain in Resend.',
+        resendAPIKey: 'Resend API Key',
+        resendKeyPlaceholder: 're_…',
+        resendKeyConfiguredPlaceholder: '********',
+        resendKeyHint: 'The key is encrypted on the server. It is never returned by the API.',
+        resendKeyConfiguredHint: 'API key configured. Leave empty to keep the current key.',
         testConnection: 'Test Connection',
         testing: 'Testing...',
         host: 'SMTP Host',

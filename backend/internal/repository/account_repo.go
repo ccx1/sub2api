@@ -959,6 +959,16 @@ func lockAndMergeAccountProbeExtra(
 			extra[key] = value
 		}
 	}
+	// 余额观测由服务端管理，普通编辑不得用旧成功快照覆盖新失败。
+	for _, key := range []string{"deepseek_balance_observation", "kimi_balance_observation"} {
+		delete(extra, key)
+		if value, exists := currentExtra[key]; exists {
+			if extra == nil {
+				extra = make(map[string]any)
+			}
+			extra[key] = value
+		}
+	}
 	return extra, nil
 }
 

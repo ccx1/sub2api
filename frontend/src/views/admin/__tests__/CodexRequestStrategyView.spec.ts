@@ -14,6 +14,7 @@ vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div
 
 const policy = (): CodexRequestStrategyPolicy => ({
   enabled: true, strategy: 'native', scope: 'dedicated', failure_mode: 'fallback',
+  session_turn_limit_recovery_enabled: false,
   probe_timeout_seconds: 10, cookie_mode: 'preserve', route_affinity_mode: 'strict', route_prewarm_connections: 4,
   route_failure_cooldown_seconds: 120, region_mode: 'strip', account_routing_override: '',
   residency: '', time_context_mode: 'strip', timezone: '', compliance_mode: 'account',
@@ -35,6 +36,53 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+})
+
+describe('CodexRequestStrategyView turn limit recovery', () => {
+  it('keeps recovery disabled by default', async () => {
+    const page = await render()
+    expect(page.get<HTMLInputElement>('[data-testid="turn-limit-recovery-enabled"]').element.checked).toBe(false)
+    expect(page.text()).toContain('codexRequestStrategy.turnLimitRecoveryBoundary')
+  })
+
+  it('defaults legacy settings without recovery to disabled when saving', async () => {
+    const { session_turn_limit_recovery_enabled: _recovery, ...legacy } = policy()
+    mocks.load.mockResolvedValueOnce(legacy)
+    const page = await render()
+    expect(page.get<HTMLInputElement>('[data-testid="turn-limit-recovery-enabled"]').element.checked).toBe(false)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.save).toHaveBeenCalledWith(policy())
+  })
+
+  it('saves recovery within the selected scope and reloads the saved value', async () => {
+    const page = await render()
+    await page.get('[data-testid="scope"]').setValue('passthrough')
+    await page.get('[data-testid="turn-limit-recovery-enabled"]').setValue(true)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    const saved = { ...policy(), scope: 'passthrough', session_turn_limit_recovery_enabled: true }
+    expect(mocks.save).toHaveBeenCalledWith(saved)
+    page.unmount()
+    mocks.load.mockResolvedValueOnce(saved)
+    const reloaded = await render()
+    expect(reloaded.get<HTMLInputElement>('[data-testid="turn-limit-recovery-enabled"]').element.checked).toBe(true)
+    expect(reloaded.get<HTMLSelectElement>('[data-testid="scope"]').element.value).toBe('passthrough')
+  })
+
+  it('disables recovery controls while the strategy is off and retains the preference', async () => {
+    mocks.load.mockResolvedValueOnce({ ...policy(), enabled: false, session_turn_limit_recovery_enabled: true })
+    const page = await render()
+    const field = page.get<HTMLInputElement>('[data-testid="turn-limit-recovery-enabled"]')
+    expect(field.element.checked).toBe(true)
+    expect(field.element.disabled).toBe(true)
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.save).toHaveBeenCalledWith({ ...policy(), enabled: false, session_turn_limit_recovery_enabled: true })
+    await page.get('[data-testid="strategy-enabled"]').setValue(true)
+    expect(field.element.disabled).toBe(false)
+    expect(field.element.checked).toBe(true)
+  })
 })
 
 describe('CodexRequestStrategyView route management', () => {

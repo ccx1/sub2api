@@ -28,7 +28,7 @@ func vm2apiTransportUnreachable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if classifyUpstreamTransportError(err).Persistent {
+	if classifyUpstreamTransportError(err) != upstreamTransportTransient {
 		return true
 	}
 	var opErr *net.OpError

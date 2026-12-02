@@ -26,6 +26,9 @@ func invalidGatewayOptions() error {
 }
 
 func validateAccountGatewayValues(extra, credentials map[string]any) error {
+	if err := normalizeAccountModelCapabilities(extra); err != nil {
+		return err
+	}
 	if value, exists := extra["openai_passthrough_model_filter"]; exists {
 		if _, valid := value.(bool); !valid {
 			return invalidGatewayOptions()
@@ -82,6 +85,9 @@ func accountGatewayTTLSeconds(value any) (float64, bool) {
 }
 
 func validateAccountGatewayPatch(account *Account, extra, credentials map[string]any) error {
+	if err := validateAccountModelCapabilities(account, extra); err != nil {
+		return err
+	}
 	if err := validateOpenAIRPMExtra(account, extra); err != nil {
 		return err
 	}
@@ -120,7 +126,7 @@ func validateAccountGatewayPatch(account *Account, extra, credentials map[string
 }
 
 func (s *adminServiceImpl) validateBulkAccountGatewayOptions(ctx context.Context, input *BulkUpdateAccountsInput) error {
-	if !hasAccountImportExtra(input.Credentials, explicitCacheCredentialKeys) && !hasAccountImportExtra(input.Credentials, qwenCacheCredentialKeys) && !hasAccountImportExtra(input.Extra, []string{featureKeyWebSearchEmulation, "openai_passthrough_model_filter", "base_rpm", AccountExecutionModeExtraKey, OpenAICPSEnabledExtraKey, "openai_siwc", excelBPSExtraKey, "openai_prism_browser", "openai_copilot_sdk"}) {
+	if !hasAccountImportExtra(input.Credentials, explicitCacheCredentialKeys) && !hasAccountImportExtra(input.Credentials, qwenCacheCredentialKeys) && !hasAccountImportExtra(input.Extra, []string{imageInputModelsExtraKey, chatReasoningContentExtraKey, featureKeyWebSearchEmulation, "openai_passthrough_model_filter", "base_rpm", AccountExecutionModeExtraKey, "openai_siwc", excelBPSExtraKey, "openai_prism_browser", "openai_copilot_sdk"}) {
 		return nil
 	}
 	for _, id := range input.AccountIDs {
@@ -136,6 +142,7 @@ func (s *adminServiceImpl) validateBulkAccountGatewayOptions(ctx context.Context
 }
 
 func applyAccountImportGatewayDefaults(input *CreateAccountInput, settings *AccountImportSettings) {
+	applyAccountImportModelCapabilities(input, settings)
 	if input.Platform == PlatformOpenAI && (input.Type == AccountTypeAPIKey || input.Type == AccountTypeOAuth || input.Type == AccountTypeSetupToken) {
 		if input.Extra == nil {
 			input.Extra = map[string]any{}

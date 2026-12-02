@@ -6,7 +6,9 @@ import UserBalanceHistoryModal from '../UserBalanceHistoryModal.vue'
 const mocks = vi.hoisted(() => ({ getUserBalanceHistory: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: { users: mocks } }))
 vi.mock('@/utils/format', () => ({ formatDateTime: () => 'date' }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({
+  t: (key: string, params?: { count?: number }) => key === 'redeem.drawChanceCount' ? `${params?.count} 次` : key
+}) }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
 afterEach(() => vi.restoreAllMocks())
@@ -29,6 +31,19 @@ async function openDialog() {
 }
 
 describe('UserBalanceHistoryModal request ordering', () => {
+  it('labels draw chance redemptions with counts rather than currency', async () => {
+    mocks.getUserBalanceHistory.mockResolvedValueOnce({
+      items: [{ id: 7, type: 'lottery_chances', value: 7, code: 'CHANCES-CODE', used_at: '2026-11-27T00:00:00Z' }],
+      total: 1, total_recharged: 0
+    })
+    const wrapper = await openDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('redeem.lotteryChancesRedeemed')
+    expect(wrapper.text()).toContain('+7 次')
+    expect(wrapper.text()).not.toContain('$7.00')
+    expect(wrapper.text()).not.toContain('common.unknown')
+  })
+
   it('keeps the new user history when an old response finishes later', async () => {
     const old = deferred()
     mocks.getUserBalanceHistory.mockReturnValueOnce(old.promise).mockResolvedValueOnce(result(20))

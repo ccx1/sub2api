@@ -261,6 +261,7 @@ func ProvideAccountUsageService(
 	tlsFPProfileService *TLSFingerprintProfileService,
 	openAIGatewayService *OpenAIGatewayService,
 	vm2apiService *VM2APIService,
+	opsService *OpsService,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -277,6 +278,9 @@ func ProvideAccountUsageService(
 	)
 	service.agentIdentityWS = openAIGatewayService
 	service.vm2apiService = vm2apiService
+	if opsService != nil {
+		service.opsMonitoring = opsService
+	}
 	return service
 }
 
@@ -955,6 +959,7 @@ func ProvideSharedPoolAutoTransferService(repo SharedPoolAutoTransferRepository,
 }
 
 var ProviderSet = wire.NewSet(
+	ProvideLotteryService,
 	ProvideVM2APIService,
 	NewExclusiveHostingService,
 	ProvideExclusiveExpiryWorker,
@@ -1048,7 +1053,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAntiDegradeService,
 	ProvideAccountOpsService,
 	ProvideAccountTokenGuardService,
-	NewEmailService,
+	ProvideEmailService,
 	NewNotificationEmailService,
 	ProvideEmailQueueService,
 	NewTurnstileService,

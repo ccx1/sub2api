@@ -57,7 +57,7 @@ func smartProtocolHTTPSupported(a *Account) bool {
 	if a.Extra["openai_connections_managed"] == true || a.Extra["openai_connection_kind"] != nil {
 		return false
 	}
-	if a.IsOpenAICPSModeEnabled() || a.IsVM2APIExecution() || a.IsShadow() || a.IsSIWCEnabled() || a.IsExcelBPSEnabled() || a.IsCopilotSDKEnabled() || a.Extra["openai_prism_browser"] == true {
+	if a.IsVM2APIExecution() || a.IsShadow() || a.IsSIWCEnabled() || a.IsExcelBPSEnabled() || a.IsCopilotSDKEnabled() || a.Extra["openai_prism_browser"] == true {
 		return false
 	}
 	if a.Type == AccountTypeAPIKey {

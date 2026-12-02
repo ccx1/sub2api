@@ -75,7 +75,7 @@ func (s *adminServiceImpl) prepareAccountPlatformChange(ctx context.Context, cur
 		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_PLATFORM", "unsupported target platform")
 	}
 	compatible := current.Type == AccountTypeAPIKey || current.Type == AccountTypeServiceAccount && (current.Platform == PlatformGemini || current.Platform == PlatformAnthropic) && (input.Platform == PlatformGemini || input.Platform == PlatformAnthropic)
-	if current.IsShadow() || current.IsVM2APIExecution() || current.IsOpenAICPSModeEnabled() || current.IsExcelBPSEnabled() || current.IsOpenAIAgentIdentity() || current.SharedPoolSettlement != nil || ExclusiveAccountSelected(current) || !compatible || input.Type != "" && input.Type != current.Type {
+	if current.IsShadow() || current.IsVM2APIExecution() || current.IsExcelBPSEnabled() || current.IsOpenAIAgentIdentity() || current.SharedPoolSettlement != nil || ExclusiveAccountSelected(current) || !compatible || input.Type != "" && input.Type != current.Type {
 		return nil, infraerrors.BadRequest("ACCOUNT_PLATFORM_BOUND", "this account credential or execution mode cannot change platform")
 	}
 	shadows, err := s.accountRepo.ListShadowsByParent(ctx, current.ID)
@@ -109,6 +109,9 @@ func (s *adminServiceImpl) prepareAccountPlatformChange(ctx context.Context, cur
 	input.GroupIDs = &kept
 	next := *current
 	next.Platform, next.Extra = input.Platform, AccountPlatformPortableExtra(current.Extra)
+	if !imageInputModelsPlatform(next.Platform) {
+		delete(next.Extra, imageInputModelsExtraKey)
+	}
 	next.GroupIDs = kept
 	next.RateLimitedAt, next.RateLimitResetAt, next.OverloadUntil = nil, nil, nil
 	next.TempUnschedulableUntil, next.TempUnschedulableReason = nil, ""
@@ -133,7 +136,26 @@ func (s *adminServiceImpl) prepareAccountPlatformChange(ctx context.Context, cur
 		input.Credentials = portable
 	}
 	if input.Extra != nil {
-		input.Extra = AccountPlatformPortableExtra(input.Extra)
+		input.Extra, err = platformExplicitModelCapabilities(&next, input.Extra)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &next, nil
+}
+
+// 供应商切换仍清除旧协议配置，仅恢复已按目标身份验证的显式模型能力。
+func platformExplicitModelCapabilities(target *Account, original map[string]any) (map[string]any, error) {
+	patch := make(map[string]any, 2)
+	for _, key := range []string{imageInputModelsExtraKey, chatReasoningContentExtraKey} {
+		if value, exists := original[key]; exists {
+			patch[key] = value
+		}
+	}
+	if err := validateAccountModelCapabilities(target, patch); err != nil {
+		return nil, err
+	}
+	portable := AccountPlatformPortableExtra(original)
+	maps.Copy(portable, patch)
+	return portable, nil
 }

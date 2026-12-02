@@ -28,7 +28,7 @@ export interface RedeemHistoryItem {
 /**
  * Redeem a code
  * @param code - Redeem code string
- * @returns Redemption result with updated balance or concurrency
+ * @returns Redemption type and value, with updated balance or concurrency when applicable
  */
 export async function redeem(code: string): Promise<{
   message: string

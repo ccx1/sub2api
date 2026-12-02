@@ -241,7 +241,7 @@
               </div>
               <div class="command-node">
                 <span class="command-node__label">BILLING</span>
-                <strong class="command-node__value command-node__value--green">$0.0023</strong>
+                <strong class="command-node__value command-node__value--green">{{ formatCreditValue('0.0023') }}</strong>
                 <span class="command-node__sub">per request</span>
               </div>
               <div class="command-node">
@@ -315,7 +315,7 @@
 
             <article class="home-feature-card">
               <span class="home-feature-card__icon">
-                <Icon name="dollar" size="md" />
+                <Icon name="credit" size="md" />
               </span>
               <h3>{{ t('home.features.balanceQuota') }}</h3>
               <p>{{ t('home.features.balanceQuotaDesc') }}</p>
@@ -391,6 +391,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'

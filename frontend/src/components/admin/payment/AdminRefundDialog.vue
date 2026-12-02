@@ -35,7 +35,7 @@
         </div>
         <div class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.creditedAmount') }}</span>
-          <span class="font-medium text-gray-900 dark:text-white">{{ creditedAmountSymbol }}{{ order?.amount?.toFixed(2) }}</span>
+          <span class="font-medium text-gray-900 dark:text-white">{{ formatOrderAmount(order?.amount) }}</span>
         </div>
         <div class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
@@ -43,7 +43,7 @@
         </div>
         <div v-if="actuallyRefunded > 0" class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.alreadyRefunded') }}</span>
-          <span class="font-medium text-red-600 dark:text-red-400">{{ creditedAmountSymbol }}{{ actuallyRefunded.toFixed(2) }}</span>
+          <span class="font-medium text-red-600 dark:text-red-400">{{ formatOrderAmount(actuallyRefunded) }}</span>
         </div>
       </div>
 
@@ -66,11 +66,11 @@
         <div v-if="form.deduct_balance && userBalance != null" class="mt-3 grid grid-cols-2 gap-3">
           <div class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-700">
             <div class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.userBalance') }}</div>
-            <div class="mt-1 font-semibold text-gray-900 dark:text-white">{{ creditedAmountSymbol }}{{ userBalance.toFixed(2) }}</div>
+            <div class="mt-1 font-semibold text-gray-900 dark:text-white">{{ formatCreditValue(userBalance.toFixed(2)) }}</div>
           </div>
           <div class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-700">
             <div class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.orderAmount') }}</div>
-            <div class="mt-1 font-semibold text-gray-900 dark:text-white">{{ creditedAmountSymbol }}{{ order?.amount?.toFixed(2) }}</div>
+            <div class="mt-1 font-semibold text-gray-900 dark:text-white">{{ formatOrderAmount(order?.amount) }}</div>
           </div>
         </div>
 
@@ -93,21 +93,23 @@
 
       <!-- Refund Amount -->
       <div>
-        <label class="input-label">{{ t('payment.admin.refundAmount') }}</label>
-        <div class="relative">
-          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">{{ creditedAmountSymbol }}</span>
+        <label class="input-label">{{ t('payment.admin.refundAmount') }} ({{ refundUnit }})</label>
+        <div class="relative flex items-center gap-2">
+          <span v-if="inputPrefix" data-testid="refund-input-prefix" :class="usdInput ? 'absolute left-3 top-1/2 -translate-y-1/2 text-gray-500' : 'max-w-40 shrink-0 break-all text-sm text-gray-500'">{{ inputPrefix }}</span>
           <input
             v-model.number="form.amount"
             type="number"
             step="0.01"
             min="0.01"
             :max="maxRefundable"
-            class="input pl-7"
+            class="input min-w-0"
+            :class="{ 'pl-7': usdInput }"
             required
           />
+          <span v-if="inputSuffix" data-testid="refund-input-suffix" class="max-w-40 shrink-0 break-all text-sm text-gray-500">{{ inputSuffix }}</span>
         </div>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          {{ t('payment.admin.maxRefundable') }}: {{ creditedAmountSymbol }}{{ maxRefundable.toFixed(2) }}
+          {{ t('payment.admin.maxRefundable') }}: {{ formatOrderAmount(maxRefundable) }}
         </p>
       </div>
 
@@ -170,6 +172,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { PaymentOrder } from '@/types/payment'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import { currencySymbol } from '@/components/payment/currency'
+import { creditPrefix, creditSuffix, creditUnitLabel, formatCreditValue, getCreditDisplaySettings } from '@/utils/creditDisplay'
 
 const { t } = useI18n()
 
@@ -187,9 +190,16 @@ const emit = defineEmits<{
   (e: 'cancel'): void
 }>()
 
-const creditedAmountSymbol = currencySymbol('USD')
-
 const paymentAmountSymbol = computed(() => currencySymbol(props.order?.currency))
+const refundUnit = computed(() => props.order?.order_type === 'balance' ? creditUnitLabel() : 'USD')
+const usdInput = computed(() => props.order?.order_type !== 'balance' || getCreditDisplaySettings().mode === 'usd')
+const inputPrefix = computed(() => props.order?.order_type === 'balance' ? creditPrefix() : '$')
+const inputSuffix = computed(() => props.order?.order_type === 'balance' ? creditSuffix() : '')
+
+function formatOrderAmount(amount: number | undefined): string {
+  const value = (amount ?? 0).toFixed(2)
+  return props.order?.order_type === 'balance' ? formatCreditValue(value) : `$${value}`
+}
 
 const form = reactive({
   amount: 0,

@@ -16,9 +16,6 @@ func DoWithConfiguredUpstreamRetry(req *http.Request, send func(*http.Request) (
 	if send == nil {
 		return nil, errors.New("upstream retry sender is nil")
 	}
-	if req != nil && openAICPSBypassed(req.Context()) {
-		return send(req)
-	}
 	if req == nil {
 		return send(req)
 	}

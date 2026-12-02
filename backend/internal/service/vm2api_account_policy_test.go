@@ -12,7 +12,7 @@ func TestVM2APIAccountUsesBindingStateWithoutOAuth(t *testing.T) {
 	a.Extra["vm2api_state"] = "ready"
 	require.True(t, a.IsSchedulable())
 	a.Extra["openai_cps_enabled"] = true
-	require.False(t, a.IsOpenAICPSModeEnabled())
+	require.NoError(t, ValidateAccountExecutionPolicy(a))
 	a.Extra["codex_ticket_enabled"] = true
 	require.False(t, OpenAICodexTicketAccountEnabled(a))
 	require.Error(t, ValidateAccountExecutionPolicy(a))

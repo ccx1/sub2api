@@ -64,6 +64,13 @@ func (s *VM2APIService) quotaAccountClient(ctx context.Context, account *Account
 }
 
 func (s *VM2APIService) QueryOpenAIQuota(ctx context.Context, account *Account) (*OpenAIQuotaUsage, error) {
+	session, err := s.cpsQuotaSession(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	if session != nil {
+		return s.cpsQueryOpenAIQuota(ctx, account, session)
+	}
 	client, id, err := s.quotaAccountClient(ctx, account, PlatformOpenAI, false)
 	if err != nil {
 		return nil, err
@@ -150,6 +157,13 @@ func vm2apiOpenAIWindow(raw vm2apiQuotaWindow, now time.Time) (*OpenAIRateLimitW
 }
 
 func (s *VM2APIService) ResetOpenAIQuota(ctx context.Context, account *Account) (*OpenAIQuotaResetResult, error) {
+	session, err := s.cpsQuotaSession(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	if session != nil {
+		return s.cpsResetOpenAIQuota(ctx, account, session)
+	}
 	client, id, err := s.quotaAccountClient(ctx, account, PlatformOpenAI, true)
 	if err != nil {
 		return nil, err

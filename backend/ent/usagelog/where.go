@@ -55,6 +55,11 @@ func IDLTE(id int64) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldLTE(FieldID, id))
 }
 
+// SLAExcluded applies equality check predicate on the "sla_excluded" field. It's identical to SLAExcludedEQ.
+func SLAExcluded(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldSLAExcluded, v))
+}
+
 // UserID applies equality check predicate on the "user_id" field. It's identical to UserIDEQ.
 func UserID(v int64) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUserID, v))
@@ -293,6 +298,16 @@ func CacheTTLOverridden(v bool) predicate.UsageLog {
 // CreatedAt applies equality check predicate on the "created_at" field. It's identical to CreatedAtEQ.
 func CreatedAt(v time.Time) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldCreatedAt, v))
+}
+
+// SLAExcludedEQ applies the EQ predicate on the "sla_excluded" field.
+func SLAExcludedEQ(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldSLAExcluded, v))
+}
+
+// SLAExcludedNEQ applies the NEQ predicate on the "sla_excluded" field.
+func SLAExcludedNEQ(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldSLAExcluded, v))
 }
 
 // UserIDEQ applies the EQ predicate on the "user_id" field.

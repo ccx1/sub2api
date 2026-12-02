@@ -370,6 +370,7 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 	for key, value := range input.Variables {
 		variables[key] = value
 	}
+	s.populateCreditDisplayVariables(ctx, normalizedEvent, normalizedLocale, variables)
 	return renderNotificationEmail(normalizedEvent, subject, htmlBody, variables, nil)
 }
 
@@ -522,6 +523,7 @@ func (s *NotificationEmailService) sampleVariables(ctx context.Context, event, l
 	if variables["unsubscribe_url"] == "" && info.Optional {
 		variables["unsubscribe_url"] = "https://example.com/unsubscribe"
 	}
+	s.populateCreditDisplayVariables(ctx, event, locale, variables)
 	return variables
 }
 
@@ -568,6 +570,7 @@ func (s *NotificationEmailService) runtimeVariables(ctx context.Context, event, 
 			variables["unsubscribe_url"] = unsubscribeURL
 		}
 	}
+	s.populateCreditDisplayVariables(ctx, event, locale, variables)
 	return variables
 }
 
@@ -1085,7 +1088,7 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 		Description:  "Optional alert sent when balance crosses the configured low-balance threshold.",
 		Category:     "billing",
 		Optional:     true,
-		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "current_balance", "threshold", "recharge_url", "unsubscribe_url"),
+		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "current_balance", "threshold", "current_balance_display", "threshold_display", "recharge_url", "unsubscribe_url"),
 	},
 	NotificationEmailEventBalanceRechargeSuccess: {
 		Event:        NotificationEmailEventBalanceRechargeSuccess,
@@ -1093,7 +1096,7 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 		Description:  "Sent after a balance recharge order is fulfilled.",
 		Category:     "billing",
 		Optional:     false,
-		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "recharge_amount", "current_balance", "order_id"),
+		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "recharge_amount", "current_balance", "recharge_amount_display", "current_balance_display", "order_id"),
 	},
 	NotificationEmailEventAccountQuotaAlert: {
 		Event:       NotificationEmailEventAccountQuotaAlert,
@@ -1270,7 +1273,7 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 			Subject: "[{{site_name}}] Low balance alert",
 			HTML: notificationEmailCard("#d97706", "Low balance alert", `
 <p>Hello {{recipient_name}},</p>
-<p>Your current balance is <strong>${{current_balance}}</strong>, below the configured alert threshold of <strong>${{threshold}}</strong>.</p>
+<p>Your current balance is <strong>{{current_balance_display}}</strong>, below the configured alert threshold of <strong>{{threshold_display}}</strong>.</p>
 <p>Please recharge in time to avoid service interruption.</p>
 <p><a class="button" href="{{recharge_url}}">Recharge now</a></p>
 <p class="muted"><a href="{{unsubscribe_url}}">Unsubscribe from optional balance alerts</a></p>`),
@@ -1279,7 +1282,7 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 			Subject: "[{{site_name}}] 余额不足提醒",
 			HTML: notificationEmailCard("#d97706", "余额不足提醒", `
 <p>{{recipient_name}}，您好：</p>
-<p>您当前余额为 <strong>${{current_balance}}</strong>，已低于提醒阈值 <strong>${{threshold}}</strong>。</p>
+<p>您当前余额为 <strong>{{current_balance_display}}</strong>，已低于提醒阈值 <strong>{{threshold_display}}</strong>。</p>
 <p>请及时充值以免服务中断。</p>
 <p><a class="button" href="{{recharge_url}}">立即充值</a></p>
 <p class="muted"><a href="{{unsubscribe_url}}">退订此类余额提醒</a></p>`),
@@ -1290,16 +1293,16 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 			Subject: "[{{site_name}}] Balance recharge successful",
 			HTML: notificationEmailCard("#16a34a", "Recharge successful", `
 <p>Hello {{recipient_name}},</p>
-<p>Your balance recharge of <strong>${{recharge_amount}}</strong> has been completed.</p>
-<p>Current balance: <strong>${{current_balance}}</strong></p>
+<p>Your balance recharge of <strong>{{recharge_amount_display}}</strong> has been completed.</p>
+<p>Current balance: <strong>{{current_balance_display}}</strong></p>
 <p>Order ID: {{order_id}}</p>`),
 		},
 		notificationEmailLocaleChinese: {
 			Subject: "[{{site_name}}] 余额充值成功",
 			HTML: notificationEmailCard("#16a34a", "余额充值成功", `
 <p>{{recipient_name}}，您好：</p>
-<p>您的余额充值 <strong>${{recharge_amount}}</strong> 已完成。</p>
-<p>当前余额：<strong>${{current_balance}}</strong></p>
+<p>您的余额充值 <strong>{{recharge_amount_display}}</strong> 已完成。</p>
+<p>当前余额：<strong>{{current_balance_display}}</strong></p>
 			<p>订单号：{{order_id}}</p>`),
 		},
 	},

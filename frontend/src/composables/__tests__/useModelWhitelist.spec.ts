@@ -8,6 +8,12 @@ import { buildModelMappingObject, getModelsByPlatform, getPresetMappingsByPlatfo
 import { BUILTIN_PLATFORM_CATALOG, resetPlatformCatalog, setPlatformCatalog } from '@/constants/platformCatalog'
 
 describe('useModelWhitelist', () => {
+  it('offers Kimi K3.1 exact IDs', () => {
+    for (const platform of ['kimi', 'moonshot']) {
+      expect(getModelsByPlatform(platform)).toContain('k3.1-pro')
+      expect(getModelsByPlatform(platform)).toContain('k3.1-pro-highspeed')
+    }
+  })
   it('offers Gemini Carbon in both Gemini and Antigravity without dropping local GPT 6.2 models', () => {
     expect(getModelsByPlatform('gemini')).toContain('gemini-4-carbon')
     expect(getModelsByPlatform('antigravity')).toContain('gemini-4-carbon')

@@ -41,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -201,7 +202,8 @@ const formatCost = (value: number): string => {
 }
 
 const formatMetric = (value: number): string => {
-  if (metric.value === 'actual_cost' || metric.value === 'account_cost') {
+  if (metric.value === 'actual_cost') return formatCreditValue(formatCost(value))
+  if (metric.value === 'account_cost') {
     return `$${formatCost(value)}`
   }
   return formatTokens(value)

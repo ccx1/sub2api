@@ -108,6 +108,12 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 	if in.OpenAIImageSizeTiers != nil {
 		extra[AccountExtraOpenAIImageSizeTiers] = *in.OpenAIImageSizeTiers
 	}
+	if in.ImageInputModels != nil {
+		extra[imageInputModelsExtraKey] = *in.ImageInputModels
+		if err := normalizeAccountModelCapabilities(extra); err != nil {
+			return nil, err
+		}
+	}
 	proxyID, err := s.applyProxy(ctx, userID, in.ProxyURL, extra)
 	if err != nil {
 		return nil, err
@@ -184,6 +190,7 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		OpenAIRPMLimit:       in.OpenAIRPMLimit,
 		WebSearchEmulation:   in.WebSearchEmulation,
 		OpenAIImageSizeTiers: in.OpenAIImageSizeTiers,
+		ImageInputModels:     in.ImageInputModels,
 		ProxyChanged:         in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
 	targetVM := a.IsVM2APIExecution()
 	if in.ExecutionMode != nil {
@@ -460,6 +467,11 @@ func (s *SharedPoolService) Remove(ctx context.Context, userID, id int64) error 
 }
 
 func validateSharedAccountInput(in SharedPoolAccountInput, cfg *SharedPoolSettings) error {
+	if in.ImageInputModels != nil {
+		if err := validateAccountModelCapabilities(&Account{Platform: in.Platform, Type: in.Type}, map[string]any{imageInputModelsExtraKey: *in.ImageInputModels}); err != nil {
+			return err
+		}
+	}
 	if in.OpenAIRPMLimit != nil {
 		if in.Platform != PlatformOpenAI || in.Type != AccountTypeOAuth {
 			return invalidGatewayOptions()

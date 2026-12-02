@@ -14,6 +14,8 @@ const (
 	Label = "usage_log"
 	// FieldID holds the string denoting the id field in the database.
 	FieldID = "id"
+	// FieldSLAExcluded holds the string denoting the sla_excluded field in the database.
+	FieldSLAExcluded = "sla_excluded"
 	// FieldUserID holds the string denoting the user_id field in the database.
 	FieldUserID = "user_id"
 	// FieldAPIKeyID holds the string denoting the api_key_id field in the database.
@@ -166,6 +168,7 @@ const (
 // Columns holds all SQL columns for usagelog fields.
 var Columns = []string{
 	FieldID,
+	FieldSLAExcluded,
 	FieldUserID,
 	FieldAPIKeyID,
 	FieldAccountID,
@@ -229,6 +232,8 @@ func ValidColumn(column string) bool {
 }
 
 var (
+	// DefaultSLAExcluded holds the default value on creation for the "sla_excluded" field.
+	DefaultSLAExcluded bool
 	// RequestIDValidator is a validator for the "request_id" field. It is called by the builders before save.
 	RequestIDValidator func(string) error
 	// ModelValidator is a validator for the "model" field. It is called by the builders before save.
@@ -311,6 +316,11 @@ type OrderOption func(*sql.Selector)
 // ByID orders the results by the id field.
 func ByID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldID, opts...).ToFunc()
+}
+
+// BySLAExcluded orders the results by the sla_excluded field.
+func BySLAExcluded(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSLAExcluded, opts...).ToFunc()
 }
 
 // ByUserID orders the results by the user_id field.

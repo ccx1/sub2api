@@ -18,7 +18,7 @@
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.identity') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ label('identityModes', strategy.identity_mode) }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.tls') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ label('tlsModes', strategy.tls_profile) }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">{{ t('accountProtection.concurrency') }}</dt><dd class="text-right text-gray-900 dark:text-gray-200">{{ strategy.max_concurrency || t('accountProtection.unchanged') }}</dd></div>
-          <div class="border-t border-gray-100 pt-2 dark:border-dark-700"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('accountProtection.applicability') }}</dt><dd class="mt-1 text-gray-700 dark:text-gray-300">{{ t(strategy.requires_cps ? 'admin.accounts.openai.cpsTLS.onlyCPS' : strategy.requires_openai_oauth ? 'accountProtection.openaiOnly' : 'accountProtection.compatibleAccounts') }}</dd></div>
+          <div class="border-t border-gray-100 pt-2 dark:border-dark-700"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('accountProtection.applicability') }}</dt><dd class="mt-1 text-gray-700 dark:text-gray-300">{{ t(strategy.requires_openai_oauth ? 'accountProtection.openaiOnly' : 'accountProtection.compatibleAccounts') }}</dd></div>
         </dl>
       </article>
     </div>

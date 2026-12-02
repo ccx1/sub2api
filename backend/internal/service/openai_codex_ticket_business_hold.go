@@ -44,7 +44,7 @@ func (s *OpenAIGatewayService) codexTicketBusinessHoldStore() CodexTicketBusines
 
 func (s *OpenAIGatewayService) beginCodexTicketBusinessHold(ctx context.Context, account *Account) (context.Context, func(), error) {
 	probe, _ := ctx.Value(codexTicketHarvestProbeKey{}).(bool)
-	if probe || s == nil || !openAICPSAllowsRequestTickets(account) || !OpenAICodexTicketAccountEnabled(account) || !s.openAICodexTicketConfigContext(ctx).Enabled {
+	if probe || s == nil || !OpenAICodexTicketAccountEnabled(account) || !s.openAICodexTicketConfigContext(ctx).Enabled {
 		return ctx, func() {}, nil
 	}
 	lease := CodexTicketBusinessLease{AccountID: account.ID, Token: uuid.NewString(), TTL: codexTicketBusinessHoldTTL}

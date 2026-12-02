@@ -4,6 +4,23 @@ import codexTicketVault from '../codexTicketVault'
 
 export default {
     accounts: {
+      statsRead: {
+        failed: 'Unable to load usage. Please retry.',
+        missing: 'Some account usage was not returned. Please retry.',
+        retry: 'Retry',
+        updated: 'Updated at {time}',
+        stale: 'Showing the previous data; refresh pending',
+        lifetimePending: 'Updating lifetime usage',
+        lifetimeStale: 'Lifetime usage is stale',
+        lifetimeUnknown: 'Lifetime usage is unavailable'
+      },
+      modelCapabilities: {
+        title: 'Model input and output capabilities', imageModels: 'Change image-input models',
+        imageHint: 'One model per line or separated by commas. Matches upstream model names case-insensitively. Saving an empty list clears the declaration; unchecked keeps the existing value. Applies to OpenAI, DeepSeek, OpenCode Go and Command Code.',
+        reasoningContent: 'Return reasoning_content in Chat Completions',
+        reasoningVMHint: 'This option applies to local raw Chat Completions forwarding. Externally hosted accounts do not use it.',
+        reasoningHint: 'Applies only to raw Chat Completions forwarding on OpenAI API keys. Off by default; maps upstream reasoning fields to reasoning_content when enabled.'
+      },
       probePenalty: {title: 'Minimum request charge', description: 'Applies to opted-in Claude token requests, including short requests; observed tokens and provider cost remain unchanged.', enabled: 'Enable minimum charge', minimumCharge: 'Minimum per request', minimumChargeHint: 'A positive amount with at most eight decimals. Disable to restore normal pricing.'},
       qwenVideo: {title: 'Qwen video protocol', description: 'Explicit Videos capability and a compatible upstream protocol and per-second price are required.', protocol: 'Upstream protocol', openai: 'OpenAI compatible', dashscope: 'Native DashScope', fixedDuration: 'Fixed-duration provider', fixedDurationHint: 'Fixed-duration mode does not accept reference videos.'},
       gatewayOptions: { title: 'Search and caching', preserve: 'Keep existing / imported value', cacheHint: 'Upstream caching applies to Gemini API keys with custom endpoints. Official endpoints and Vertex do not use this switch.' },
@@ -317,6 +334,8 @@ export default {
         probe: 'Query',
         probeTooltip: 'Query the provider quota endpoint for 5-hour / weekly rolling window usage',
         balanceProbeTooltip: 'Query the provider balance endpoint for the account balance',
+        balanceSnapshot: 'Historical balance snapshot',
+        balanceSnapshotTooltip: 'Saved balance only; this endpoint has not been verified to support the official balance query',
         balanceLow: 'Insufficient balance',
         noBalanceEndpoint: 'This platform has no balance query endpoint',
       },
@@ -569,7 +588,6 @@ export default {
         name: 'Name',
         id: 'Account ID',
         platformType: 'Platform/Type',
-        openaiCPS: 'CPS mode',
         platform: 'Platform',
         type: 'Type',
         capacity: 'Capacity',
@@ -745,6 +763,7 @@ export default {
       subscriptionExpires: 'Expires',
       // Capacity status tooltips
       capacity: {
+        concurrencyUnavailable: 'Concurrency statistics are temporarily unavailable',
         windowCost: {
           blocked: '5h window cost exceeded, account scheduling paused',
           stickyOnly: '5h window cost at threshold, only sticky sessions allowed',
@@ -1043,26 +1062,6 @@ export default {
         prismBrowserManagedEndpoint: 'Enabled: requests are routed to the server-managed Prism adapter.',
         apiKeyHint: 'Your OpenAI API Key',
         oauthPassthrough: 'Auto passthrough (auth only)',
-        cpsMode: 'CPS request mode',
-        cpsModeDesc: 'Use the CPS protocol to connect directly to OpenAI for Responses conversations and supported image generation. Keep account proxies and concurrency, with identity configured per account. Disable BPS/Prism first; WS still requires the existing WSv2 settings.',
-        cpsProfile: {
-          title: 'CPS client identity', customize: 'Customize client identity', description: 'Defaults to verified Codex Desktop / macOS arm64 identity. Client, platform and architecture releases are managed independently.',
-          mode: 'Identity mode', preset: 'Official preset', exactUserAgent: 'Exact User-Agent', client: 'Client', platform: 'Operating system', architecture: 'Architecture', platformDefault: 'Platform default architecture',
-          versionMode: 'Version policy', latest: 'Check official releases automatically', fixed: 'Fixed version', cliEntry: 'CLI entry', versionLag: 'Observed release lag',
-          automaticHint: 'Checks official releases every 24 hours and verifies Core and application versions from the same artifact. Failures keep the last verified tuple for this target. Insufficient lag history uses the oldest observed release.',
-          automaticLimited: 'macOS x86_64 has no automatic release data; use a fixed version.',
-          customHint: 'Recognized official UAs derive companion headers. Other UAs require originator and Core version; companion headers must match the UA.',
-          advanced: 'Advanced JSON configuration', applyJSON: 'Apply JSON', applyBulk: 'Apply CPS client identity in this update',
-          invalid: 'Invalid identity fields or version combination', invalidUserAgent: 'User-Agent must be single-line ASCII, 1 to 4096 bytes', identityConflict: 'originator or Core version conflicts with User-Agent', companionRequired: 'Custom UA requires originator and a valid Core version', invalidJSON: 'Invalid JSON syntax', unappliedJSON: 'Apply the advanced JSON configuration first', modeConflict: 'CPS cannot be enabled with Excel / BPS or Prism'
-        },
-        cpsTLS: { title: 'CPS TLS policy', inherit: 'Inherit existing TLS policy', compat: 'CPS handshake compatibility', onlyCPS: 'Only OpenAI OAuth / Setup Token accounts with CPS enabled', applyBulk: 'Apply CPS TLS policy in this update', description: 'Inherit account and global TLS by default. Compatibility only applies while CPS is enabled; disabling CPS preserves the preference. Account proxy routing is retained.' },
-        cpsTicketEnabled: 'Allow ticket borrowing in CPS mode',
-        cpsTicketShort: 'Borrow tickets',
-        cpsSaveFailed: 'Failed to save CPS settings',
-        cpsEnabled: 'CPS enabled',
-        cpsDisabled: 'CPS disabled',
-        cpsTicketOn: 'Ticket borrowing on',
-        cpsTicketOff: 'No ticket borrowing',
         excelBPS: 'Excel / BPS protocol',
         excelBPSIgnoreImages: 'Ignore image inputs when image support is disabled',
         excelBPSIgnoreImagesDesc: 'Disabled by default. Applies only while Excel / BPS image support is off in system settings. Replaces images in current and historical messages and tool results with an explicit omission notice, preserving text and tool call pairing so old screenshots do not block the conversation or cause repeated image reads. The model cannot see omitted images. Enabling image support restores normal image handling.',
@@ -2376,6 +2375,8 @@ export default {
         todayRequests: 'Today Requests',
         todayTokens: 'Today Tokens',
         todayCost: 'Today Cost',
+        upstreamErrors: 'Upstream Errors',
+        totalUpstreamErrors: '30-Day Upstream Errors',
         usageTrend: '30-Day Cost & Request Trend',
         noData: 'No usage data available for this account'
       },

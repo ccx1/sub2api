@@ -232,7 +232,7 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			Platform:            acc.Platform,
 			Type:                acc.Type,
 			Credentials:         acc.Credentials,
-			Extra:               service.RedactOpenAICPSCookieExtra(service.RedactOpenAICodexTicketExtra(acc.Extra)),
+			Extra:               service.RedactRetiredAccountExtra(service.RedactOpenAICodexTicketExtra(acc.Extra)),
 			ProxyKey:            proxyKey,
 			Concurrency:         acc.Concurrency,
 			Priority:            acc.Priority,
@@ -431,7 +431,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 
 	for i := range dataPayload.Accounts {
 		item := dataPayload.Accounts[i]
-		service.DropOpenAICPSCookieExtra(item.Extra)
+		service.DropRetiredAccountExtra(item.Extra)
 		if err := validateDataAccount(item); err != nil {
 			result.AccountFailed++
 			result.Errors = append(result.Errors, DataImportError{

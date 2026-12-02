@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var ErrVM2APIDirectExecution = errors.New("VM 托管账号不允许本地 OAuth、票据或直连执行")
+var ErrVM2APIDirectExecution = errors.New("外部托管账号不允许本地 OAuth、票据或直连执行")
 
 // 内部传输不使用账号的官方出口代理、TLS 指纹，也不允许重定向泄漏专属 Key。
 // 建连单独限时，vm2api 宕机或网络不通时尽快失败并触发短冷却，而不是等系统 TCP 超时。
@@ -30,7 +30,7 @@ var vm2apiInferenceHTTPClient = &http.Client{
 
 func (s *VM2APIService) forwardInference(ctx context.Context, account *Account, endpoint string, body []byte, headers http.Header) (*http.Response, error) {
 	if s == nil {
-		return nil, errors.New("VM 托管服务未配置")
+		return nil, errors.New("外部托管服务未配置")
 	}
 	resolved, err := s.ResolveAccount(ctx, account)
 	if err != nil {
@@ -53,19 +53,19 @@ func (s *VM2APIService) forwardInference(ctx context.Context, account *Account, 
 
 func vm2apiInferenceRequest(ctx context.Context, resolved *VM2APIResolvedAccount, endpoint string, body []byte, headers http.Header) (*http.Request, error) {
 	if resolved == nil || strings.TrimSpace(resolved.APIKey) == "" || strings.TrimSpace(resolved.VMID) == "" {
-		return nil, errors.New("VM 专属密钥或绑定缺失")
+		return nil, errors.New("外部托管专属密钥或绑定缺失")
 	}
 	base, err := url.Parse(strings.TrimRight(resolved.BaseURL, "/"))
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("VM 托管服务地址无效")
+		return nil, errors.New("外部托管服务地址无效")
 	}
 	if endpoint != "/v1/messages" && endpoint != "/v1/responses" {
-		return nil, fmt.Errorf("VM 不支持执行接口 %s", endpoint)
+		return nil, fmt.Errorf("外部托管不支持执行接口 %s", endpoint)
 	}
 	base.Path = strings.TrimSuffix(strings.TrimRight(base.Path, "/"), "/v1") + endpoint
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, errors.New("VM 请求创建失败")
+		return nil, errors.New("外部托管请求创建失败")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+resolved.APIKey)

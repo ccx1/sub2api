@@ -37,7 +37,7 @@ func TestOpenAIRPMImportDefaultsRoundTripAndExplicitZero(t *testing.T) {
 }
 
 func TestOpenAIRPMSettingsRejectSpecialRoutesUntilCleared(t *testing.T) {
-	for _, key := range []string{AccountExecutionModeExtraKey, OpenAICPSEnabledExtraKey, "openai_siwc", excelBPSExtraKey, "openai_prism_browser"} {
+	for _, key := range []string{AccountExecutionModeExtraKey, "openai_siwc", excelBPSExtraKey, "openai_prism_browser"} {
 		account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}, Extra: map[string]any{"base_rpm": 12}}
 		value := any(true)
 		if key == AccountExecutionModeExtraKey {

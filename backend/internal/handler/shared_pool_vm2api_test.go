@@ -26,6 +26,22 @@ func TestSharedImportVM2APIRulesOverrideUserMode(t *testing.T) {
 	}
 }
 
+func TestSharedImportCPSDefaultsDoNotAssignClaudeOrAcceptUserVMOverride(t *testing.T) {
+	defaults := &sharedAccountImportDefaults{ExecutionMode: "vm2api", VM2APIConnectionID: "cps", VM2APIProvider: service.ExternalHostingProviderCPS}
+	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic} {
+		input := service.SharedPoolAccountInput{Platform: platform, Type: service.AccountTypeOAuth,
+			ExecutionMode: new("vm2api"), VM2APIConnectionID: new("user-choice")}
+		applySharedAccountImportDefaults(&input, defaults, sharedImportDefaults{})
+		if platform == service.PlatformOpenAI {
+			require.Equal(t, "cps", *input.VM2APIConnectionID)
+			require.False(t, *input.CodexTicketEnabled)
+		} else {
+			require.Nil(t, input.ExecutionMode)
+			require.Nil(t, input.VM2APIConnectionID)
+		}
+	}
+}
+
 func TestSharedImportVM2APIRulesOverrideFileAndBatch(t *testing.T) {
 	entry := normalizeSharedImportEntry(map[string]any{"platform": "openai", "type": "oauth", "name": "test", "credentials": map[string]any{"access_token": "fixture"}, "extra": map[string]any{"execution_mode": "local"}}, sharedImportDefaults{ExecutionMode: new("vm2api"), VM2APIConnectionID: new("primary")}, 1, "source")
 	require.Empty(t, entry.item.Message)

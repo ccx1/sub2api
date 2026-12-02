@@ -77,18 +77,14 @@ type openAIWSAcquireRequest struct {
 	// HeadersFactory is evaluated inside dialConn. It exists so credentials
 	// whose authorization is per-dial (Agent Identity) are never cached in
 	// lastAcquire or delayed prewarm state.
-	HeadersFactory      func(context.Context, http.Header) (http.Header, error)
-	BindHandshake       func(http.Header) *openAIWSTurnBinding
-	CheckBinding        func(context.Context, *openAIWSTurnBinding) error
-	CodexTicketReceipt  *openAICodexTicketWSReceipt
-	CookieMode          string
-	CookiePolicyScope   string
-	CookiePolicyCurrent func(context.Context) string
-	ProxyURL            string
-	// CPS 只在实际冷拨号时进入 origin 熔断，热连接复用不消耗许可。
-	CPSOpening           *openAICPSPoolOpening
-	CPSWSRequired        bool
-	CPSResponseState     func(http.Header) *openAICPSResponseState
+	HeadersFactory       func(context.Context, http.Header) (http.Header, error)
+	BindHandshake        func(http.Header) *openAIWSTurnBinding
+	CheckBinding         func(context.Context, *openAIWSTurnBinding) error
+	CodexTicketReceipt   *openAICodexTicketWSReceipt
+	CookieMode           string
+	CookiePolicyScope    string
+	CookiePolicyCurrent  func(context.Context) string
+	ProxyURL             string
 	ExplicitDirectEgress bool
 	PreferredConnID      string
 	// ForceNewConn: 强制本次获取新连接（避免复用导致连接内续链状态互相污染）。
@@ -319,7 +315,6 @@ type openAIWSConn struct {
 	routingAffinity        string
 	routeFingerprint       string
 	routeRequest           *openAIWSAcquireRequest
-	cpsState               *openAICPSResponseState
 
 	leaseCh   chan struct{}
 	closedCh  chan struct{}
@@ -350,7 +345,7 @@ type openAIWSConn struct {
 	leasedBefore    atomic.Bool
 }
 
-func newOpenAIWSConn(id string, _ int64, ws openAIWSClientConn, handshakeHeaders http.Header, cpsState ...*openAICPSResponseState) *openAIWSConn {
+func newOpenAIWSConn(id string, _ int64, ws openAIWSClientConn, handshakeHeaders http.Header) *openAIWSConn {
 	now := time.Now()
 	conn := &openAIWSConn{
 		id:               id,
@@ -360,9 +355,6 @@ func newOpenAIWSConn(id string, _ int64, ws openAIWSClientConn, handshakeHeaders
 		closedCh:         make(chan struct{}),
 	}
 	conn.leaseCh <- struct{}{}
-	if len(cpsState) > 0 {
-		conn.cpsState = cpsState[0]
-	}
 	conn.createdAtNano.Store(now.UnixNano())
 	conn.lastUsedNano.Store(now.UnixNano())
 	if capable, ok := ws.(openAIWSReaderLoopCapable); ok && capable.RequiresReaderLoop() {
@@ -408,9 +400,6 @@ func (c *openAIWSConn) runReaderLoop() {
 				(*evict)()
 			}
 			return
-		}
-		if c.cpsState != nil && c.cpsState.Observe(payload) {
-			continue
 		}
 		select {
 		case c.readerLoopResults <- payload:
@@ -2126,7 +2115,6 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 	}()
 
 	for i := 0; i < total; i++ {
-		req.CPSOpening = req.CPSOpening.detached()
 		ctx, cancel := context.WithTimeout(context.Background(), p.dialTimeout()+openAIWSConnPrewarmExtraDelay)
 		conn, err := p.dialConn(ctx, req)
 		cancel()
@@ -2337,19 +2325,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	if err := validateOpenAIWSRouteRequest(req, time.Now()); err != nil {
 		return nil, err
 	}
-	if req.CPSOpening != nil {
-		if err := req.CPSOpening.begin(ctx); err != nil {
-			return nil, err
-		}
-	}
 	conn, status, handshakeHeaders, err := p.dialWithAccountTransport(ctx, req, headers)
-	if req.CPSOpening != nil {
-		dialErr := err
-		if err != nil {
-			dialErr = &openAIWSDialError{StatusCode: status, Err: err}
-		}
-		req.CPSOpening.dialFinished(err == nil && conn != nil, openAICPSOpeningCancelled(ctx, dialErr))
-	}
 	if receipt := req.CodexTicketReceipt; receipt != nil && receipt.service != nil {
 		receipt.observeHandshake(ctx, receipt.service, handshakeHeaders)
 	}
@@ -2382,11 +2358,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 		}
 	}
 	id := p.nextConnID(req.Account.ID)
-	var cpsState *openAICPSResponseState
-	if req.CPSResponseState != nil {
-		cpsState = req.CPSResponseState(handshakeHeaders)
-	}
-	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders, cpsState)
+	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders)
 	pooledConn.agentRecoveryHeaders = cloneHeader(headers)
 	accountID := req.Account.ID
 	evict := func() { p.evictConn(accountID, id) }
@@ -2599,7 +2571,6 @@ func cloneOpenAIWSAcquireRequestPtr(req *openAIWSAcquireRequest) *openAIWSAcquir
 		return nil
 	}
 	copied := cloneOpenAIWSAcquireRequest(*req)
-	copied.CPSOpening = req.CPSOpening.detached()
 	return &copied
 }
 

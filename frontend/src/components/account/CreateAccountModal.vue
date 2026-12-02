@@ -46,7 +46,8 @@
       class="space-y-5"
     >
       <AccountAdoptedOptions v-model="adoptedOptions" :platform="form.platform" :type="form.type" :disabled="submitting || execution.mode === 'vm2api'" />
-      <AccountExecutionSettings v-if="supportsVMExecution(form.platform, form.type) && !isOpenAIBPSOAuth && !isOpenAITwoFA" v-model="execution" allow-inherit :disabled="submitting" />
+      <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="supportsImageInputModels(form.platform)" :allow-reasoning="form.platform === 'openai' && form.type === 'apikey'" :reasoning-disabled="execution.mode === 'vm2api'" :disabled="submitting" />
+      <AccountExecutionSettings v-if="supportsVMExecution(form.platform, form.type) && !isOpenAIBPSOAuth && !isOpenAITwoFA" v-model="execution" :platforms="[form.platform]" :account-types="[form.type]" allow-inherit :disabled="submitting" />
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.accountName') }}</label>
@@ -3348,7 +3349,7 @@
           <ProxyAdBanner />
         </div>
         <ProxySelector v-model="form.proxy_id" :proxies="filterProxiesByRegion(proxies, randomProxyRegionCountry || '', form.proxy_id)" :disabled="randomProxyEnabled" @update:model-value="proxySelectionChanged = true" />
-        <p class="input-hint">{{ t('admin.accountImportSettings.proxyInheritHint') }}</p>
+        <p class="input-hint">{{ t(form.type === 'apikey' ? 'admin.accountImportSettings.manualApiKeyProxyHint' : 'admin.accountImportSettings.proxyInheritHint') }}</p>
         <RandomProxySettings
           v-model:enabled="randomProxyEnabled"
           v-model:scope="randomProxyPoolScope"
@@ -3493,40 +3494,6 @@
         <label v-if="openaiPassthroughEnabled && !copilotSDKEnabled" class="mt-3 flex items-start gap-2">
           <input v-model="openaiPassthroughModelFilterEnabled" type="checkbox" data-testid="create-openai-passthrough-model-filter" class="mt-1 rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
           <span class="text-sm">{{ t('admin.accounts.openai.passthroughModelFilter') }}<span class="mt-1 block text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.passthroughModelFilterDesc') }}</span></span>
-        </label>
-      </div>
-
-      <div
-        v-if="form.platform === 'openai' && (form.type === 'oauth' || form.type === 'setup-token')"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.openai.cpsMode') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.cpsModeDesc') }}</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            :aria-checked="openaiCPSModeEnabled"
-            :aria-label="t('admin.accounts.openai.cpsMode')"
-            data-testid="create-openai-cps-mode-toggle"
-            :disabled="execution.mode === 'vm2api'"
-            @click="openaiCPSModeEnabled = !openaiCPSModeEnabled; openaiCPSTouched = true"
-            :class="['relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2', openaiCPSModeEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']"
-          >
-            <span :class="['pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition', openaiCPSModeEnabled ? 'translate-x-5' : 'translate-x-0']" />
-          </button>
-        </div>
-        <label v-if="openaiCPSModeEnabled" class="mt-3 flex items-center gap-2 text-sm">
-          <span>{{ t('admin.accounts.openai.cpsTicketEnabled') }}</span>
-          <Toggle v-model="openaiCPSTicketEnabled" :aria-label="t('admin.accounts.openai.cpsTicketEnabled')" data-testid="create-openai-cps-ticket-toggle" @update:model-value="openaiCPSTicketTouched = true" />
-        </label>
-        <CPSProfileSettings v-if="openaiCPSModeEnabled" v-model="openaiCPSProfile" v-model:error="openaiCPSProfileError" class="mt-4" @update:model-value="openaiCPSProfileTouched = true" />
-        <label class="mt-3 block">
-          <span class="input-label">{{ t('admin.accounts.openai.cpsTLS.title') }}</span>
-          <select v-model="openaiCPSTLSStrategy" class="input" :disabled="!openaiCPSModeEnabled" data-testid="create-cps-tls" @change="openaiCPSTLSTouched = true"><option value="inherit">{{ t('admin.accounts.openai.cpsTLS.inherit') }}</option><option value="compat">{{ t('admin.accounts.openai.cpsTLS.compat') }}</option></select>
-          <p class="input-hint">{{ t('admin.accounts.openai.cpsTLS.description') }}</p>
         </label>
       </div>
 
@@ -4000,22 +3967,15 @@
               {{ t('admin.accounts.mixedScheduling') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <!-- Tooltip（向下显示避免被弹窗裁剪） -->
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.mixedSchedulingTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.mixedSchedulingTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
         <div v-if="form.platform === 'antigravity'" class="mt-3 flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
@@ -4028,21 +3988,15 @@
               {{ t('admin.accounts.allowOverages') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.allowOveragesTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.allowOveragesTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
 
         <!-- Group Selection - 仅标准模式显示 -->
@@ -4412,6 +4366,8 @@
 
 <script setup lang="ts">
 import AccountAdoptedOptions from './AccountAdoptedOptions.vue'
+import ModelCapabilitiesFields from './ModelCapabilitiesFields.vue'
+import { applyModelCapabilitiesPatch, supportsImageInputModels, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import { applyAdoptedOptions } from '@/utils/accountAdoptedOptions'
 import AccountExecutionSettings from './AccountExecutionSettings.vue'
 import { applyExecutionSelection, executionSelectionError, readAccountExecution, supportsVMExecution } from '@/utils/accountExecution'
@@ -4499,8 +4455,6 @@ import { defaultExcelBPSOptions, isKnownFreePlan, normalizeExcelBPSOptions } fro
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { isOfficialGeminiBaseUrl } from '@/utils/geminiBaseUrl'
-import CPSProfileSettings from '@/components/account/CPSProfileSettings.vue'
-import { openAICPSProfilePatch, type OpenAICPSProfile, type OpenAICPSTLSStrategy } from '@/utils/openaiCPSProfile'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import { applyExplicitCacheUpstreamCredentials } from '@/utils/geminiExplicitCache'
@@ -4574,6 +4528,7 @@ interface OAuthFlowExposed {
 
 const { t } = useI18n()
 const adoptedOptions = ref<Record<string, unknown>>({})
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>({})
 const browserTimeZone = getBrowserTimeZone()
 
 const oauthStepTitle = computed(() => {
@@ -4673,6 +4628,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+watch(() => props.show, open => { if (open) modelCapabilities.value = {} })
 watch(() => props.show, open => { if (open) adoptedOptions.value = {} })
 const emit = defineEmits<{
   close: []
@@ -4781,7 +4737,7 @@ const apiProtocol = ref<CnApiProtocol>('adaptive')
 const qwenCacheOptions = ref(readQwenCacheSettings())
 const openAIRPMLimit = ref<number | null>(null)
 const openAIRPMEligible = computed(() => supportsOpenAIRPM(form.platform, accountCategory.value === 'oauth-based' ? 'oauth' : 'apikey', {
-  execution_mode: execution.value.mode, openai_cps_enabled: openaiCPSModeEnabled.value,
+  execution_mode: execution.value.mode,
   openai_excel_bps: excelBPSEnabled.value, openai_prism_browser: prismBrowserEnabled.value, openai_copilot_sdk: copilotSDKEnabled.value
 }))
 const openCodeGoProtocolRules = ref<OpenCodeGoProtocolRule[]>(
@@ -5105,15 +5061,6 @@ const autoPauseOnExpired = ref(true)
 const copilotSDKEnabled = ref(false)
 const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
-const openaiCPSModeEnabled = ref(false)
-const openaiCPSTicketEnabled = ref(false)
-const openaiCPSTouched = ref(false)
-const openaiCPSTicketTouched = ref(false)
-const openaiCPSProfile = ref<OpenAICPSProfile | null>(null)
-const openaiCPSProfileError = ref<string | null>(null)
-const openaiCPSProfileTouched = ref(false)
-const openaiCPSTLSStrategy = ref<OpenAICPSTLSStrategy>('compat')
-const openaiCPSTLSTouched = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
@@ -5522,6 +5469,7 @@ const withProxySelection = <T extends { proxy_id?: number | null; extra?: Record
   const incoming = payload as T & {credentials?: Record<string, unknown>}
   const extra = {...incoming.extra}, credentials = {...incoming.credentials}
   applyAdoptedOptions(form.platform, form.type, adoptedOptions.value, extra, credentials)
+  applyModelCapabilitiesPatch(form.platform, form.type, modelCapabilities.value, extra)
   payload = {...payload, extra, credentials}
   if (isOpenAITwoFA.value) payload = applyExecutionSelection(payload, { mode: 'local', connectionId: '' })
   // Excel OAuth 不能交给 VM（vm2api 无法用 Excel 客户端续期），按本地账号创建。
@@ -5741,15 +5689,6 @@ watch(
       copilotSDKEnabled.value = false
       openaiPassthroughEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
-      openaiCPSModeEnabled.value = false
-      openaiCPSTicketEnabled.value = false
-      openaiCPSTouched.value = false
-      openaiCPSTicketTouched.value = false
-      openaiCPSProfile.value = null
-      openaiCPSProfileError.value = null
-      openaiCPSProfileTouched.value = false
-      openaiCPSTLSStrategy.value = 'compat'
-      openaiCPSTLSTouched.value = false
       openaiFlattenNamespacesEnabled.value = false
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6274,15 +6213,6 @@ const resetForm = () => {
   copilotSDKEnabled.value = false
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
-  openaiCPSModeEnabled.value = false
-  openaiCPSTicketEnabled.value = false
-  openaiCPSTouched.value = false
-  openaiCPSTicketTouched.value = false
-  openaiCPSProfile.value = null
-  openaiCPSProfileError.value = null
-  openaiCPSProfileTouched.value = false
-  openaiCPSTLSStrategy.value = 'compat'
-  openaiCPSTLSTouched.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
   openAILongContextBillingTouched.value = false
@@ -6422,14 +6352,6 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     delete extra.openai_oauth_passthrough
   }
   extra.openai_passthrough_model_filter = openaiPassthroughEnabled.value && openaiPassthroughModelFilterEnabled.value
-  if (form.type === 'oauth' || form.type === 'setup-token') {
-    if (openaiCPSTouched.value) extra.openai_cps_enabled = openaiCPSModeEnabled.value
-    if (openaiCPSTicketTouched.value || (openaiCPSTouched.value && openaiCPSModeEnabled.value)) {
-      extra.openai_cps_ticket_enabled = openaiCPSTicketEnabled.value
-    }
-    if (openaiCPSProfileTouched.value) Object.assign(extra,openAICPSProfilePatch(openaiCPSProfile.value))
-    if (openaiCPSTLSTouched.value) extra.openai_cps_tls_strategy = openaiCPSTLSStrategy.value
-  }
   // 缺省即保留 namespace，不写空值，避免 extra 里堆积默认项
   if (form.type === 'oauth' && openaiFlattenNamespacesEnabled.value) {
     extra.openai_responses_flatten_namespaces = true
@@ -6519,10 +6441,6 @@ const buildOpenAICodexImportExtra = (includeBPS = true): Record<string, unknown>
     for (const key of excelBPSExtraKeys) delete extra[key]
   }
   if (!includeBPS) {
-    delete extra.openai_cps_enabled
-    delete extra.openai_cps_ticket_enabled
-    delete extra.openai_cps_profile
-    delete extra.openai_cps_tls_strategy
   }
   return Object.keys(extra).length > 0 ? extra : undefined
 }
@@ -6650,7 +6568,6 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 
 watch(() => execution.value.mode, mode => {
   if (mode !== 'vm2api') return
-  openaiCPSModeEnabled.value = false; openaiCPSTicketEnabled.value = false
   excelBPSEnabled.value = false; prismBrowserEnabled.value = false
   randomProxyEnabled.value = false; codexTicketProxyConfigured.value = false
   tlsFingerprintEnabled.value = false
@@ -6663,16 +6580,13 @@ const handleSubmit = async () => {
   if (execution.value.mode === 'vm2api' && !isOpenAITwoFA.value) {
     const error = executionSelectionError(execution.value)
     if (error) { appStore.showError(t(error)); return }
-    openaiCPSModeEnabled.value = false; openaiCPSTicketEnabled.value = false
     excelBPSEnabled.value = false; prismBrowserEnabled.value = false
     randomProxyEnabled.value = false; codexTicketProxyConfigured.value = false
-    openaiCPSProfileError.value = null
   }
   if (form.platform === 'openai' && openaiRequestTimezone.value.trim()) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value.trim() }).format() }
     catch { appStore.showError(t('admin.accounts.requestTimezoneInvalid')); return }
   }
-  if (openaiCPSProfileTouched.value && openaiCPSProfileError.value) { appStore.showError(t(openaiCPSProfileError.value)); return }
   if (!validateCodexTicketProxy()) return
   if (form.platform === 'openai' && accountCategory.value === 'oauth-based' && !validateExcelBPSSelection()) return
   const cooldownError = dailyCooldownValidationError(dailyCooldown.value)

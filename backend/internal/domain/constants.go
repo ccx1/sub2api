@@ -77,6 +77,10 @@ const (
 const (
 	RedeemTypeBalance            = "balance"
 	RedeemTypeSharedPoolTransfer = "shared_pool_transfer"
+	RedeemTypeLotteryReward      = "lottery_reward"
+	RedeemTypeLotteryExchange    = "lottery_exchange"
+	RedeemTypeLotteryPurchase    = "lottery_purchase"
+	RedeemTypeLotteryChances     = "lottery_chances"
 	RedeemTypeConcurrency        = "concurrency"
 	RedeemTypeSubscription       = "subscription"
 	RedeemTypeInvitation         = "invitation"

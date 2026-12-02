@@ -56,6 +56,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@/utils/format'
@@ -84,7 +85,7 @@ const subscriptionTierLabel = computed(() => {
   if (!tier) return ''
   return subscriptionTierOptions[props.account.platform].find(option => option.value === tier)?.label || tier
 })
-const money = (amount: number) => `$${Number(amount || 0).toFixed(4)}`
+const money = (amount: number) => formatCreditValue(Number(amount || 0).toFixed(4))
 const status = computed(() => {
   const account = props.account
   if (account.admin_disabled) return t('sharedPool.adminDisabled')

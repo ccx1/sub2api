@@ -12,6 +12,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 type SystemSettings struct {
+	CreditDisplay                       CreditDisplaySettings
 	ExcelBPSEnabled                     bool
 	GrokVideoSourceURLEnabled           bool
 	OpenAIRequestTimezoneEnabled        bool
@@ -45,6 +46,9 @@ type SystemSettings struct {
 	SMTPFrom               string
 	SMTPFromName           string
 	SMTPUseTLS             bool
+	EmailProvider          string
+	ResendAPIKeyConfigured bool
+	ResendAPIKeyEncrypted  string
 
 	TurnstileEnabled                       bool
 	TurnstileSiteKey                       string
@@ -371,8 +375,9 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
-	ExcelBPSEnabled                     bool `json:"excel_bps_enabled"`
-	PrismBrowserEnabled                 bool `json:"prism_browser_enabled"`
+	CreditDisplay                       CreditDisplaySettings `json:"credit_display"`
+	ExcelBPSEnabled                     bool                  `json:"excel_bps_enabled"`
+	PrismBrowserEnabled                 bool                  `json:"prism_browser_enabled"`
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
 	ForceEmailOnThirdPartySignup        bool

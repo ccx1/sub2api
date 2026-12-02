@@ -77,7 +77,7 @@ func TestOpenAIGatewayServiceRecordUsage_SkipsUnavailableUpstreamUsage(t *testin
 	require.EqualError(t, err, "upstream usage unavailable; token usage was not recorded and request was not billed")
 }
 
-func TestOpenAIGatewayServiceRecordUsage_CPSUnavailableUsagePersistsZeroCostLog(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_RetiredModeCannotBypassMissingUsage(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}
 	subRepo := &openAIRecordUsageSubRepoStub{}
@@ -85,7 +85,7 @@ func TestOpenAIGatewayServiceRecordUsage_CPSUnavailableUsagePersistsZeroCostLog(
 
 	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 		Result: &OpenAIForwardResult{
-			RequestID:        "cps_unavailable_usage",
+			RequestID:        "retired_mode_unavailable_usage",
 			Model:            "gpt-5.1",
 			UsageUnavailable: true,
 			Duration:         time.Second,
@@ -97,21 +97,16 @@ func TestOpenAIGatewayServiceRecordUsage_CPSUnavailableUsagePersistsZeroCostLog(
 			Group:   &Group{ID: 1, RateMultiplier: 1},
 		},
 		User:    &User{ID: 200},
-		Account: cpsWSAccount(),
+		Account: &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{"openai_cps_enabled": true}},
 	})
 
-	require.NoError(t, err)
-	require.Equal(t, 1, usageRepo.calls)
-	require.NotNil(t, usageRepo.lastLog)
-	require.Equal(t, 0, usageRepo.lastLog.InputTokens)
-	require.Equal(t, 0, usageRepo.lastLog.OutputTokens)
-	require.Zero(t, usageRepo.lastLog.TotalCost)
-	require.Zero(t, usageRepo.lastLog.ActualCost)
+	require.EqualError(t, err, "upstream usage unavailable; token usage was not recorded and request was not billed")
+	require.Zero(t, usageRepo.calls)
 	require.Equal(t, 0, userRepo.deductCalls)
 	require.Equal(t, 0, subRepo.incrementCalls)
 }
 
-func TestOpenAIGatewayServiceRecordUsage_CPSOutputOnlyUsageIsBilled(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_OutputOnlyUsageIsBilled(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}
 	subRepo := &openAIRecordUsageSubRepoStub{}
@@ -119,7 +114,7 @@ func TestOpenAIGatewayServiceRecordUsage_CPSOutputOnlyUsageIsBilled(t *testing.T
 
 	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 		Result: &OpenAIForwardResult{
-			RequestID: "cps_output_only_usage",
+			RequestID: "output_only_usage",
 			Model:     "gpt-5.1",
 			Usage:     OpenAIUsage{OutputTokens: 120},
 			Duration:  time.Second,
@@ -131,7 +126,7 @@ func TestOpenAIGatewayServiceRecordUsage_CPSOutputOnlyUsageIsBilled(t *testing.T
 			Group:   &Group{ID: 1, RateMultiplier: 1},
 		},
 		User:    &User{ID: 201},
-		Account: cpsWSAccount(),
+		Account: &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
 	})
 
 	require.NoError(t, err)

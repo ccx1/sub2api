@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useResizeObserver } from '@vueuse/core'
 import { onBeforeUnmount, onMounted, ref, useId, useTemplateRef, nextTick } from 'vue'
+import { getTooltipPosition } from '@/utils/floatingPanel'
 
 const props = withDefaults(defineProps<{
   content?: string
@@ -121,14 +122,13 @@ function updatePosition() {
   const rect = el.getBoundingClientRect()
   const { width, height } = tooltip.getBoundingClientRect()
   const padding = 8
-  const gap = 8
   const viewportWidth = document.documentElement.clientWidth || window.innerWidth
   const viewportHeight = window.innerHeight
+  const placement = getTooltipPosition(rect, { width, height }, viewportWidth, viewportHeight)
   const preferredLeft = viewportWidth < 768 ? rect.right - width : rect.left + rect.width / 2 - width / 2
   const left = Math.max(padding, Math.min(preferredLeft, viewportWidth - width - padding))
-  below.value = rect.top - height - gap < padding
-  const preferredTop = below.value ? rect.bottom + gap : rect.top - height - gap
-  const top = Math.max(padding, Math.min(preferredTop, viewportHeight - height - padding))
+  const top = placement.top
+  below.value = top >= rect.bottom
   tooltipStyle.value = { top: `${top}px`, left: `${left}px` }
   arrowLeft.value = `${Math.max(8, Math.min(rect.left + rect.width / 2 - left, width - 8))}px`
   positioned.value = true
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
 
     <!-- Teleport to body to escape modal overflow clipping -->
     <Teleport to="body">
-      <!-- before: 伪元素向下延伸一段透明区域，盖住提示框与触发图标之间的空隙，让指针能连续移入提示框。 -->
+      <!-- before: 伪元素朝触发图标延伸一段透明区域，盖住提示框与图标之间的空隙，让指针能连续移入提示框。 -->
       <div
         ref="tooltip"
         :id="tooltipId"

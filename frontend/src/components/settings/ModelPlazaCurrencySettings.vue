@@ -3,7 +3,8 @@
     <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.modelPlaza.currencyHelp') }}</p>
     <div class="grid gap-4 sm:grid-cols-2">
       <label class="text-sm text-gray-700 dark:text-gray-300">{{ t('admin.settings.features.modelPlaza.customerCurrency') }}
-        <select v-model="local.customer_currency" class="input mt-1" data-testid="plaza-customer-currency" @change="publish"><option value="USD">USD ($)</option><option value="CNY">CNY (¥)</option></select>
+        <select v-model="local.customer_currency" :disabled="creditMode" class="input mt-1" data-testid="plaza-customer-currency" @change="publish"><option value="USD">USD ($)</option><option value="CNY">CNY (¥)</option></select>
+        <span v-if="creditMode" class="mt-1 block text-xs text-gray-500">{{ t('admin.settings.creditDisplay.plazaOverride', { unit: creditUnitLabel(creditSettings) }) }}</span>
       </label>
       <label class="text-sm text-gray-700 dark:text-gray-300">{{ t('admin.settings.features.modelPlaza.officialCurrency') }}
         <select v-model="local.official_currency" class="input mt-1" data-testid="plaza-official-currency" @change="publish"><option value="USD">USD ($)</option><option value="CNY">CNY (¥)</option></select>
@@ -31,13 +32,17 @@
   </div>
 </template>
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { getConfiguredCreditDisplaySettings, normalizeCreditDisplaySettings, creditUnitLabel } from '@/utils/creditDisplay'
+import type { CreditDisplaySettings } from '@/types/creditDisplay'
 import { useI18n } from 'vue-i18n'
 import type { PlazaCurrencySettings } from '@/api/modelPlaza'
 import { defaultPlazaCurrencySettings, type PlazaCurrency } from '@/utils/plazaCurrency'
-const props = defineProps<{ modelValue?: PlazaCurrencySettings }>()
+const props = defineProps<{ modelValue?: PlazaCurrencySettings; creditDisplay?: CreditDisplaySettings }>()
 const emit = defineEmits<{ 'update:modelValue': [value: PlazaCurrencySettings] }>()
 const { t } = useI18n()
+const creditSettings = computed(() => normalizeCreditDisplaySettings(props.creditDisplay ?? getConfiguredCreditDisplaySettings()))
+const creditMode = computed(() => creditSettings.value.mode !== 'usd')
 const root = ref<HTMLElement>()
 const local = ref(defaultPlazaCurrencySettings())
 const error = ref('')

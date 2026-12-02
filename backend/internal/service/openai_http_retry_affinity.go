@@ -11,7 +11,7 @@ const OpenAIUpstreamCapacityCode GatewayFailureReason = "upstream_capacity_exhau
 
 func usesOpenAIOAuthRetryAffinity(account *Account) bool {
 	return account != nil && account.IsOpenAIOAuth() && !account.IsExcelOAuth() && !account.IsExcelBPSEnabled() &&
-		!account.IsSIWCEnabled() && !account.IsCopilotSDKEnabled() && !account.IsOpenAICPSModeEnabled() &&
+		!account.IsSIWCEnabled() && !account.IsCopilotSDKEnabled() &&
 		!account.IsVM2APIExecution() && !account.IsShadow() && !account.IsOpenAIPassthroughEnabled() && !accountHasPrismBrowser(account)
 }
 

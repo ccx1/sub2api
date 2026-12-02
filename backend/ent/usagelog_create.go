@@ -27,6 +27,20 @@ type UsageLogCreate struct {
 	conflict []sql.ConflictOption
 }
 
+// SetSLAExcluded sets the "sla_excluded" field.
+func (_c *UsageLogCreate) SetSLAExcluded(v bool) *UsageLogCreate {
+	_c.mutation.SetSLAExcluded(v)
+	return _c
+}
+
+// SetNillableSLAExcluded sets the "sla_excluded" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableSLAExcluded(v *bool) *UsageLogCreate {
+	if v != nil {
+		_c.SetSLAExcluded(*v)
+	}
+	return _c
+}
+
 // SetUserID sets the "user_id" field.
 func (_c *UsageLogCreate) SetUserID(v int64) *UsageLogCreate {
 	_c.mutation.SetUserID(v)
@@ -731,6 +745,10 @@ func (_c *UsageLogCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *UsageLogCreate) defaults() {
+	if _, ok := _c.mutation.SLAExcluded(); !ok {
+		v := usagelog.DefaultSLAExcluded
+		_c.mutation.SetSLAExcluded(v)
+	}
 	if _, ok := _c.mutation.InputTokens(); !ok {
 		v := usagelog.DefaultInputTokens
 		_c.mutation.SetInputTokens(v)
@@ -823,6 +841,9 @@ func (_c *UsageLogCreate) defaults() {
 
 // check runs all checks and user-defined validators on the builder.
 func (_c *UsageLogCreate) check() error {
+	if _, ok := _c.mutation.SLAExcluded(); !ok {
+		return &ValidationError{Name: "sla_excluded", err: errors.New(`ent: missing required field "UsageLog.sla_excluded"`)}
+	}
 	if _, ok := _c.mutation.UserID(); !ok {
 		return &ValidationError{Name: "user_id", err: errors.New(`ent: missing required field "UsageLog.user_id"`)}
 	}
@@ -1015,6 +1036,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 		_spec = sqlgraph.NewCreateSpec(usagelog.Table, sqlgraph.NewFieldSpec(usagelog.FieldID, field.TypeInt64))
 	)
 	_spec.OnConflict = _c.conflict
+	if value, ok := _c.mutation.SLAExcluded(); ok {
+		_spec.SetField(usagelog.FieldSLAExcluded, field.TypeBool, value)
+		_node.SLAExcluded = value
+	}
 	if value, ok := _c.mutation.RequestID(); ok {
 		_spec.SetField(usagelog.FieldRequestID, field.TypeString, value)
 		_node.RequestID = value
@@ -1287,7 +1312,7 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 // of the `INSERT` statement. For example:
 //
 //	client.UsageLog.Create().
-//		SetUserID(v).
+//		SetSLAExcluded(v).
 //		OnConflict(
 //			// Update the row with the new values
 //			// the was proposed for insertion.
@@ -1296,7 +1321,7 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 //		// Override some of the fields with custom
 //		// update values.
 //		Update(func(u *ent.UsageLogUpsert) {
-//			SetUserID(v+v).
+//			SetSLAExcluded(v+v).
 //		}).
 //		Exec(ctx)
 func (_c *UsageLogCreate) OnConflict(opts ...sql.ConflictOption) *UsageLogUpsertOne {
@@ -1331,6 +1356,18 @@ type (
 		*sql.UpdateSet
 	}
 )
+
+// SetSLAExcluded sets the "sla_excluded" field.
+func (u *UsageLogUpsert) SetSLAExcluded(v bool) *UsageLogUpsert {
+	u.Set(usagelog.FieldSLAExcluded, v)
+	return u
+}
+
+// UpdateSLAExcluded sets the "sla_excluded" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateSLAExcluded() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldSLAExcluded)
+	return u
+}
 
 // SetUserID sets the "user_id" field.
 func (u *UsageLogUpsert) SetUserID(v int64) *UsageLogUpsert {
@@ -2239,6 +2276,20 @@ func (u *UsageLogUpsertOne) Update(set func(*UsageLogUpsert)) *UsageLogUpsertOne
 		set(&UsageLogUpsert{UpdateSet: update})
 	}))
 	return u
+}
+
+// SetSLAExcluded sets the "sla_excluded" field.
+func (u *UsageLogUpsertOne) SetSLAExcluded(v bool) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetSLAExcluded(v)
+	})
+}
+
+// UpdateSLAExcluded sets the "sla_excluded" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateSLAExcluded() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateSLAExcluded()
+	})
 }
 
 // SetUserID sets the "user_id" field.
@@ -3384,7 +3435,7 @@ func (_c *UsageLogCreateBulk) ExecX(ctx context.Context) {
 //		// Override some of the fields with custom
 //		// update values.
 //		Update(func(u *ent.UsageLogUpsert) {
-//			SetUserID(v+v).
+//			SetSLAExcluded(v+v).
 //		}).
 //		Exec(ctx)
 func (_c *UsageLogCreateBulk) OnConflict(opts ...sql.ConflictOption) *UsageLogUpsertBulk {
@@ -3458,6 +3509,20 @@ func (u *UsageLogUpsertBulk) Update(set func(*UsageLogUpsert)) *UsageLogUpsertBu
 		set(&UsageLogUpsert{UpdateSet: update})
 	}))
 	return u
+}
+
+// SetSLAExcluded sets the "sla_excluded" field.
+func (u *UsageLogUpsertBulk) SetSLAExcluded(v bool) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetSLAExcluded(v)
+	})
+}
+
+// UpdateSLAExcluded sets the "sla_excluded" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateSLAExcluded() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateSLAExcluded()
+	})
 }
 
 // SetUserID sets the "user_id" field.

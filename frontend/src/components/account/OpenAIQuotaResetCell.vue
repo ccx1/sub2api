@@ -194,6 +194,7 @@ import {
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import OpenAIReferralCell from '@/components/account/OpenAIReferralCell.vue'
 import { beginQuotaReset, finishQuotaReset, pendingQuotaResetKey, quotaResetUnconfirmed } from '@/utils/openaiQuotaReset'
+import { supportsOpenAIUsage } from '@/utils/externalHosting'
 
 type QuotaAccount = Pick<Account, 'id' | 'platform' | 'type' | 'parent_account_id' | 'extra'>
 
@@ -212,8 +213,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-// Visible only for OpenAI OAuth accounts.
-const visible = computed(() => props.account.platform === 'openai' && props.account.type === 'oauth')
+const visible = computed(() => supportsOpenAIUsage(props.account))
 
 const loading = ref(false)
 const resetting = ref(false)

@@ -11,7 +11,7 @@
           </div>
           <p class="text-sm font-medium text-primary-100">{{ t('redeem.currentBalance') }}</p>
           <p class="mt-2 text-4xl font-bold text-white">
-            ${{ user?.balance?.toFixed(2) || '0.00' }}
+            {{ formatCreditValue(user?.balance?.toFixed(2) || '0.00') }}
           </p>
           <p class="mt-2 text-sm text-primary-100">
             {{ t('redeem.concurrency') }}: {{ user?.concurrency || 0 }} {{ t('redeem.requests') }}
@@ -99,11 +99,14 @@
                   <p>{{ redeemResult.message }}</p>
                   <div class="mt-3 space-y-1">
                     <p v-if="redeemResult.type === 'balance'" class="font-medium">
-                      {{ t('redeem.added') }}: ${{ redeemResult.value.toFixed(2) }}
+                      {{ t('redeem.added') }}: {{ formatCreditValue(redeemResult.value.toFixed(2)) }}
                     </p>
                     <p v-else-if="redeemResult.type === 'concurrency'" class="font-medium">
                       {{ t('redeem.added') }}: {{ redeemResult.value }}
                       {{ t('redeem.concurrentRequests') }}
+                    </p>
+                    <p v-else-if="redeemResult.type === 'lottery_chances'" data-test="lottery-chances-success" class="font-medium">
+                      {{ t('redeem.lotteryChancesAdded', { count: redeemResult.value }) }}
                     </p>
                     <p v-else-if="redeemResult.type === 'subscription'" class="font-medium">
                       {{ t('redeem.subscriptionAssigned') }}
@@ -114,11 +117,14 @@
                         }})</span
                       >
                     </p>
-                    <p v-if="redeemResult.new_balance !== undefined">
+                    <RouterLink v-if="redeemResult.type === 'lottery_chances'" to="/lottery" class="inline-flex font-medium underline underline-offset-4">
+                      {{ t('redeem.goToLottery') }}
+                    </RouterLink>
+                    <p v-if="redeemResult.type === 'balance' && redeemResult.new_balance !== undefined">
                       {{ t('redeem.newBalance') }}:
-                      <span class="font-semibold">${{ redeemResult.new_balance.toFixed(2) }}</span>
+                      <span class="font-semibold">{{ formatCreditValue(redeemResult.new_balance.toFixed(2)) }}</span>
                     </p>
-                    <p v-if="redeemResult.new_concurrency !== undefined">
+                    <p v-if="redeemResult.type === 'concurrency' && redeemResult.new_concurrency !== undefined">
                       {{ t('redeem.newConcurrency') }}:
                       <span class="font-semibold"
                         >{{ redeemResult.new_concurrency }} {{ t('redeem.requests') }}</span
@@ -230,12 +236,12 @@
             <div
               v-for="item in history"
               :key="item.id"
-              class="flex items-center justify-between rounded-xl bg-gray-50 p-4 dark:bg-dark-800"
+              class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl bg-gray-50 p-4 dark:bg-dark-800"
             >
-              <div class="flex items-center gap-4">
+              <div class="flex min-w-0 items-center gap-4">
                 <div
                   :class="[
-                    'flex h-10 w-10 items-center justify-center rounded-xl',
+                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
                     isBalanceType(item.type)
                       ? item.value >= 0
                         ? 'bg-emerald-100 dark:bg-emerald-900/30'
@@ -250,7 +256,7 @@
                   <!-- 余额类型图标 -->
                   <Icon
                     v-if="isBalanceType(item.type)"
-                    name="dollar"
+                    name="credit"
                     size="md"
                     :class="
                       item.value >= 0
@@ -277,8 +283,8 @@
                     "
                   />
                 </div>
-                <div>
-                  <p class="text-sm font-medium text-gray-900 dark:text-white">
+                <div class="min-w-0">
+                  <p class="break-words text-sm font-medium text-gray-900 dark:text-white">
                     {{ getHistoryItemTitle(item) }}
                   </p>
                   <p class="text-xs text-gray-500 dark:text-dark-400">
@@ -286,7 +292,7 @@
                   </p>
                 </div>
               </div>
-              <div class="text-right">
+              <div class="ml-auto min-w-0 max-w-full text-right">
                 <p
                   :class="[
                     'text-sm font-semibold',
@@ -305,14 +311,15 @@
                 </p>
                 <p
                   v-if="!isAdminAdjustment(item.type)"
-                  class="font-mono text-xs text-gray-400 dark:text-dark-500"
+                  class="break-all font-mono text-xs text-gray-400 dark:text-dark-500"
+                  :title="item.code"
                 >
-                  {{ item.type === 'shared_pool_transfer' ? item.code : `${item.code.slice(0, 8)}...` }}
+                  {{ isBalanceSource(item.type) ? item.code : `${item.code.slice(0, 8)}...` }}
                 </p>
                 <p v-else class="text-xs text-gray-400 dark:text-dark-500">
                   {{ t('redeem.adminAdjustment') }}
                 </p>
-                <!-- Display notes for admin adjustments -->
+                <!-- 展示来源备注，便于核对余额变动。 -->
                 <p
                   v-if="item.notes"
                   class="mt-1 text-xs text-gray-500 dark:text-dark-400 italic max-w-[200px] truncate"
@@ -366,8 +373,11 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
+import { formatBalance } from '@/features/lottery/money'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useSubscriptionStore } from '@/stores/subscriptions'
@@ -408,7 +418,11 @@ const contactInfo = ref('')
 
 // Helper functions for history display
 const isBalanceType = (type: string) => {
-  return type === 'balance' || type === 'admin_balance' || type === 'shared_pool_transfer'
+  return type === 'balance' || type === 'admin_balance' || isBalanceSource(type)
+}
+
+const isBalanceSource = (type: string) => {
+  return type === 'shared_pool_transfer' || type === 'lottery_reward' || type === 'lottery_exchange' || type === 'lottery_purchase'
 }
 
 const isSubscriptionType = (type: string) => {
@@ -422,6 +436,14 @@ const isAdminAdjustment = (type: string) => {
 const getHistoryItemTitle = (item: RedeemHistoryItem) => {
   if (item.type === 'shared_pool_transfer') {
     return t('redeem.sharedPoolTransfer')
+  } else if (item.type === 'lottery_reward') {
+    return t('redeem.lotteryReward')
+  } else if (item.type === 'lottery_exchange') {
+    return t('redeem.lotteryExchange')
+  } else if (item.type === 'lottery_purchase') {
+    return t('redeem.lotteryPurchase')
+  } else if (item.type === 'lottery_chances') {
+    return t('redeem.lotteryChancesRedeemed')
   } else if (item.type === 'balance') {
     return t('redeem.balanceAddedRedeem')
   } else if (item.type === 'admin_balance') {
@@ -437,9 +459,11 @@ const getHistoryItemTitle = (item: RedeemHistoryItem) => {
 }
 
 const formatHistoryValue = (item: RedeemHistoryItem) => {
+  if (item.type === 'lottery_chances') return `+${t('redeem.drawChanceCount', { count: item.value })}`
   if (isBalanceType(item.type)) {
+    if (item.type === 'lottery_purchase') return '-' + formatCreditValue(formatBalance(Math.abs(item.value)))
     const sign = item.value >= 0 ? '+' : ''
-    return `${sign}$${item.value.toFixed(2)}`
+    return sign + formatCreditValue(item.value.toFixed(2))
   } else if (isSubscriptionType(item.type)) {
     // 订阅类型显示有效天数和分组名称
     const days = item.validity_days || Math.round(item.value)
@@ -474,6 +498,7 @@ const fetchHistory = async (page = 1) => {
 }
 
 const handleRedeem = async () => {
+  if (submitting.value) return
   if (!redeemCode.value.trim()) {
     appStore.showError(t('redeem.pleaseEnterCode'))
     return

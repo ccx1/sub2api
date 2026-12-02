@@ -7,7 +7,13 @@ import AmountInput from '@/components/payment/AmountInput.vue'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
+import { creditDisplayMessages, setCreditDisplayAudience, setCreditDisplayLocale, setCreditDisplaySettings } from '@/utils/creditDisplay'
 import type { CheckoutInfoResponse, MethodLimit, SubscriptionPlan } from '@/types/payment'
+afterEach(() => {
+  setCreditDisplaySettings()
+  setCreditDisplayLocale('en')
+  setCreditDisplayAudience('user')
+})
 
 const routeState = vi.hoisted(() => ({
   path: '/purchase',
@@ -31,6 +37,9 @@ const translate = vi.hoisted(() => vi.fn((key: string) => key))
 // and exercise the watchers that react to them.
 const appStoreState = vi.hoisted(() => ({
   setPublicSettings: (_value: Record<string, unknown> | undefined) => {},
+}))
+const authStoreState = vi.hoisted(() => ({
+  user: { username: 'demo-user', balance: 0 as number | null | undefined },
 }))
 
 vi.mock('vue-router', async () => {
@@ -58,10 +67,7 @@ vi.mock('vue-i18n', async () => {
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
-    user: {
-      username: 'demo-user',
-      balance: 0,
-    },
+    user: authStoreState.user,
     refreshUser,
   }),
 }))
@@ -431,6 +437,92 @@ describe('PaymentView subscription renewal mode', () => {
 })
 
 describe('PaymentView recharge rate preview', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    routeState.path = '/purchase'
+    routeState.query = {}
+    window.localStorage.clear()
+    appStoreState.setPublicSettings(undefined)
+    authStoreState.user.balance = 0
+    createOrder.mockReset().mockResolvedValue({
+      order_id: 123, amount: 100, pay_amount: 100, fee_rate: 0,
+      expires_at: '2099-01-01T00:00:00Z', payment_type: 'wxpay', qr_code: 'test-payment-qr',
+    })
+    getCheckoutInfo.mockReset().mockResolvedValue(checkoutInfoFixture())
+  })
+
+  it('updates the current balance heading and amount together using the real translations', async () => {
+    const { createI18n } = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+    const translator = createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, creditDisplay: creditDisplayMessages } } })
+    setCreditDisplayLocale('zh')
+    translate.mockImplementation(key => translator.global.t(key))
+    authStoreState.user.balance = 12.5
+    const wrapper = shallowMount(PaymentView, { global: { stubs: {
+      AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false,
+    } } })
+    try {
+      await flushPromises()
+      expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe('当前余额: $12.50')
+      setCreditDisplaySettings({ mode: 'diamond' })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe('当前💎: 💎12.50')
+      setCreditDisplaySettings({ mode: 'points' })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe('当前积分: 12.50 积分')
+      setCreditDisplaySettings({ mode: 'custom', name: '星光', symbol: '★', position: 'suffix' })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe('当前星光: 12.50 ★')
+      setCreditDisplayAudience('admin')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe('当前余额: $12.50')
+    } finally {
+      wrapper.unmount()
+      translate.mockImplementation(key => key)
+    }
+  })
+
+  it.each([
+    [{ mode: 'usd' as const }, 12.5, '$12.50'],
+    [{ mode: 'diamond' as const }, 12.5, '💎12.50'],
+    [{ mode: 'custom' as const, name: '宝石', symbol: '宝石', position: 'suffix' as const }, 12.5, '12.50 宝石'],
+    [{ mode: 'diamond' as const }, undefined, '💎0.00'],
+    [{ mode: 'custom' as const, name: '宝石', symbol: '宝石', position: 'suffix' as const }, null, '0.00 宝石'],
+  ])('shows the current balance unit without altering its value', async (settings, balance, expected) => {
+    setCreditDisplaySettings(settings)
+    authStoreState.user.balance = balance
+    const wrapper = shallowMount(PaymentView, { global: { stubs: {
+      AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false,
+    } } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="recharge-current-balance"]').text()).toBe(`payment.currentBalance: ${expected}`)
+    wrapper.unmount()
+  })
+
+  it('shows credited units at a one-to-one recharge rate while keeping payment and order values in cash', async () => {
+    const wrapper = shallowMount(PaymentView, { global: { stubs: {
+      AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false,
+    } } })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="recharge-credited-row"]').exists()).toBe(false)
+    setCreditDisplaySettings({ mode: 'diamond' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="recharge-credited-row"]').text()).toContain('💎100.00')
+    expect(wrapper.text()).toContain(formatPaymentAmount(100, 'CNY'))
+    expect(wrapper.getComponent(AmountInput).props('modelValue')).toBe(100)
+    expect(wrapper.getComponent(AmountInput).props('multiplier')).toBe(1)
+    expect(wrapper.getComponent(AmountInput).props('currency')).toBe('CNY')
+    setCreditDisplaySettings({ mode: 'custom', name: '宝石', symbol: '宝石', position: 'suffix' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="recharge-credited-row"]').text()).toContain('100.00 宝石')
+    const submit = wrapper.findAll('button').find(button => button.text().includes('payment.createOrder'))!
+    await submit.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, order_type: 'balance', payment_type: 'wxpay' }))
+    wrapper.unmount()
+  })
+
   it('uses the selected payment method currency in both locale templates', async () => {
     translate.mockClear()
     routeState.path = '/purchase'
@@ -462,8 +554,18 @@ describe('PaymentView recharge rate preview', () => {
       currency: 'USD',
       usd: '0.50',
     })
-    expect(en.payment.rechargeRatePreview).toBe('Current rate: 1 {currency} = {usd} USD')
-    expect(zh.payment.rechargeRatePreview).toBe('当前倍率：1 {currency} = {usd} USD')
+    const { createI18n } = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: {
+      en: { payment: { rechargeRatePreview: en.payment.rechargeRatePreview }, creditDisplay: creditDisplayMessages },
+      zh: { payment: { rechargeRatePreview: zh.payment.rechargeRatePreview }, creditDisplay: creditDisplayMessages },
+    } })
+    const params = { currency: 'USD', usd: '0.50' }
+    expect(i18n.global.t('payment.rechargeRatePreview', params)).toBe('Current rate: 1 USD = 0.50 USD')
+    setCreditDisplaySettings({ mode: 'diamond' })
+    expect(i18n.global.t('payment.rechargeRatePreview', params)).toBe('Current rate: 1 USD = 0.50 Diamonds')
+    i18n.global.locale.value = 'zh'
+    setCreditDisplayLocale('zh')
+    expect(i18n.global.t('payment.rechargeRatePreview', params)).toBe('当前倍率：1 USD = 0.50 钻石')
   })
 })
 

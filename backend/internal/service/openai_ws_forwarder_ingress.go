@@ -584,8 +584,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	ctx = context.WithValue(ctx, openAIWSAgentRecoveryKey{}, agentRecovery)
 	defer agentRecovery.abort()
 	defer func() { returnErr = agentRecovery.restoreUnsentHistory(returnErr) }()
-	ctx = WithOpenAICPSRequestScope(ctx, firstClientMessage)
-	account = openAICPSAccountForContext(ctx, account)
 	latest, admissionErr := s.latestOpenAITurnAccount(ctx, c, account)
 	if admissionErr != nil {
 		s.invalidateOpenAIWSTurnStateAfterAdmissionFailureForRequest(
@@ -667,13 +665,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return smartErr
 	}
 	defer func() { returnErr = smartProtocolReturnError(ctx, returnErr) }()
-	if account.IsOpenAICPSModeEnabled() {
-		if wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 {
-			return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation,
-				"CPS native websocket requires the existing account and global WSv2 gates to be enabled", nil)
-		}
-		return s.proxyResponsesWebSocketCPS(ctx, c, clientConn, account, token, firstClientMessage, hooks)
-	}
 	ingressMode := OpenAIWSIngressModeCtxPool
 	if modeRouterV2Enabled && !forceHTTPBridge {
 		ingressMode = account.ResolveOpenAIResponsesWebSocketV2Mode(s.cfg.Gateway.OpenAIWS.IngressModeDefault)
@@ -1299,6 +1290,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		bridgeReplayInputExists := false
 		var bridgeAccountFailoverInput []json.RawMessage
 		bridgeAccountFailoverInputExists := false
+		var bridgeAccountFailoverTools json.RawMessage
 		preserveOAuthOutput := account.IsOpenAIOAuth() && openAIWSPlaintextBridgeAccount(account) && !smartProtocolStateful(ctx)
 		bridgeResponseID := ""
 		bridgeIdentity := openAIWSBridgeFrameIdentity(c, firstPayload.clientPayloadRaw)
@@ -1360,6 +1352,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					bridgeReplayInput, bridgeAccountFailoverInput = nil, nil
 					bridgeReplayInputExists, bridgeAccountFailoverInputExists = false, false
 					bridgeResponseID, turnState = "", ""
+					bridgeAccountFailoverTools = nil
 					bridgeIdentity = identity
 				} else {
 					if identity.thread != "" {
@@ -1499,8 +1492,21 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
 				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
+					retrySource := currentBridgePayload.accountIdentitySourceRaw
+					tools := gjson.GetBytes(currentBridgePayload.clientPayloadRaw, "tools")
+					// 续轮省略 tools 不能清除已交付会话里的账号资源绑定。
+					if !tools.Exists() && len(bridgeAccountFailoverTools) > 0 {
+						tools = gjson.ParseBytes(bridgeAccountFailoverTools)
+					}
+					if tools.Exists() {
+						var sourceErr error
+						retrySource, sourceErr = sjson.SetRawBytes(retrySource, "tools", []byte(tools.Raw))
+						if sourceErr != nil {
+							return fmt.Errorf("restore websocket retry tool declarations: %w", sourceErr)
+						}
+					}
 					retryPayload, retrySafe, retryPayloadErr := buildOpenAIWSCurrentTurnRetryPayload(
-						currentBridgePayload.accountIdentitySourceRaw,
+						retrySource,
 						turnAccountFailoverInput,
 						turnAccountFailoverInputExists,
 						currentBridgePayload.originalModel,
@@ -1508,7 +1514,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					if retryPayloadErr != nil {
 						return fmt.Errorf("build websocket current-turn failover payload: %w", retryPayloadErr)
 					}
-					if !retrySafe {
+					if !retrySafe || !openAIWSReplayToolsPortable(tools) ||
+						!openAIWSReplayPreservesClientToolOutputs(currentBridgePayload.clientPayloadRaw, retryPayload) {
 						retryPayload = nil
 					}
 					return newOpenAIWSCurrentTurnFailoverError(bridgeErr, retryPayload)
@@ -1517,6 +1524,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			if result == nil {
 				return errors.New("websocket http bridge turn result is nil")
+			}
+			if tools := gjson.GetBytes(currentBridgePayload.clientPayloadRaw, "tools"); tools.Exists() {
+				bridgeAccountFailoverTools = append(bridgeAccountFailoverTools[:0], tools.Raw...)
 			}
 			// turnReplayInput/turnAccountFailoverInput 可能共享同一头数组（转移自
 			// bridgeCurrentItems），保存历史必须经 combine 新建头，禁止就地 append。
@@ -2277,6 +2287,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 				if IsUpstreamContextRejection(openAIStreamFailureStatus(upstreamMessage, extractOpenAISSEErrorMessage(upstreamMessage)), upstreamMessage) {
 					result.ObservedUsageOnError = true
+					result.SLAExcluded = true
 					return result, errGatewayContextRejection
 				}
 				return result, nil

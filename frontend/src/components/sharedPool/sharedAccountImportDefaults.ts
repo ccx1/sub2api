@@ -12,6 +12,8 @@ export function resolveSharedAccountImportDefaults(
   const hasPrismOverride = overrides.prism_browser_enabled !== undefined || overrides.prism_browser_models !== undefined
   const prism = hasPrismOverride ? overrides : globalDefaults
   return {
+    ...((overrides.image_input_models ?? globalDefaults?.image_input_models) !== undefined
+      ? { image_input_models: overrides.image_input_models ?? globalDefaults?.image_input_models } : {}),
     openai_rpm_limit: overrides.openai_rpm_limit ?? globalDefaults?.openai_rpm_limit,
 	web_search_emulation: overrides.web_search_emulation ?? globalDefaults?.web_search_emulation,
 	openai_image_size_tiers: overrides.openai_image_size_tiers ?? globalDefaults?.openai_image_size_tiers,

@@ -4,6 +4,23 @@ import codexTicketVault from '../codexTicketVault'
 
 export default {
     accounts: {
+      statsRead: {
+        failed: '用量加载失败，请重试',
+        missing: '部分账号用量未返回，请重试',
+        retry: '重试',
+        updated: '更新于 {time}',
+        stale: '显示上次数据，尚未更新',
+        lifetimePending: '累计用量更新中',
+        lifetimeStale: '累计用量已过期',
+        lifetimeUnknown: '累计用量暂不可用'
+      },
+      modelCapabilities: {
+        title: '模型输入与输出能力', imageModels: '修改图片输入模型',
+        imageHint: '每行一个模型，或用逗号分隔；匹配发送给上游的模型名，忽略大小写。留空并保存会清空声明；未勾选保留原值。仅适用于 OpenAI、DeepSeek、OpenCode Go 和 Command Code。',
+        reasoningContent: 'Chat Completions 返回 reasoning_content',
+        reasoningVMHint: '此开关仅在本地原始 Chat Completions 转发时生效，外部托管账号不使用。',
+        reasoningHint: '仅适用于 OpenAI API Key 的原始 Chat Completions 转发。默认关闭；开启后将上游 reasoning 字段兼容为 reasoning_content。'
+      },
       probePenalty: {title: '请求最低收费', description: '仅用于显式开启的 Claude 按 Token 请求，普通短请求同样适用；原始 Token 和上游成本不增加。', enabled: '启用最低收费', minimumCharge: '每次请求最低金额', minimumChargeHint: '必须为正数，最多八位小数；关闭后恢复正常计费。'},
       qwenVideo: {title: '千问视频协议', description: '需显式启用 Videos，配置匹配的上游协议和按秒价卡。', protocol: '上游协议', openai: 'OpenAI 兼容', dashscope: 'DashScope 原生', fixedDuration: '固定时长供应商', fixedDurationHint: '固定时长模式不接受参考视频。'},
       gatewayOptions: { title: '搜索与缓存', preserve: '不修改 / 沿用导入文件', cacheHint: '上游缓存声明仅适用于 Gemini 自定义地址 API Key；官方地址和 Vertex 不使用此开关。' },
@@ -365,7 +382,6 @@ export default {
         name: '名称',
         id: '账号ID',
         platformType: '平台/类型',
-        openaiCPS: 'CPS 模式',
         platform: '平台',
         type: '类型',
         capacity: '容量',
@@ -541,6 +557,7 @@ export default {
       subscriptionExpires: '到期',
       // 容量状态提示
       capacity: {
+        concurrencyUnavailable: '并发统计暂不可用',
         windowCost: {
           blocked: '5h窗口费用超限，账号暂停调度',
           stickyOnly: '5h窗口费用达阈值，仅允许粘性会话',
@@ -677,6 +694,8 @@ export default {
         probe: '查询',
         probeTooltip: '请求供应商额度端点，查询 5 小时 / 每周滚动窗口用量',
         balanceProbeTooltip: '请求供应商余额端点，查询账户余额',
+        balanceSnapshot: '历史余额快照',
+        balanceSnapshotTooltip: '仅展示已保存的余额；当前端点未确认支持官方余额查询',
         balanceLow: '余额不足',
         noBalanceEndpoint: '该平台暂无余额查询接口',
       },
@@ -1172,26 +1191,6 @@ export default {
         prismBrowserManagedEndpoint: '已启用：请求将自动发送到服务器的 Prism 适配器。',
         apiKeyHint: '您的 OpenAI API Key',
         oauthPassthrough: '自动透传（仅替换认证）',
-        cpsMode: 'CPS 请求模式',
-        cpsModeDesc: '使用 CPS 协议直连 OpenAI，支持 Responses 对话及原版支持的生图；复用账号代理和并发，客户端身份按本账号配置。与 BPS/Prism 互斥，WS 仍需开启原有 WSv2 配置。',
-        cpsProfile: {
-          title: 'CPS 客户端身份', customize: '自定义客户端身份', description: '默认使用已核验的 Codex Desktop / macOS arm64 身份；不同客户端、平台和架构的版本独立管理。',
-          mode: '身份形式', preset: '官方预设', exactUserAgent: '完整 User-Agent', client: '客户端', platform: '操作系统', architecture: '架构', platformDefault: '平台默认架构',
-          versionMode: '版本策略', latest: '自动检查官方版本', fixed: '固定版本', cliEntry: 'CLI 入口', versionLag: '滞后已观察版本数',
-          automaticHint: '每 24 小时检查官方发布，使用同制品核验的 Core 与应用版本；失败保留同渠道已核验版本。滞后历史不足时使用最旧已观察版本。',
-          automaticLimited: 'macOS x86_64 暂无自动资料，请使用固定版本。',
-          customHint: '已识别官方 UA 会自动取得配套头；其他 UA 需填写 originator 和 Core version，配套字段不能与 UA 冲突。',
-          advanced: '高级 JSON 配置', applyJSON: '应用 JSON', applyBulk: '本次修改 CPS 客户端身份',
-          invalid: '客户端身份字段或版本组合不合法', invalidUserAgent: 'User-Agent 必须为 1 至 4096 字节的单行 ASCII 文本', identityConflict: 'originator 或 Core version 与 User-Agent 不一致', companionRequired: '自定义 UA 需填写 originator 和有效的 Core version', invalidJSON: 'JSON 格式无效', unappliedJSON: '请先应用高级 JSON 配置', modeConflict: 'CPS 不能同时开启 Excel / BPS 或 Prism'
-        },
-        cpsTLS: { title: 'CPS TLS 策略', inherit: '继承现有 TLS 策略', compat: 'CPS 握手兼容策略', onlyCPS: '仅支持已开启 CPS 的 OpenAI OAuth / Setup Token 账号', applyBulk: '本次修改 CPS TLS 策略', description: '默认继承账号和全局 TLS。兼容策略仅在 CPS 开启时生效，关闭 CPS 保留选择；代理出口保持原配置。' },
-        cpsTicketEnabled: 'CPS 模式参与借票',
-        cpsTicketShort: '借票',
-        cpsSaveFailed: '保存 CPS 配置失败',
-        cpsEnabled: 'CPS 已启用',
-        cpsDisabled: 'CPS 未启用',
-        cpsTicketOn: '参与借票',
-        cpsTicketOff: '不借票',
         excelBPS: 'Excel / BPS 协议',
         excelBPSIgnoreImages: '图片支持关闭时忽略图片输入',
         excelBPSIgnoreImagesDesc: '默认关闭。仅在系统设置中的 Excel / BPS 图片支持关闭时生效：将当前及历史消息、工具结果中的图片替换为明确的忽略提示，保留文本和工具调用关系，避免旧截图反复阻塞会话或触发重复读图。模型无法看到被忽略的图片；重新开启图片支持后恢复正常图片处理。',
@@ -2475,6 +2474,8 @@ export default {
         todayRequests: '今日请求',
         todayTokens: '今日 Token',
         todayCost: '今日计费',
+        upstreamErrors: '上游错误',
+        totalUpstreamErrors: '30天上游错误',
         usageTrend: '30天费用与请求趋势',
         noData: '该账号暂无使用数据'
       }

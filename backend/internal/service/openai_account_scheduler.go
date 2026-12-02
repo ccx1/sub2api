@@ -2343,7 +2343,6 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForImages(
 	excludedIDs map[int64]struct{},
 	requiredCapability OpenAIImagesCapability,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
-	ctx = withOpenAICPSImagesScope(ctx)
 	ctx = WithOpenAIImagesEndpoint(WithOpenAIImageGenerationIntent(ctx))
 	selection, decision, err := s.selectAccountWithScheduler(ctx, groupID, "", sessionHash, requestedModel, excludedIDs, OpenAIUpstreamTransportHTTPSSE, "", requiredCapability, false, PlatformOpenAI, false, false)
 	if err == nil && selection != nil && selection.Account != nil {
@@ -2621,7 +2620,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				decision.StickySessionHit = true
 				decision.SelectedAccountID = selection.Account.ID
 				decision.SelectedAccountType = selection.Account.Type
-				selection.Account = openAICPSAccountForContext(ctx, cloneOpenAICodexTicketAccount(selection.Account))
+				selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
 				if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 					if selection.ReleaseFunc != nil {
 						selection.ReleaseFunc()
@@ -2738,7 +2737,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	if err != nil || selection == nil || selection.Account == nil {
 		return selection, decision, err
 	}
-	selection.Account = openAICPSAccountForContext(ctx, cloneOpenAICodexTicketAccount(selection.Account))
+	selection.Account = cloneOpenAICodexTicketAccount(selection.Account)
 	if hydrateErr := s.resolveSelectedOpenAIProxy(ctx, selection.Account); hydrateErr != nil {
 		if selection.ReleaseFunc != nil {
 			selection.ReleaseFunc()

@@ -30,6 +30,8 @@ type CustomEndpoint struct {
 
 // SystemSettings represents the admin settings API response payload.
 type SystemSettings struct {
+	CreditDisplay service.CreditDisplaySettings `json:"credit_display"`
+
 	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
 	GrokVideoSourceURLEnabled           bool                     `json:"grok_video_source_url_enabled"`
 	OpenAIRequestTimezoneEnabled        bool                     `json:"openai_request_timezone_enabled"`
@@ -65,6 +67,8 @@ type SystemSettings struct {
 	SMTPFrom               string `json:"smtp_from_email"`
 	SMTPFromName           string `json:"smtp_from_name"`
 	SMTPUseTLS             bool   `json:"smtp_use_tls"`
+	EmailProvider          string `json:"email_provider"`
+	ResendAPIKeyConfigured bool   `json:"resend_api_key_configured"`
 
 	TurnstileEnabled                       bool     `json:"turnstile_enabled"`
 	TurnstileSiteKey                       string   `json:"turnstile_site_key"`
@@ -410,6 +414,8 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
+	CreditDisplay service.CreditDisplaySettings `json:"credit_display"`
+
 	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
 	PrismBrowserEnabled                 bool                     `json:"prism_browser_enabled"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`

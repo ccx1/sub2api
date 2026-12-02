@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -167,7 +168,7 @@ const lineOptions = computed(() => ({
           const dataIndex = tooltipItems[0]?.dataIndex
           if (dataIndex !== undefined && props.trendData[dataIndex]) {
             const data = props.trendData[dataIndex]
-            const cost = `Actual: $${formatCost(data.actual_cost)} | Standard: $${formatCost(data.cost)}`
+            const cost = `${t('dashboard.actual')}: ${formatCreditValue(formatCost(data.actual_cost))} | ${t('dashboard.standard')}: ${formatCreditValue(formatCost(data.cost))}`
             if (!props.showRate) return cost
             const { rpm, tpm } = usageTrendRates(data, props.rateContext)
             return [cost, `RPM: ${formatUsageRate(rpm)} | TPM: ${formatUsageRate(tpm)}`]

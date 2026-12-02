@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ProfileBalanceNotifyCard from '../ProfileBalanceNotifyCard.vue'
+import { setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 const { sendNotifyEmailCode, verifyNotifyEmail, getProfile } = vi.hoisted(() => ({
   sendNotifyEmailCode: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('@/stores/app', () => ({
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 enableAutoUnmount(afterEach)
+afterEach(() => setCreditDisplaySettings())
 
 const deferred = () => {
   let resolve!: () => void
@@ -32,6 +34,17 @@ const button = (wrapper: VueWrapper, text: string) =>
   wrapper.findAll('button').find(item => item.text() === text)!
 
 describe('ProfileBalanceNotifyCard', () => {
+  it('places a custom suffix after the unchanged numeric threshold', () => {
+    setCreditDisplaySettings({ mode: 'custom', name: '宝石', symbol: '宝石', position: 'suffix' })
+    const wrapper = mount(ProfileBalanceNotifyCard, {
+      props: { enabled: true, threshold: 2.5, extraEmails: [], systemDefaultThreshold: 5, userEmail: '' },
+    })
+    const input = wrapper.get('input[type="number"]')
+    expect((input.element as HTMLInputElement).value).toBe('2.5')
+    expect(input.attributes('placeholder')).toContain('5 宝石')
+    expect(input.element.nextElementSibling?.textContent).toBe(' 宝石')
+    expect(input.element.previousElementSibling).toBeNull()
+  })
   beforeEach(() => {
     vi.useFakeTimers()
     vi.resetAllMocks()

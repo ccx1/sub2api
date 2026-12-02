@@ -65,7 +65,7 @@ func isRandomProxyTransportFailure(err error) bool {
 		return false
 	}
 	var networkError net.Error
-	if errors.As(err, &networkError) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || classifyUpstreamTransportError(err).Persistent {
+	if errors.As(err, &networkError) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || classifyUpstreamTransportError(err) != upstreamTransportTransient {
 		return true
 	}
 	message := strings.ToLower(err.Error())

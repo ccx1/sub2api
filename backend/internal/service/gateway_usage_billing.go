@@ -367,6 +367,10 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	}
 
 	cmd := buildUsageBillingCommand(requestID, usageLog, p)
+	if atomicRepo, ok := repo.(AtomicUsageBillingRepository); ok && atomicRepo.AtomicUsageBilling() && usageLog != nil && cmd != nil {
+		usageLog.atomicBilling = true
+		cmd.Usage = usageLog
+	}
 	receiptRequired, receiptErr := prepareUsageSettlementReceipt(ctx, cmd, usageLog)
 	if receiptErr != nil {
 		return false, receiptErr
@@ -390,48 +394,62 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	applyCtx, cancelApply := detachedBillingContext(ctx)
 	result, err := repo.Apply(applyCtx, cmd)
 	cancelApply()
+	var cacheErr error
+	if usageLog != nil && usageLog.atomicBilling {
+		cacheErr = invalidateAtomicUsageReplay(ctx, p, deps)
+	}
 	if err != nil {
 		if expected, _ := ctx.Value(videoSettlementKey{}).(*videoSettlementReceipt); expected != nil && errors.Is(err, ErrUsageBillingRequestConflict) {
 			if confirmed, confirmErr := confirmVideoSettlement(ctx, repo, expected); confirmed || confirmErr != nil {
-				return false, confirmErr
+				return false, errors.Join(confirmErr, cacheErr)
 			}
 		}
-		return false, err
+		return false, errors.Join(err, cacheErr)
+	}
+	if usageLog != nil && usageLog.atomicBilling {
+		if result == nil || result.Usage == nil {
+			return false, errors.Join(errors.New("atomic billing returned no canonical usage"), cacheErr)
+		}
+		*usageLog = *result.Usage
+		usageLog.atomicBilling = true
 	}
 	if receiptRequired {
 		if result == nil {
 			return false, errors.New("settlement transaction returned no result")
 		}
 		if err := publishUsageSettlementReceipt(ctx, result.SettlementReceipt); err != nil {
-			return false, err
+			return false, errors.Join(err, cacheErr)
 		}
 	}
 
 	if result == nil || !result.Applied {
 		deps.deferredService.ScheduleLastUsedUpdate(p.Account.ID)
-		return false, nil
+		return false, cacheErr
 	}
 
 	// Apply 可能在按用户合并的结算通道中排队，结算后的缓存同步使用独立的超时。
 	billingCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()
 
-	if result.APIKeyQuotaExhausted {
+	if result.APIKeyQuotaExhausted && result.Usage == nil {
 		if invalidator, ok := p.APIKeyService.(apiKeyAuthCacheInvalidator); ok && p.APIKey != nil && p.APIKey.Key != "" {
 			invalidator.InvalidateAuthCacheByKey(billingCtx, p.APIKey.Key)
 		}
 	}
 
 	finalizePostUsageBilling(billingCtx, p, deps, result)
-	return true, nil
+	return true, cacheErr
 }
 
 func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, deps *billingDeps, result *UsageBillingApplyResult) {
 	if p == nil || p.Cost == nil || deps == nil {
 		return
 	}
+	// 原子落账后缓存只失效。重放或并发请求可能已从数据库重建最新快照，
+	// 此时再应用首次请求的增量会把同一笔账重复计入缓存。
+	atomicBilling := result != nil && result.Usage != nil
 	if IsExclusivePrivateRequest(p.APIKey) {
-		if p.APIKey.HasRateLimits() && deps.billingCacheService != nil {
+		if !atomicBilling && p.APIKey.HasRateLimits() && deps.billingCacheService != nil {
 			deps.billingCacheService.QueueUpdateAPIKeyRateLimitUsage(p.APIKey.ID, p.Cost.ActualCost)
 		}
 		if deps.deferredService != nil {
@@ -445,7 +463,7 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 		// any Redis snapshot after the committed increment as a best-effort aid
 		// when switching back to standard mode. Enforcement here never relies on
 		// successful cache invalidation.
-		if p.APIKey != nil && deps.billingCacheService != nil {
+		if !atomicBilling && p.APIKey != nil && deps.billingCacheService != nil {
 			if err := deps.billingCacheService.InvalidateAPIKeyRateLimit(ctx, p.APIKey.ID); err != nil {
 				logger.LegacyPrintf("service.gateway", "Warning: invalidate simple-mode api key rate-limit cache failed for key %d: %v", p.APIKey.ID, err)
 			}
@@ -454,15 +472,15 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 		return
 	}
 
-	if p.IsSubscriptionBill {
+	if !atomicBilling && p.IsSubscriptionBill {
 		if p.Cost.ActualCost > 0 && p.User != nil && p.APIKey != nil && p.APIKey.GroupID != nil {
 			deps.billingCacheService.QueueUpdateSubscriptionUsage(p.User.ID, *p.APIKey.GroupID, p.Cost.ActualCost)
 		}
-	} else if p.Cost.ActualCost > 0 && p.User != nil {
+	} else if !atomicBilling && p.Cost.ActualCost > 0 && p.User != nil {
 		syncBalanceCacheAfterDeduction(ctx, p, deps, result)
 	}
 
-	if p.Cost.ActualCost > 0 && p.APIKey != nil && p.APIKey.HasRateLimits() && deps.billingCacheService != nil {
+	if !atomicBilling && p.Cost.ActualCost > 0 && p.APIKey != nil && p.APIKey.HasRateLimits() && deps.billingCacheService != nil {
 		deps.billingCacheService.QueueUpdateAPIKeyRateLimitUsage(p.APIKey.ID, p.Cost.ActualCost)
 	}
 
@@ -676,6 +694,14 @@ func (s *GatewayService) billingDeps() *billingDeps {
 
 func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usageLog *UsageLog, logKey string) {
 	if repo == nil || usageLog == nil {
+		return
+	}
+	if usageLog.atomicBilling {
+		if recorder, ok := repo.(interface {
+			RecordRequestTiming(context.Context, string, int64)
+		}); ok && usageLog.ID > 0 {
+			recorder.RecordRequestTiming(ctx, usageLog.RequestID, usageLog.APIKeyID)
+		}
 		return
 	}
 	usageCtx, cancel := detachedBillingContext(ctx)

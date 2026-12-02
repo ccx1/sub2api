@@ -9,8 +9,7 @@ import (
 
 func (s *OpenAIGatewayService) applyStoredAstraBusinessRequest(req *http.Request, account *Account) (string, bool, error) {
 	ctx := req.Context()
-	if !s.UnifiedAstraTicketsEnabled(ctx) || IsNativeQualityProbe(ctx) ||
-		!openAICPSAllowsRequestTickets(account) {
+	if !s.UnifiedAstraTicketsEnabled(ctx) || IsNativeQualityProbe(ctx) {
 		return "", false, nil
 	}
 	receipt, _ := ctx.Value(openAICodexTicketReceiptKey{}).(*openAICodexTicketReceipt)

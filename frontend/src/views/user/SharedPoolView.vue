@@ -51,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatCreditValue } from '@/utils/creditDisplay'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -104,7 +105,7 @@ let pendingPoolRequests = 0
 let accountRequestId = 0
 let pendingAccountRequests = 0
 let poolRefreshTimer: ReturnType<typeof setInterval> | undefined
-const money = (value: number) => `$${Number(value || 0).toFixed(4)}`
+const money = (value: number) => formatCreditValue(Number(value || 0).toFixed(4))
 async function confirmExclusiveMode() {
   const request = switchingExclusive.value
   switchingExclusive.value = null

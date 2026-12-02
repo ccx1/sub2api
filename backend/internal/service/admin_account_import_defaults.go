@@ -11,6 +11,7 @@ import (
 func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input *CreateAccountInput) (*CreateAccountInput, error) {
 	prepared := *input
 	prepared.Extra = cloneAccountImportMap(input.Extra)
+	DropRetiredAccountExtra(prepared.Extra)
 	prepared.Credentials = cloneAccountImportMap(input.Credentials)
 	prepared.GroupIDs = slices.Clone(input.GroupIDs)
 	prepared.ProxyID = cloneAccountValuePointer(input.ProxyID)
@@ -33,10 +34,11 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 	if prepared.Extra == nil {
 		prepared.Extra = make(map[string]any)
 	}
-	if err := applyAccountImportExecutionDefaults(&prepared, settings); err != nil {
+	if err := s.applyExternalHostingImportDefaults(ctx, &prepared, settings); err != nil {
 		return nil, err
 	}
 	if (&Account{Extra: prepared.Extra}).IsVM2APIExecution() {
+		applyAccountImportModelCapabilities(&prepared, settings)
 		return &prepared, nil
 	}
 	if isUpstreamBillingProbeAccount(&Account{Platform: prepared.Platform, Type: prepared.Type, Extra: prepared.Extra}) {
@@ -117,26 +119,9 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{openAIRequestTimezoneExtraKey})
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{OpenAIUploadTimeoutExtraKey})
 	}
-	cpsExplicit, _ := prepared.Extra[OpenAICPSEnabledExtraKey].(bool)
-	if !cpsExplicit {
-		applyAccountImportExcelBPSDefault(&prepared, settings)
-	}
-	if !cpsExplicit && prepared.Platform == PlatformOpenAI && prepared.Type == AccountTypeOAuth {
+	applyAccountImportExcelBPSDefault(&prepared, settings)
+	if prepared.Platform == PlatformOpenAI && prepared.Type == AccountTypeOAuth {
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, PrismBrowserExtraKeys())
-	}
-	if openAICPSAccountEligible(&Account{Platform: prepared.Platform, Type: prepared.Type, Credentials: prepared.Credentials}) {
-		for _, key := range accountImportCPSKeys {
-			// 导入文件显式启用其他模式时，不用缺省 CPS 开关制造互斥冲突。
-			bps, _ := prepared.Extra[excelBPSExtraKey].(bool)
-			prism, _ := prepared.Extra[PrismBrowserEnabledKey].(bool)
-			if key == OpenAICPSEnabledExtraKey && (bps || prism) {
-				continue
-			}
-			copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{key})
-		}
-		for _, key := range accountImportCPSProfileKeys {
-			copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{key})
-		}
 	}
 	// BPS 账号不走打票链路，打票默认值不适用。
 	if isOpenAICodexTicketAccount(&Account{Platform: prepared.Platform, Type: prepared.Type, Credentials: prepared.Credentials, Extra: prepared.Extra}) {

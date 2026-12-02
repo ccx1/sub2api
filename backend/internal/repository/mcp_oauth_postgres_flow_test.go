@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"net/url"
 	"os"
@@ -19,10 +20,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type postgresMCPUsers struct{ service.UserRepository }
+type postgresMCPUsers struct {
+	service.UserRepository
+	db *sql.DB
+}
 
-func (postgresMCPUsers) GetByID(context.Context, int64) (*service.User, error) {
-	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive}, nil
+func (r postgresMCPUsers) GetByID(ctx context.Context, id int64) (*service.User, error) {
+	user := &service.User{}
+	err := r.db.QueryRowContext(ctx, `SELECT id,email,password_hash,status,role,updated_at FROM users WHERE id=$1`, id).
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Status, &user.Role, &user.UpdatedAt)
+	return user, err
 }
 
 type postgresMCPSigning struct {
@@ -34,7 +41,12 @@ func (r postgresMCPSigning) ClientIDKey(context.Context) ([]byte, error) { retur
 
 func TestMCPOAuthPostgresAuthorizationConcurrencyAndRefreshReplay(t *testing.T) {
 	db := scopedAdminKeyTestDB(t)
-	_, err := db.Exec(`ALTER TABLE users ADD COLUMN deleted_at TIMESTAMPTZ`)
+	_, err := db.Exec(`ALTER TABLE users ADD COLUMN deleted_at TIMESTAMPTZ,
+		ADD COLUMN email TEXT NOT NULL DEFAULT 'owner@example.test',
+		ADD COLUMN password_hash TEXT NOT NULL DEFAULT 'fixture-hash',
+		ADD COLUMN status TEXT NOT NULL DEFAULT 'active',
+		ADD COLUMN role TEXT NOT NULL DEFAULT 'admin',
+		ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
 	require.NoError(t, err)
 	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "295_mcp_oauth.sql"))
 	require.NoError(t, err)
@@ -44,7 +56,7 @@ func TestMCPOAuthPostgresAuthorizationConcurrencyAndRefreshReplay(t *testing.T) 
 	key := make([]byte, 64)
 	_, err = rand.Read(key)
 	require.NoError(t, err)
-	oauth := service.NewMCPOAuthService(postgresMCPSigning{MCPOAuthRepository: repo, key: key}, postgresMCPUsers{})
+	oauth := service.NewMCPOAuthService(postgresMCPSigning{MCPOAuthRepository: repo, key: key}, postgresMCPUsers{db: db})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	const resource = "https://platform.example/api/v1/mcp"

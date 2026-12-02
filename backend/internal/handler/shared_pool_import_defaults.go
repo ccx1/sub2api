@@ -11,13 +11,19 @@ type sharedAccountImportSettings interface {
 	GetAccountImportSettings(context.Context) (*service.AccountImportSettings, error)
 }
 
+type sharedAccountHostingSettings interface {
+	AccountImportHostingProvider(context.Context, string) (string, error)
+}
+
 // 只公开共享池允许继承的配置，代理和分组仍由共享池自己的规则决定。
 type sharedAccountImportDefaults struct {
 	OpenAIRPMLimit        *int                    `json:"openai_rpm_limit,omitempty"`
 	WebSearchEmulation    *string                 `json:"web_search_emulation,omitempty"`
 	OpenAIImageSizeTiers  []string                `json:"openai_image_size_tiers,omitempty"`
+	ImageInputModels      []string                `json:"image_input_models,omitempty"`
 	ExecutionMode         string                  `json:"execution_mode"`
 	VM2APIConnectionID    string                  `json:"vm2api_connection_id,omitempty"`
+	VM2APIProvider        string                  `json:"vm2api_provider,omitempty"`
 	OpenAIRequestTimezone string                  `json:"openai_request_timezone,omitempty"`
 	ProtectionEnabled     bool                    `json:"protection_enabled"`
 	CodexTicketEnabled    bool                    `json:"codex_ticket_enabled"`
@@ -43,11 +49,21 @@ func (h *SharedPoolHandler) accountImportDefaults(ctx context.Context) (*sharedA
 	if settings == nil || !settings.Enabled {
 		return nil, nil
 	}
+	provider := service.ExternalHostingProviderVM2API
+	if settings.ExecutionMode == service.AccountExecutionModeVM2API && settings.VM2APIConnectionID != "" {
+		if hosting, ok := h.importSettings.(sharedAccountHostingSettings); ok {
+			provider, err = hosting.AccountImportHostingProvider(ctx, settings.VM2APIConnectionID)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return &sharedAccountImportDefaults{
 		OpenAIRPMLimit:       settings.OpenAIRPMLimit,
 		WebSearchEmulation:   sharedImportSearchMode(settings.Extra),
 		OpenAIImageSizeTiers: (&service.Account{Extra: settings.Extra}).OpenAIImageSizeTiers(),
-		ExecutionMode:        settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID,
+		ImageInputModels:     service.AccountDeclaredImageInputModels(&service.Account{Extra: settings.Extra}),
+		ExecutionMode:        settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID, VM2APIProvider: provider,
 		ProtectionEnabled: settings.ProtectionEnabled, CodexTicketEnabled: settings.CodexTicketEnabled,
 		ExcelBPSEnabled: settings.ExcelBPSEnabled, ExcelBPSOptions: sharedImportExcelBPSOptions(settings.ExcelBPSOptions),
 		PrismBrowserEnabled:   settings.Extra["openai_prism_browser"] == true,
@@ -63,6 +79,13 @@ func sharedImportExcelBPSOptions(options service.ExcelBPSOptions) service.ExcelB
 }
 
 func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, defaults *sharedAccountImportDefaults, choices sharedImportDefaults) {
+	if input.Platform == service.PlatformOpenAI && input.ImageInputModels == nil {
+		if choices.ImageInputModels != nil {
+			input.ImageInputModels = new(slices.Clone(*choices.ImageInputModels))
+		} else if defaults != nil && defaults.ImageInputModels != nil {
+			input.ImageInputModels = new(slices.Clone(defaults.ImageInputModels))
+		}
+	}
 	if input.Platform == service.PlatformOpenAI && input.Type == service.AccountTypeOAuth && input.OpenAIRPMLimit == nil {
 		input.OpenAIRPMLimit = choices.OpenAIRPMLimit
 		defer func() {
@@ -95,6 +118,9 @@ func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, def
 	// 用户入口的文件、单次设置和旧客户端都不能覆盖管理员的托管规则。
 	input.ExecutionMode, input.VM2APIConnectionID = nil, nil
 	eligible := service.VM2APIAccountEligible(&service.Account{Platform: input.Platform, Type: input.Type, Credentials: input.Credentials})
+	if defaults != nil && defaults.VM2APIProvider == service.ExternalHostingProviderCPS && input.Platform != service.PlatformOpenAI {
+		eligible = false
+	}
 	if defaults != nil && eligible {
 		input.ExecutionMode = new(defaults.ExecutionMode)
 	}

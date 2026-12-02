@@ -32,6 +32,20 @@ func (_u *UsageLogUpdate) Where(ps ...predicate.UsageLog) *UsageLogUpdate {
 	return _u
 }
 
+// SetSLAExcluded sets the "sla_excluded" field.
+func (_u *UsageLogUpdate) SetSLAExcluded(v bool) *UsageLogUpdate {
+	_u.mutation.SetSLAExcluded(v)
+	return _u
+}
+
+// SetNillableSLAExcluded sets the "sla_excluded" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableSLAExcluded(v *bool) *UsageLogUpdate {
+	if v != nil {
+		_u.SetSLAExcluded(*v)
+	}
+	return _u
+}
+
 // SetUserID sets the "user_id" field.
 func (_u *UsageLogUpdate) SetUserID(v int64) *UsageLogUpdate {
 	_u.mutation.SetUserID(v)
@@ -1189,6 +1203,9 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 			}
 		}
 	}
+	if value, ok := _u.mutation.SLAExcluded(); ok {
+		_spec.SetField(usagelog.FieldSLAExcluded, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.RequestID(); ok {
 		_spec.SetField(usagelog.FieldRequestID, field.TypeString, value)
 	}
@@ -1616,6 +1633,20 @@ type UsageLogUpdateOne struct {
 	fields   []string
 	hooks    []Hook
 	mutation *UsageLogMutation
+}
+
+// SetSLAExcluded sets the "sla_excluded" field.
+func (_u *UsageLogUpdateOne) SetSLAExcluded(v bool) *UsageLogUpdateOne {
+	_u.mutation.SetSLAExcluded(v)
+	return _u
+}
+
+// SetNillableSLAExcluded sets the "sla_excluded" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableSLAExcluded(v *bool) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetSLAExcluded(*v)
+	}
+	return _u
 }
 
 // SetUserID sets the "user_id" field.
@@ -2804,6 +2835,9 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 				ps[i](selector)
 			}
 		}
+	}
+	if value, ok := _u.mutation.SLAExcluded(); ok {
+		_spec.SetField(usagelog.FieldSLAExcluded, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.RequestID(); ok {
 		_spec.SetField(usagelog.FieldRequestID, field.TypeString, value)

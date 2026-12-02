@@ -100,6 +100,11 @@ func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, se
 }
 
 func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, settings *SystemSettings) (map[string]string, error) {
+	creditDisplay, err := NormalizeCreditDisplay(settings.CreditDisplay)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_CREDIT_DISPLAY", err.Error())
+	}
+	settings.CreditDisplay = creditDisplay
 	captureConfig := settings.requestCaptureConfig()
 	if err := captureConfig.Validate(); err != nil {
 		return nil, infraerrors.BadRequest("INVALID_REQUEST_CAPTURE_SETTINGS", err.Error())
@@ -246,6 +251,12 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeySMTPFrom] = settings.SMTPFrom
 	updates[SettingKeySMTPFromName] = settings.SMTPFromName
 	updates[SettingKeySMTPUseTLS] = strconv.FormatBool(settings.SMTPUseTLS)
+	if settings.EmailProvider != "" {
+		updates[SettingKeyEmailProvider] = normalizeEmailProvider(settings.EmailProvider)
+	}
+	if settings.ResendAPIKeyEncrypted != "" {
+		updates[SettingKeyResendAPIKey] = settings.ResendAPIKeyEncrypted
+	}
 
 	// Cloudflare Turnstile 设置（只有非空才更新密钥）
 	updates[SettingKeyTurnstileEnabled] = strconv.FormatBool(settings.TurnstileEnabled)
@@ -503,6 +514,8 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 
 	// Model plaza feature switches + description
 	updates[SettingKeyModelPlazaEnabled] = strconv.FormatBool(settings.ModelPlazaEnabled)
+	creditDisplayJSON, _ := json.Marshal(settings.CreditDisplay)
+	updates[SettingKeyCreditDisplay] = string(creditDisplayJSON)
 	updates[SettingKeyModelPlazaRequireAuth] = strconv.FormatBool(settings.ModelPlazaRequireAuth)
 	updates[SettingKeyModelPlazaDescription] = settings.ModelPlazaDescription
 	if settings.ModelPlazaUSDToCNYRate == 0 {

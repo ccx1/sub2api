@@ -30,7 +30,7 @@ describe('shared account card controls', () => {
     await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api',
       vm2api: { observed_state: 'retrying', sync_status: 'retrying', last_error: '管理接口限流' } } })
     expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingSyncing')
-    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).not.toContain('vm2api.')
+    expect(wrapper.get('[data-testid="shared-vm-status"]').text()).not.toContain('vm2api.sync')
     expect(wrapper.text()).not.toContain('管理接口限流')
     await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api',
       vm2api: { observed_state: 'ready', sync_status: 'ok', last_error: '管理接口限流' } } })
@@ -44,6 +44,17 @@ describe('shared account card controls', () => {
     expect(wrapper.get('[data-testid="shared-vm-status"]').text()).toContain('sharedPool.exclusive.hostingReady')
     expect(wrapper.get('[data-testid="shared-vm-status"]').text()).not.toContain('vm-7')
     expect(wrapper.getComponent(SharedAccountUsage).props('account')).toMatchObject({ execution_mode: 'vm2api', vm2api_connection_id: 'conn' })
+    expect(wrapper.findComponent(Toggle).exists()).toBe(false)
+    expect(wrapper.find('[data-test="ticket-state"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('shows CPS as external hosting without exposing remote identity or enabling local controls', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ account: { ...account, execution_mode: 'vm2api', vm2api_connection_id: 'cps',
+      vm2api: { provider: 'cps', remote_account_id: 'private-uuid', observed_state: 'ready', last_error: 'private remote error' } } })
+    expect(wrapper.get('[data-testid="shared-hosting-provider"]').text()).toBe('vm2api.external · vm2api.providers.cps')
+    expect(wrapper.text()).not.toContain('private-uuid')
+    expect(wrapper.text()).not.toContain('private remote error')
     expect(wrapper.findComponent(Toggle).exists()).toBe(false)
     expect(wrapper.find('[data-test="ticket-state"]').exists()).toBe(false)
     wrapper.unmount()

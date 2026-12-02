@@ -397,7 +397,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		resp, err = func() (*http.Response, error) {
 			stop := s.startOpenAIHeaderWaitKeepalive(c, reqStream)
 			defer stop()
-			return s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+			return s.doOpenAIUpstreamWithSessionTurnRecovery(c, upstreamReq, proxyURL, account)
 		}()
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 		if err != nil {
@@ -409,6 +409,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			}
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
 			// a failover so the handler switches to a healthy account.
+			if writeSessionTurnIdentityError(c, err) || writeSessionTurnRecoveryTransportError(c, ctx) {
+				return nil, fmt.Errorf("session turn recovery transport failed: %w", err)
+			}
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, true)
 		}
 		if resp.StatusCode >= 400 {
@@ -839,6 +842,9 @@ func stripOpenAILegacyResponsesBeta(headers http.Header) {
 }
 
 func shouldFailoverOpenAIPassthroughResponse(account *Account, statusCode int, responseBody []byte) bool {
+	if isOpenAISessionTurnLimitError(statusCode, responseBody) {
+		return false
+	}
 	if isOpenAIEncryptedFunctionOutputError(responseBody) {
 		return true
 	}
@@ -1258,7 +1264,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 		return fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
 	}
 	// 识别使用结构化原文，输出消息仍遵守本地整段密文遮蔽。
-	if isOpenAIPassthroughInvalidEncryptedContentError(resp.StatusCode, clientMessage, body) {
+	if isOpenAIPassthroughInvalidEncryptedContentError(resp.StatusCode, clientMessage, body) || isOpenAISessionTurnLimitError(resp.StatusCode, body) {
 		writeOpenAIPassthroughStructuredErrorEnvelope(c, resp.StatusCode, resp.Header, body, account,
 			openAIUpstreamClientErrorFallbackType, clientMessage, openAIUpstreamClientErrorFallbackMessage)
 	} else if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
@@ -2292,6 +2298,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 	imageBillingModel string,
 	reasoningEfforts ...string,
 ) (result *openaiStreamingResultPassthrough, resultErr error) {
+	upstreamTerminal := beginOpsUpstreamSSETerminal(c)
 	contextRejected := false
 	defer func() {
 		if contextRejected && resultErr != nil {
@@ -2327,6 +2334,11 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 	ttftMode := s.openAITTFTMode(ctx)
 	requesttiming.Mode(ctx, ttftMode)
 	clientDisconnected := OpenAIHeaderWaitDisconnected(c)
+	defer func() {
+		if clientDisconnected {
+			upstreamTerminal.discard()
+		}
+	}()
 	sawDone := false
 	sawTerminalEvent := false
 	sawFailedEvent := false
@@ -2404,9 +2416,11 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 			return
 		}
 		if err := FlushGatewayResponse(w); err != nil {
+			upstreamTerminal.discard()
 			clientDisconnected = true
 			return
 		}
+		upstreamTerminal.flushed()
 		requesttiming.OutputFlushed(ctx)
 		flushPending = false
 	}
@@ -2641,6 +2655,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 					}
 				}
 				forceFlushFailedEvent = true
+				upstreamTerminal.observe(dataBytes, eventType)
 				sawFailedEvent = true
 			}
 			if trimmedData == "[DONE]" {
@@ -2726,6 +2741,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 				clientOutputStarted = true
 				flushPending = true
 				if line == "" {
+					if responseFailedPending {
+						upstreamTerminal.boundary()
+					}
 					flushPendingOutput()
 				}
 			}

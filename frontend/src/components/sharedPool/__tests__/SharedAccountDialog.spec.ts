@@ -26,6 +26,23 @@ function render(editing = false, overrides: Partial<SharedAccount> = {}) {
 }
 
 describe('shared account creation and edit boundaries', () => {
+  it('creates, restores and clears image models without exposing raw reasoning or replacing credentials', async () => {
+    const wrapper = render()
+    wrapper.getComponent(SharedCredentialsForm).vm.$emit('change', { access_token: 'synthetic' })
+    await wrapper.get('[data-testid="model-image-participate"]').setValue(true)
+    await wrapper.get('[data-testid="model-image-models"]').setValue('Vision,vision')
+    expect(wrapper.find('[data-testid="model-reasoning-content"]').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(create.mock.lastCall?.[0].image_input_models).toEqual(['Vision'])
+    wrapper.unmount()
+    const edit = render(true, { image_input_models: ['Vision'] })
+    expect((edit.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('Vision')
+    await edit.get('[data-testid="model-image-models"]').setValue('')
+    await edit.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1].image_input_models).toEqual([])
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('credentials')
+    edit.unmount()
+  })
   it('edits the native OpenAI RPM ceiling without replacing credentials', async () => {
     const wrapper = render(true, { openai_rpm_limit: 12 })
     expect((wrapper.get('[data-testid="openai-rpm-limit"]').element as HTMLInputElement).value).toBe('12')
@@ -59,8 +76,8 @@ describe('shared account creation and edit boundaries', () => {
     expect(create.mock.lastCall?.[0]).not.toHaveProperty('vm2api_connection_id')
     wrapper.unmount()
   })
-  it('keeps an existing VM binding when saving unrelated account fields', async () => {
-    const wrapper = render(true, { execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false })
+  it.each(['vm2api', 'cps'] as const)('keeps an existing %s binding when saving unrelated account fields', async provider => {
+    const wrapper = render(true, { execution_mode: 'vm2api', vm2api_connection_id: 'conn', protection_enabled: false, vm2api: { provider } })
     expect(wrapper.findComponent(AccountExecutionSettings).exists()).toBe(false)
     await wrapper.get('form').trigger('submit'); await flushPromises()
     expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ name: account.name }))
@@ -145,7 +162,8 @@ describe('shared account creation and edit boundaries', () => {
     expect(wrapper.find('[data-account-type]').exists()).toBe(false)
     expect(wrapper.findComponent(SharedCredentialsForm).exists()).toBe(false)
     expect(wrapper.find('#shared-codex-ticket').exists()).toBe(false)
-    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(4)
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(5)
+    expect((wrapper.get('[data-testid="model-image-participate"]').element as HTMLInputElement).checked).toBe(false)
     expect(wrapper.findComponent(DailyCooldownSettings).exists()).toBe(true)
     await wrapper.get('#shared-concurrency').setValue(5)
     await wrapper.get('form').trigger('submit')

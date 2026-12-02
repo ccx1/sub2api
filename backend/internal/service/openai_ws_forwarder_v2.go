@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -36,6 +37,13 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	lastFailureReason string,
 	agentTaskRecoveryTried *bool,
 ) (returnResult *OpenAIForwardResult, returnErr error) {
+	if c != nil && c.Request != nil {
+		requestContext := c.Request.Context()
+		defer func() {
+			// attempt 释放会取消其 business child，handler 换号仍必须观察原请求生命周期。
+			c.Request = c.Request.WithContext(requestContext)
+		}()
+	}
 	ctx = astraBorrowingForwardContext(ctx, account)
 	if AstraBorrowingRequiredFromContext(ctx) && codexWSAnchorFromContext(ctx) == nil {
 		return nil, errors.New("astra_ws_anchor_required")
@@ -401,6 +409,19 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			account.ProxyID != nil && account.Proxy != nil,
 		)
 		var dialErr *openAIWSDialError
+		// 仅握手拒绝证明尚未发送；账号绑定历史或已提交响应不能跨账号重放。
+		if accelerateHTTPSSE && reqStream && ctx.Err() == nil && c != nil && c.Writer != nil &&
+			!c.Writer.Written() && !IsResponseCommitted(c) && turnState == "" &&
+			ctx.Value(openAIWSHandshakeReplayKey{}) == true &&
+			OpenAIWSAgentRecoveryCanRetry(ctx) && !OpenAIAgentRecoveryNoReplay(ctx) && codexWSAnchorFromContext(ctx) == nil &&
+			openAIWSHandshakePayloadPortable(payloadAsJSONBytes(payload)) &&
+			errors.As(err, &dialErr) && dialErr != nil &&
+			(isOpenAIExplicitAccountCredential401(dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody) ||
+				isOpenAIExplicitQuota429(dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody)) {
+			return nil, s.handleFailoverErrorResponsePassthrough(ctx,
+				&http.Response{StatusCode: dialErr.StatusCode, Header: dialErr.ResponseHeaders},
+				c, account, payloadAsJSONBytes(payload), dialErr.ResponseBody)
+		}
 		if errors.As(err, &dialErr) && dialErr != nil && dialErr.StatusCode == http.StatusTooManyRequests {
 			s.persistOpenAIWSRateLimitSignal(ctx, account, dialErr.ResponseHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), mappedModel)
 		}
@@ -475,13 +496,19 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		handshakeTurnState != "",
 		len(handshakeTurnState),
 	)
-	if handshakeTurnState != "" {
+	publishHandshakeTurnState := func() {
+		if handshakeTurnState == "" {
+			return
+		}
 		if stateStore != nil && sessionHash != "" {
 			stateStore.BindSessionTurnState(groupID, sessionHash, handshakeTurnState, s.openAIWSSessionStickyTTL())
 		}
 		if c != nil {
 			c.Header(http.CanonicalHeaderKey(openAIWSTurnStateHeader), handshakeTurnState)
 		}
+	}
+	if !accelerateHTTPSSE || !reqStream {
+		publishHandshakeTurnState()
 	}
 
 	if err := s.validateAstraSchedulingWSProxy(ctx, account, anchor); err != nil {
@@ -612,7 +639,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	}
 	bufferedStreamEvents := make([][]byte, 0, 4)
 	flushEarlyEvents := reqStream && decision.Reason == openAIOAuthWSSSEAccelerationReason
+	bufferedControlMetadataBytes := 0
 	eventCount := 0
+	nextSequenceNumber := int64(0)
 	tokenEventCount := 0
 	terminalEventCount := 0
 	bufferedEventCount := 0
@@ -673,6 +702,15 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			ClientDisconnect:              clientDisconnected,
 		}
 	}
+	partialResultWithUsage := func() *OpenAIForwardResult {
+		if !openAIUsageHasTokens(usage) && imageCounter.Count() == 0 {
+			return nil
+		}
+		partial := resultWithUsage()
+		partial.ObservedUsageOnError = true
+		partial.ImageCount, partial.ImageOutputSizes = imageCounter.Count(), imageCounter.Sizes()
+		return partial
+	}
 
 	var flusher http.Flusher
 	if reqStream {
@@ -683,6 +721,13 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
 		c.Header("X-Accel-Buffering", "no")
+		defer func() {
+			if !c.Writer.Written() {
+				for _, name := range []string{"Content-Type", "Cache-Control", "Connection", "X-Accel-Buffering"} {
+					c.Writer.Header().Del(name)
+				}
+			}
+		}()
 		f, ok := c.Writer.(http.Flusher)
 		if !ok {
 			lease.MarkBroken()
@@ -715,6 +760,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if err := observeOpenAIAgentRecoveryOutput(c, message, true); err != nil {
 			markClientDisconnected("recovery_store_unavailable")
 			return
+		}
+		if accelerateHTTPSSE && !wroteDownstream {
+			publishHandshakeTurnState()
 		}
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
@@ -864,6 +912,9 @@ readLoop:
 		}
 		responseModelObserver.ObserveOpenAI(message, eventType)
 		eventCount++
+		if sequence := gjson.GetBytes(message, "sequence_number"); sequence.Type == gjson.Number && sequence.Int() >= nextSequenceNumber {
+			nextSequenceNumber = sequence.Int() + 1
+		}
 		if firstEventType == "" {
 			firstEventType = eventType
 		}
@@ -926,6 +977,51 @@ readLoop:
 					return resultWithUsage(), failure
 				}
 			}
+		}
+		// 仅自包含加速 POST 的明确额度拒绝可沿原预算换号；无输出本身不能证明可重放。
+		if accelerateHTTPSSE && reqStream && (eventType == "error" || eventType == "response.failed") &&
+			isOpenAIExplicitStreamQuota(message) {
+			lease.MarkBroken()
+			quotaBody := openAICapacityShedRuleBody(message)
+			errCode, errType, errMessage := parseOpenAIWSErrorEventFields(quotaBody)
+			s.persistOpenAIWSRateLimitSignal(openAIWSForwardStreamPhaseContext(ctx, wsOutputStarted, message), account,
+				lease.HandshakeHeaders(), quotaBody, errCode, errType, errMessage, mappedModel)
+			upstreamTerminalEvent = "response.failed"
+			if !clientDisconnected && ctx.Err() == nil && !wroteDownstream &&
+				!c.Writer.Written() && !IsResponseCommitted(c) && turnState == "" && preferredConnID == "" &&
+				ctx.Value(openAIWSHandshakeReplayKey{}) == true &&
+				OpenAIWSAgentRecoveryCanRetry(ctx) && !OpenAIAgentRecoveryNoReplay(ctx) && codexWSAnchorFromContext(ctx) == nil &&
+				openAIWSStreamQuotaReplayStatus(message) && openAIWSHandshakePayloadPortable(payloadAsJSONBytes(payload)) {
+				partial := partialResultWithUsage()
+				if partial != nil && partial.RequestID == "" {
+					partial.RequestID = "ws_quota_" + uuid.NewString()
+				}
+				failure := s.newOpenAIWSRateLimitFailoverError(account, nil, quotaBody, "The usage limit has been reached")
+				failure.Reason = OpenAIWSSSEQuotaRejectedReason
+				return partial, failure
+			}
+			if !clientDisconnected && ctx.Err() == nil {
+				id := responseID
+				if id == "" {
+					id = "resp_" + uuid.NewString()
+				}
+				source, _ := json.Marshal(gin.H{"sequence_number": nextSequenceNumber, "error": gin.H{
+					"type": "rate_limit_error", "code": "usage_limit_reached", "message": "The usage limit has been reached",
+				}})
+				failed := buildOpenAIWSHTTPBridgeFailedEvent(id, originalModel, time.Now().Unix(), source, "")
+				flushBufferedStreamEvents("quota_failure")
+				MarkResponseCommitted(c)
+				emitStreamMessage(failed, true)
+				markOpenAIWSClientVisibleFailure(c, "response.failed", failed, &OpsUpstreamWSFailure{Phase: "upstream_event"})
+			}
+			var result *OpenAIForwardResult
+			if openAIUsageHasTokens(usage) || imageCounter.Count() > 0 {
+				result = resultWithUsage()
+				result.ObservedUsageOnError = true
+				result.ImageCount = imageCounter.Count()
+				result.ImageOutputSizes = imageCounter.Sizes()
+			}
+			return result, errors.New("upstream response failed: usage_limit_reached")
 		}
 		if !wroteDownstream && !openAIUsageHasTokens(usage) && (eventType == "error" || eventType == "response.failed") {
 			if retryFailure := configuredOpenAIStreamRetryFailure(ctx, message, extractOpenAISSEErrorMessage(message), usage); retryFailure != nil {
@@ -1033,12 +1129,26 @@ readLoop:
 				return nil, ErrOpenAIWSModelUnavailable
 			}
 			if IsUpstreamContextRejection(statusCode, message) {
+				if openAIUsageHasTokens(usage) {
+					result := resultWithUsage()
+					result.ObservedUsageOnError, result.SLAExcluded = true, true
+					return result, errGatewayContextRejection
+				}
 				return nil, errGatewayContextRejection
 			}
 			return nil, fmt.Errorf("openai ws error event: %s", errMsg)
 		}
 
 		if reqStream {
+			// 仅暂存有界的控制元数据；created、工具、未知事件仍立即提交并禁止重放。
+			if flushEarlyEvents && !wroteDownstream && isOpenAIWSSSEControlMetadata(eventType) &&
+				len(bufferedStreamEvents) < openAIWSSSEMetadataMaxEvents &&
+				len(message) <= openAIWSSSEMetadataMaxBytes-bufferedControlMetadataBytes {
+				bufferedStreamEvents = append(bufferedStreamEvents, append([]byte(nil), message...))
+				bufferedControlMetadataBytes += len(message)
+				bufferedEventCount++
+				continue
+			}
 			// 默认缓冲首 token 前的事件，保留既有的早期错误处理窗口。
 			// 显式开启 HTTP SSE 加速时立即刷出，之后不再重放请求。
 			shouldBuffer := !flushEarlyEvents && firstTokenMs == nil && !isTokenEvent && !isTerminalEvent
@@ -1086,6 +1196,7 @@ readLoop:
 			if IsUpstreamContextRejection(openAIStreamFailureStatus(message, extractOpenAISSEErrorMessage(message)), message) {
 				result := resultWithUsage()
 				result.ObservedUsageOnError = true
+				result.SLAExcluded = true
 				return result, errGatewayContextRejection
 			}
 			// A terminal event must be the final JSON document in its WS message.

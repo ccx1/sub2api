@@ -75,6 +75,7 @@ type SharedPoolAccountInput struct {
 	OpenAIRPMLimit        *int                     `json:"openai_rpm_limit,omitempty"`
 	WebSearchEmulation    *string                  `json:"web_search_emulation,omitempty"`
 	OpenAIImageSizeTiers  *[]string                `json:"openai_image_size_tiers,omitempty"`
+	ImageInputModels      *[]string                `json:"image_input_models,omitempty"`
 	ExecutionMode         *string                  `json:"execution_mode,omitempty"`
 	VM2APIConnectionID    *string                  `json:"vm2api_connection_id,omitempty"`
 	OpenAIRequestTimezone *string                  `json:"openai_request_timezone,omitempty"`
@@ -101,6 +102,7 @@ type SharedPoolAccountUpdate struct {
 	OpenAIRPMLimit        *int
 	WebSearchEmulation    *string
 	OpenAIImageSizeTiers  *[]string
+	ImageInputModels      *[]string
 	ExecutionExtra        map[string]any
 	OpenAIRequestTimezone *string
 	Name                  string
@@ -140,6 +142,7 @@ type SharedPoolAccountView struct {
 	OpenAIRPMLimit           *int                 `json:"openai_rpm_limit,omitempty"`
 	WebSearchEmulation       *string              `json:"web_search_emulation,omitempty"`
 	OpenAIImageSizeTiers     []string             `json:"openai_image_size_tiers,omitempty"`
+	ImageInputModels         []string             `json:"image_input_models,omitempty"`
 	VM2API                   *VM2APIAccountStatus `json:"vm2api,omitempty"`
 	ExecutionMode            string               `json:"execution_mode"`
 	VM2APIConnectionID       string               `json:"vm2api_connection_id,omitempty"`

@@ -332,6 +332,7 @@
 </template>
 
 <script setup lang="ts">
+import { creditUnitLabel, getCreditDisplaySettings } from '@/utils/creditDisplay'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
@@ -427,7 +428,9 @@ function billingModeLabel(m: PlazaModel): string {
 }
 
 /** 价格统一保底 2 位小数,更长的有效小数原样保留。 */
-const paidCurrencyLabel = computed(() => props.priceDisplay?.settings.customer_currency ?? t('modelPlaza.currency.credits'))
+const paidCurrencyLabel = computed(() => getCreditDisplaySettings().mode === 'usd'
+  ? props.priceDisplay?.settings.customer_currency ?? t('modelPlaza.currency.credits')
+  : creditUnitLabel())
 const officialCurrencyLabel = computed(() => [...new Set(props.models.map(m => plazaOfficialCurrency(m, props.priceDisplay)))].join(' / ') || 'USD')
 
 /** 表格行:每个模型一行标准价;配置了分时倍率的模型再按时段各加一行。 */

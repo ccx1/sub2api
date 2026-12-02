@@ -9,6 +9,7 @@ import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import { excelBPSImageLimits } from "@/utils/excelBPSImageLimits";
 import SettingsView from "../SettingsView.vue";
+import { getConfiguredCreditDisplaySettings, getCreditDisplaySettings, setCreditDisplayAudience, setCreditDisplaySettings } from '@/utils/creditDisplay';
 beforeEach(() => { setActivePinia(createPinia()); });
 vi.mock('@/api/admin/vm2apiFeature', () => ({ getVM2APIFeatureSettings: vi.fn().mockResolvedValue({ enabled: true }), saveVM2APIFeatureSettings: vi.fn() }))
 vi.mock('vue-router', () => ({
@@ -20,6 +21,7 @@ vi.mock('vue-router', () => ({
 const {
   getSettings,
   updateSettings,
+  sendTestEmail,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
   getAdminApiKey,
@@ -49,6 +51,7 @@ const {
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
+  sendTestEmail: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
   getAdminApiKey: vi.fn(),
@@ -97,6 +100,7 @@ vi.mock("@/api", () => ({
     settings: {
       getSettings,
       updateSettings,
+      sendTestEmail,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
       getAdminApiKey,
@@ -423,6 +427,8 @@ const baseSettingsResponse = {
   custom_endpoints: [],
   frontend_url: "",
   smtp_host: "",
+  email_provider: "smtp",
+  resend_api_key_configured: false,
   smtp_port: 587,
   smtp_username: "",
   smtp_password_configured: false,
@@ -657,6 +663,83 @@ describe("admin SettingsView email domain quota copy", () => {
   });
 });
 
+describe("admin SettingsView Resend provider", () => {
+  beforeEach(() => {
+    let saved = { ...baseSettingsResponse, email_verify_enabled: true };
+    getSettings.mockReset().mockImplementation(async () => structuredClone(saved));
+    updateSettings.mockReset().mockImplementation(async (payload) => {
+      const publicPayload = JSON.parse(JSON.stringify(payload));
+      const configured = saved.resend_api_key_configured || Boolean(publicPayload.resend_api_key);
+      delete publicPayload.resend_api_key;
+      delete publicPayload.smtp_password;
+      saved = { ...saved, ...publicPayload, resend_api_key_configured: configured };
+      return structuredClone(saved);
+    });
+    sendTestEmail.mockReset().mockResolvedValue({ message: "Fixture accepted" });
+    getWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
+    getGroups.mockResolvedValue([]);
+    getProviders.mockResolvedValue({ data: [] });
+    fetchPublicSettings.mockResolvedValue(undefined);
+    adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  async function openEmailTab(wrapper: ReturnType<typeof mountView>) {
+    await wrapper.get('#settings-tab-email').trigger('click');
+    await flushPromises();
+  }
+
+  it("saves and reloads configured-only credentials, preserves a blank key and tests saved or replacement credentials", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="email-provider-select"]').element.value).toBe('smtp');
+    expect(wrapper.find('[data-testid="resend-api-key"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="email-provider-select"]').setValue('resend');
+    const key = wrapper.get<HTMLInputElement>('[data-testid="resend-api-key"]');
+    expect(key.attributes('type')).toBe('password');
+    await key.setValue('re_fictional_first');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ email_provider: 'resend', resend_api_key: 're_fictional_first' });
+    expect(key.element.value).toBe('');
+    const response = await getSettings();
+    expect(response).toMatchObject({ email_provider: 'resend', resend_api_key_configured: true });
+    expect(response).not.toHaveProperty('resend_api_key');
+    wrapper.unmount();
+
+    const reloaded = mountView();
+    await flushPromises();
+    await openEmailTab(reloaded);
+    const reloadedKey = reloaded.get<HTMLInputElement>('[data-testid="resend-api-key"]');
+    expect(reloaded.get<HTMLSelectElement>('[data-testid="email-provider-select"]').element.value).toBe('resend');
+    expect(reloadedKey.element.value).toBe('');
+    expect(reloadedKey.attributes('placeholder')).toBe('admin.settings.smtp.resendKeyConfiguredPlaceholder');
+    await reloaded.get('form').trigger('submit');
+    await flushPromises();
+    expect(JSON.parse(JSON.stringify(updateSettings.mock.calls[1]![0]))).not.toHaveProperty('resend_api_key');
+    const testCard = reloaded.get('#settings-section-test-email').element.closest('.card')!;
+    const recipient = reloaded.findAll('input').find(node => testCard.contains(node.element) && node.attributes('type') === 'email')!;
+    const send = reloaded.findAll('button').find(node => testCard.contains(node.element))!;
+    await recipient.setValue('recipient@example.net');
+    await send.trigger('click');
+    await flushPromises();
+    expect(sendTestEmail.mock.calls[0]![0]).toMatchObject({ email: 'recipient@example.net', email_provider: 'resend' });
+    expect(JSON.parse(JSON.stringify(sendTestEmail.mock.calls[0]![0]))).not.toHaveProperty('resend_api_key');
+    await reloadedKey.setValue('re_fictional_replacement');
+    await send.trigger('click');
+    await flushPromises();
+    expect(sendTestEmail.mock.calls[1]![0]).toMatchObject({ resend_api_key: 're_fictional_replacement' });
+    reloaded.unmount();
+  });
+
+  it("provides setup guidance in both languages", () => {
+    expect(zhSettings.settings.smtp.resendHint).toContain('验证发件域名');
+    expect(enSettings.settings.smtp.resendHint).toContain('verify the sender domain');
+    expect(zhSettings.settings.smtp.resendKeyConfiguredHint).toContain('留空');
+    expect(enSettings.settings.smtp.resendKeyConfiguredHint).toContain('Leave empty');
+  });
+});
+
 describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
@@ -751,6 +834,64 @@ describe("admin SettingsView payment visible method controls", () => {
     });
     fetchPublicSettings.mockResolvedValue(undefined);
     adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it('saves credit display in general settings, reloads it and preserves the saved unit on failure', async () => {
+    setCreditDisplaySettings();
+    setCreditDisplayAudience('admin');
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-testid="credit-display-mode"]').setValue('diamond');
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="credit-display-scope"]').element.value).toBe('users');
+    await wrapper.get('[data-testid="credit-display-scope"]').setValue('all');
+    expect(getCreditDisplaySettings().mode).toBe('usd');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ credit_display: { mode: 'diamond', scope: 'all', symbol: '💎' } });
+    expect(getCreditDisplaySettings().mode).toBe('diamond');
+    wrapper.unmount();
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, credit_display: { mode: 'diamond', scope: 'all', name: '钻石', symbol: '💎', position: 'prefix' } });
+    const reloaded = mountView();
+    await flushPromises();
+    expect(reloaded.get<HTMLSelectElement>('[data-testid="credit-display-mode"]').element.value).toBe('diamond');
+    expect(reloaded.get<HTMLSelectElement>('[data-testid="credit-display-scope"]').element.value).toBe('all');
+    await reloaded.get('[data-testid="credit-display-mode"]').setValue('points');
+    updateSettings.mockRejectedValueOnce(new Error('save failed'));
+    await reloaded.get('form').trigger('submit');
+    await flushPromises();
+    expect(getCreditDisplaySettings().mode).toBe('diamond');
+    reloaded.unmount();
+    setCreditDisplaySettings();
+    setCreditDisplayAudience('user');
+  });
+
+  it('saves user-only display while leaving admin values unchanged and previews the user result', async () => {
+    setCreditDisplaySettings();
+    setCreditDisplayAudience('admin');
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-testid="credit-display-mode"]').setValue('diamond');
+    expect(wrapper.get('[data-testid="credit-display-preview-balance"]').text()).toBe('💎100.00');
+    expect(wrapper.get('[data-testid="credit-display-preview-admin"]').text()).toBe('$100.00');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ credit_display: { mode: 'diamond', scope: 'users' } });
+    expect(getCreditDisplaySettings().mode).toBe('usd');
+    expect(getConfiguredCreditDisplaySettings()).toMatchObject({ mode: 'diamond', scope: 'users' });
+    wrapper.unmount();
+    setCreditDisplaySettings();
+    setCreditDisplayAudience('user');
+  });
+
+  it('rejects invalid custom credit units before the settings request', async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-testid="credit-display-mode"]').setValue('custom');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith('admin.settings.creditDisplay.invalid');
+    wrapper.unmount();
   });
 
   it("saves Pelican showcase groups and gallery limits", async () => {

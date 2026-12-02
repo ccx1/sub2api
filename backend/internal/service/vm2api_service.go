@@ -33,6 +33,7 @@ func NewVM2APIService(repo VM2APIRepository, encryptor SecretEncryptor) *VM2APIS
 func (s *VM2APIService) ListConnections(ctx context.Context) ([]VM2APIConnection, error) {
 	items, err := s.repo.ListConnections(ctx)
 	for i := range items {
+		items[i].Provider = items[i].HostingProvider()
 		items[i].ManagementKey = ""
 		items[i].ManagementKeySet = items[i].ManagementKeyCiphertext != ""
 		items[i].ManagementKeyCiphertext = ""
@@ -42,7 +43,7 @@ func (s *VM2APIService) ListConnections(ctx context.Context) ([]VM2APIConnection
 
 func (s *VM2APIService) SaveConnection(ctx context.Context, c *VM2APIConnection) error {
 	if !s.encryptionConfigured {
-		return errors.New("VM 托管需要配置持久化加密密钥")
+		return errors.New("外部托管需要配置持久化加密密钥")
 	}
 	if c == nil {
 		return errors.New("vm2api 连接不能为空")
@@ -55,14 +56,18 @@ func (s *VM2APIService) SaveConnection(ctx context.Context, c *VM2APIConnection)
 	if c.ID == "" {
 		c.ID = uuid.NewString()
 	}
-	if c.RuntimeType == "" {
-		c.RuntimeType = "docker"
+	old, e := s.repo.GetConnection(ctx, c.ID)
+	if e != nil {
+		return e
 	}
-	if c.RuntimeType != "docker" && c.RuntimeType != "kvm" {
-		return errors.New("VM 运行类型必须是 docker 或 kvm")
+	if strings.TrimSpace(c.Provider) == "" && old != nil {
+		c.Provider = old.HostingProvider()
 	}
-	if c.TenantUserID == "" {
-		return errors.New("必须指定 vm2api 技术租户用户 ID（普通用户角色）")
+	if err = normalizeExternalHostingConnection(c); err != nil {
+		return err
+	}
+	if old != nil && old.HostingProvider() != c.Provider {
+		return errors.New("已保存的连接不能更换托管类型，请新增连接")
 	}
 	if strings.TrimSpace(c.ManagementKey) != "" {
 		if s.encryptor == nil {
@@ -74,17 +79,9 @@ func (s *VM2APIService) SaveConnection(ctx context.Context, c *VM2APIConnection)
 			return errors.New("管理密钥加密失败")
 		}
 	} else {
-		old, e := s.repo.GetConnection(ctx, c.ID)
-		if e != nil {
-			return e
-		}
 		if old != nil {
 			c.ManagementKeyCiphertext = old.ManagementKeyCiphertext
 		}
-	}
-	old, e := s.repo.GetConnection(ctx, c.ID)
-	if e != nil {
-		return e
 	}
 	if old != nil && (old.BaseURL != c.BaseURL || old.TenantUserID != c.TenantUserID ||
 		old.RuntimeType != c.RuntimeType || old.ProxyID != c.ProxyID) {
@@ -99,7 +96,7 @@ func (s *VM2APIService) SaveConnection(ctx context.Context, c *VM2APIConnection)
 		}
 	}
 	if c.ManagementKeyCiphertext == "" {
-		return errors.New("必须设置 vm2api 管理密钥")
+		return errors.New("必须设置外部托管管理密钥")
 	}
 	return s.repo.SaveConnection(ctx, c)
 }
@@ -112,6 +109,9 @@ func (s *VM2APIService) TestConnection(ctx context.Context, id string) error {
 	if c == nil {
 		return errors.New("vm2api 连接不存在")
 	}
+	if c.HostingProvider() == ExternalHostingProviderCPS {
+		return s.TestCPSHostingConnection(ctx, c)
+	}
 	client, err := s.interactiveManagementClient(c)
 	if err != nil {
 		return err
@@ -120,9 +120,6 @@ func (s *VM2APIService) TestConnection(ctx context.Context, id string) error {
 	return client.ensureTenant(ctx, c.TenantUserID, true)
 }
 
-func (s *VM2APIService) ListAccountBindings(ctx context.Context) ([]VM2APIAccountBinding, error) {
-	return s.repo.ListAccountBindings(ctx)
-}
 func (s *VM2APIService) ReconcileAccount(ctx context.Context, id int64) error {
 	return s.repo.ReconcileAccount(ctx, id)
 }
@@ -163,6 +160,13 @@ func (s *VM2APIService) ResolveAccount(ctx context.Context, a *Account) (*VM2API
 		return nil, err
 	}
 	if c == nil || !c.Enabled {
+		return nil, ErrVM2APINotReady
+	}
+	switch c.HostingProvider() {
+	case ExternalHostingProviderCPS:
+		return s.resolveCPSHostingAccount(ctx, state.Account, b, c)
+	case ExternalHostingProviderVM2API:
+	default:
 		return nil, ErrVM2APINotReady
 	}
 	key, err := s.encryptor.Decrypt(b.KeyCiphertext)
@@ -250,6 +254,17 @@ func (s *VM2APIService) processWork(ctx context.Context, w *VM2APIWork) error {
 	}
 	if c == nil {
 		return errors.New("vm2api 连接不存在")
+	}
+	switch c.HostingProvider() {
+	case ExternalHostingProviderCPS:
+		var account *Account
+		if state != nil {
+			account = state.Account
+		}
+		return s.processCPSHostingWork(ctx, w, account, c)
+	case ExternalHostingProviderVM2API:
+	default:
+		return vm2apiFailure("reconcile", "connection_invalid", "外部托管连接类型无效", false)
 	}
 	client, err := s.managementClient(c)
 	if err != nil {

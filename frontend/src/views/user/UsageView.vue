@@ -256,6 +256,7 @@ import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
+import { creditUnitLabel } from '@/utils/creditDisplay'
 import { formatUsageCacheRate, showUsageCacheRate } from '@/utils/usageCacheRate'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
@@ -707,8 +708,8 @@ const exportToCSV = async () => {
       'Cache Creation Tokens',
       ...(includeCacheRate.value ? ['Cache Rate'] : []),
       'Rate Multiplier',
-      'Billed Cost',
-      'Original Cost',
+      `Billed Cost (${creditUnitLabel()})`,
+      `Original Cost (${creditUnitLabel()})`,
       'First Token (ms)',
       'Duration (ms)',
     ]

@@ -4,6 +4,7 @@
  */
 
 import { i18n, getLocale } from '@/i18n'
+import { formatCreditValue } from '@/utils/creditDisplay'
 
 /**
  * 格式化相对时间
@@ -58,14 +59,20 @@ export function formatNumber(num: number | null | undefined): string {
  * @param currency 货币代码，默认 USD
  * @returns 格式化后的字符串，如 "$1.25"
  */
-export function formatCurrency(amount: number | null | undefined, currency: string = 'USD'): string {
-  if (amount === null || amount === undefined) return '$0.00'
+export function formatCurrency(amount: number | null | undefined, currency?: string): string {
+  if (amount === null || amount === undefined) amount = 0
 
   const locale = getLocale()
 
   // For very small amounts, show more decimals
-  const fractionDigits = amount > 0 && amount < 0.01 ? 6 : 2
+  const fractionDigits = amount !== 0 && Math.abs(amount) < 0.01 ? 8 : 2
 
+  if (!currency) {
+    return formatCreditValue(new Intl.NumberFormat(locale, {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    }).format(amount))
+  }
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: currency,

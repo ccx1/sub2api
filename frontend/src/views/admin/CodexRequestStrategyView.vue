@@ -119,6 +119,18 @@
           </div>
         </section>
 
+        <section class="card space-y-4 p-5" aria-labelledby="request-turn-limit-recovery-title">
+          <div>
+            <h2 id="request-turn-limit-recovery-title" class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('codexRequestStrategy.turnLimitRecoveryTitle') }}</h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('codexRequestStrategy.turnLimitRecoveryHint') }}</p>
+          </div>
+          <label class="flex items-start gap-3">
+            <input v-model="form.session_turn_limit_recovery_enabled" type="checkbox" data-testid="turn-limit-recovery-enabled" class="mt-1 h-4 w-4" :disabled="!form.enabled || saving" aria-describedby="turn-limit-recovery-boundary" />
+            <span class="text-sm text-gray-900 dark:text-white">{{ t('codexRequestStrategy.turnLimitRecoveryEnabled') }}</span>
+          </label>
+          <p id="turn-limit-recovery-boundary" class="text-xs leading-5 text-gray-500 dark:text-gray-400" role="note">{{ t('codexRequestStrategy.turnLimitRecoveryBoundary') }}</p>
+        </section>
+
         <section class="card space-y-4 p-5" aria-labelledby="request-route-management-title">
           <div>
             <h2 id="request-route-management-title" class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('codexRequestStrategy.routeManagementTitle') }}</h2>
@@ -221,6 +233,7 @@ const timezoneSaved = ref(false)
 const timezoneSaveError = ref('')
 const form = ref<CodexRequestStrategyPolicy>({
   enabled: false,
+  session_turn_limit_recovery_enabled: false,
   strategy: 'native',
   scope: 'dedicated',
   failure_mode: 'fallback',
@@ -255,6 +268,7 @@ function setForm(policy: CodexRequestStrategyPolicy) {
   form.value = {
     ...form.value,
     ...policy,
+    session_turn_limit_recovery_enabled: policy.session_turn_limit_recovery_enabled ?? false,
     strategy: policy.strategy ?? 'native',
     scope: policy.scope ?? 'dedicated',
     failure_mode: policy.failure_mode ?? 'fallback',

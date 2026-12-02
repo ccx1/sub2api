@@ -33,7 +33,6 @@ func (s *OpenAIGatewayService) resolveOpenAIHTTPWSSSEDecision(
 	clientTransport := GetOpenAIClientTransport(c)
 	if clientTransport == OpenAIClientTransportHTTP &&
 		decision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 &&
-		!account.IsOpenAICPSModeEnabled() &&
 		account.IsOpenAIOAuthWSSSEAccelerationEnabled() && !account.IsOpenAIPassthroughEnabled() &&
 		c.Request != nil && c.Request.Method == http.MethodPost &&
 		strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/responses") &&

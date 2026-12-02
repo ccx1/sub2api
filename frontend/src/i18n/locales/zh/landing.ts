@@ -169,7 +169,7 @@ export default {
     cost: '费用',
     // Status
     quotaMode: 'Key 限额模式',
-    walletBalance: '钱包余额',
+    walletBalance: "@:{'creditDisplay.walletBalanceLabel'}",
     // Ring card titles
     totalQuota: '总额度',
     limit5h: '5 小时限额',

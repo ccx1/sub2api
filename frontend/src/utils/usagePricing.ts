@@ -1,8 +1,11 @@
+import { formatCreditValue } from './creditDisplay'
+
 export const TOKENS_PER_MILLION = 1_000_000
 
 interface TokenPriceFormatOptions {
   fractionDigits?: number
   withCurrencySymbol?: boolean
+  source?: 'credit' | 'usd'
   emptyValue?: string
 }
 
@@ -45,5 +48,6 @@ export function formatTokenPricePerMillion(
 
   const fractionDigits = options.fractionDigits ?? 4
   const formatted = pricePerMillion.toFixed(fractionDigits)
-  return options.withCurrencySymbol == false ? formatted : `$${formatted}`
+  if (options.withCurrencySymbol === false) return formatted
+  return options.source === 'usd' ? `$${formatted}` : formatCreditValue(formatted)
 }

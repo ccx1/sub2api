@@ -1,4 +1,5 @@
 import { createI18n } from 'vue-i18n'
+import { creditDisplayMessages, setCreditDisplayLocale } from '@/utils/creditDisplay'
 
 type LocaleCode = 'en' | 'zh'
 
@@ -40,6 +41,8 @@ export const i18n = createI18n({
   warnHtmlMessage: false
 })
 
+setCreditDisplayLocale(String(i18n.global.locale.value))
+
 const loadedLocales = new Set<LocaleCode>()
 
 export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
@@ -49,7 +52,7 @@ export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
 
   const loader = localeLoaders[locale]
   const module = await loader()
-  i18n.global.setLocaleMessage(locale, module.default)
+  i18n.global.setLocaleMessage(locale, { ...module.default, creditDisplay: creditDisplayMessages })
   loadedLocales.add(locale)
 }
 
@@ -66,6 +69,7 @@ export async function setLocale(locale: string): Promise<void> {
 
   await loadLocaleMessages(locale)
   i18n.global.locale.value = locale
+  setCreditDisplayLocale(locale)
   localStorage.setItem(LOCALE_KEY, locale)
   document.documentElement.setAttribute('lang', locale)
 

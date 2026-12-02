@@ -29,25 +29,25 @@ func ToolCatalog() []ToolSpec {
 	keyCreate := catalogObject(map[string]any{
 		"name":            catalogNonemptyText("Name for the new API key", 100),
 		"group_id":        catalogID("Accessible group ID; use user_list_groups to find one"),
-		"quota":           catalogNumber("Lifetime spending limit in USD; 0 means unlimited", 0),
+		"quota":           catalogNumber("Lifetime spending limit in wallet credits; 0 means unlimited", 0),
 		"expires_in_days": catalogInteger("Lifetime in days", 1, 36500),
 		"ip_whitelist":    catalogStrings("Allowed IP addresses or CIDR ranges; empty means no allowlist", 100, 128),
 		"ip_blacklist":    catalogStrings("Blocked IP addresses or CIDR ranges", 100, 128),
-		"rate_limit_5h":   catalogNumber("Rolling 5-hour spending limit in USD; 0 means unlimited", 0),
-		"rate_limit_1d":   catalogNumber("Rolling 1-day spending limit in USD; 0 means unlimited", 0),
-		"rate_limit_7d":   catalogNumber("Rolling 7-day spending limit in USD; 0 means unlimited", 0),
+		"rate_limit_5h":   catalogNumber("Rolling 5-hour spending limit in wallet credits; 0 means unlimited", 0),
+		"rate_limit_1d":   catalogNumber("Rolling 1-day spending limit in wallet credits; 0 means unlimited", 0),
+		"rate_limit_7d":   catalogNumber("Rolling 7-day spending limit in wallet credits; 0 means unlimited", 0),
 	}, "name")
 	keyUpdate := catalogObject(map[string]any{
 		"name":          catalogNonemptyText("New API key name", 100),
 		"group_id":      catalogID("Accessible destination group ID"),
 		"status":        catalogEnum("Enable or disable this key", "active", "inactive"),
-		"quota":         catalogNumber("Lifetime spending limit in USD; 0 means unlimited", 0),
+		"quota":         catalogNumber("Lifetime spending limit in wallet credits; 0 means unlimited", 0),
 		"expires_at":    catalogText("Expiry in RFC3339 format; empty string removes expiry", 64),
 		"ip_whitelist":  catalogStrings("Replace allowed IP addresses/CIDRs; empty clears the list", 100, 128),
 		"ip_blacklist":  catalogStrings("Replace blocked IP addresses/CIDRs; empty clears the list", 100, 128),
-		"rate_limit_5h": catalogNumber("Rolling 5-hour spending limit in USD; 0 means unlimited", 0),
-		"rate_limit_1d": catalogNumber("Rolling 1-day spending limit in USD; 0 means unlimited", 0),
-		"rate_limit_7d": catalogNumber("Rolling 7-day spending limit in USD; 0 means unlimited", 0),
+		"rate_limit_5h": catalogNumber("Rolling 5-hour spending limit in wallet credits; 0 means unlimited", 0),
+		"rate_limit_1d": catalogNumber("Rolling 1-day spending limit in wallet credits; 0 means unlimited", 0),
+		"rate_limit_7d": catalogNumber("Rolling 7-day spending limit in wallet credits; 0 means unlimited", 0),
 	})
 	keyUpdate["minProperties"] = 1
 
@@ -107,8 +107,8 @@ func ToolCatalog() []ToolSpec {
 		}), nil),
 		catalogTool("admin_get_user", "Get a platform user's profile, balance and limits by ID. Existing API key secrets are omitted.", "GET", "/admin/users/:id", nil, nil),
 		catalogTool("admin_update_user", "Update a user's display name, notes, limits, status or group access. Does not change passwords, roles or identity bindings. Returns the updated user.", "PUT", "/admin/users/:id", nil, userUpdate),
-		catalogTool("admin_update_user_balance", "Set, add to or subtract from a user's balance in USD. This changes real billing credit; verify the user, amount and operation before calling. Returns the updated result.", "POST", "/admin/users/:id/balance", nil, catalogObject(map[string]any{
-			"balance":   map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "Positive amount in USD"},
+		catalogTool("admin_update_user_balance", "Set, add to or subtract from a user's balance in wallet credits. This changes real billing credit; verify the user, amount and operation before calling. Returns the updated result.", "POST", "/admin/users/:id/balance", nil, catalogObject(map[string]any{
+			"balance":   map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "Positive amount in wallet credits"},
 			"operation": catalogEnum("How to apply the amount", "set", "add", "subtract"),
 			"notes":     catalogText("Reason for the balance adjustment", 2000),
 		}, "balance", "operation", "notes")),
@@ -268,9 +268,9 @@ func catalogGroupFields() map[string]any {
 		"rate_multiplier":   map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "Positive user billing multiplier; 1 is standard pricing"},
 		"is_exclusive":      catalogBool("Limit access to users explicitly assigned this group"),
 		"subscription_type": catalogEnum("Group billing mode", "standard", "subscription"),
-		"daily_limit_usd":   catalogNumber("Daily subscription spending limit in USD; -1 means unlimited", -1),
-		"weekly_limit_usd":  catalogNumber("Weekly subscription spending limit in USD; -1 means unlimited", -1),
-		"monthly_limit_usd": catalogNumber("Monthly subscription spending limit in USD; -1 means unlimited", -1),
+		"daily_limit_usd":   catalogNumber("Daily subscription spending limit in wallet credits; -1 means unlimited", -1),
+		"weekly_limit_usd":  catalogNumber("Weekly subscription spending limit in wallet credits; -1 means unlimited", -1),
+		"monthly_limit_usd": catalogNumber("Monthly subscription spending limit in wallet credits; -1 means unlimited", -1),
 		"rpm_limit":         catalogInteger("Requests per minute; 0 means unlimited", 0, 1000000),
 		"model_allowlist": catalogObject(map[string]any{
 			"enabled": catalogBool("Enable the model allowlist; an enabled list must contain at least one model"),

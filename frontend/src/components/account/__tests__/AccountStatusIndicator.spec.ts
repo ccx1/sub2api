@@ -53,6 +53,10 @@ function makeAccount(overrides: Partial<Account>): Account {
 }
 
 describe('AccountStatusIndicator', () => {
+  it('labels the compatible execution mode as external hosting', () => {
+    const wrapper = mount(AccountStatusIndicator, { props: { account: makeAccount({ extra: { execution_mode: 'vm2api' } }) } })
+    expect(wrapper.get('[data-testid="vm-execution-badge"]').text()).toBe('vm2api.external')
+  })
   it.each([
     [{}, 'active'],
     [{ status: 'error', error_message: 'upstream unavailable' }, 'error'],

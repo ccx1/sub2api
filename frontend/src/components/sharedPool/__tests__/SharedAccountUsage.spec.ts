@@ -27,6 +27,15 @@ beforeEach(() => { vi.clearAllMocks(); getUsage.mockReset(); getUsage.mockResolv
 afterEach(() => wrapper?.unmount())
 
 describe('shared OAuth usage windows', () => {
+  it('keeps CPS quota progress visible when remote reset times are unknown', async () => {
+    getUsage.mockResolvedValue({ ...usage, source: 'cps', five_hour: { utilization: 0, resets_at: null, remaining_seconds: 0 }, seven_day: { utilization: 70, resets_at: null, remaining_seconds: 0 } })
+    const view = render({ ...account, execution_mode: 'vm2api', vm2api_connection_id: 'cps' })
+    await flushPromises()
+    expect(view.text()).toContain('0%')
+    expect(view.text()).toContain('70%')
+    expect(view.text()).not.toContain('usage.resetNow')
+    expect(view.findAllComponents(UsageProgressBar).every(bar => !bar.props('showNowWhenIdle'))).toBe(true)
+  })
   it('loads and displays the original progress bars with reset time, statistics, and estimate', async () => {
     const view = render()
     expect(view.text()).toContain('common.loading')

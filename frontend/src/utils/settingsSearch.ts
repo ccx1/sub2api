@@ -14,6 +14,7 @@ interface SettingsSection {
 // Match the headings and stable anchors in SettingsView. These are settings
 // entry points, including switches for features whose business pages are hidden.
 export const SETTINGS_SECTIONS: SettingsSection[] = [
+  { tab: 'general', id: 'credit-display', titleKey: 'admin.settings.creditDisplay.title', keywordKeys: ['admin.settings.creditDisplay.diamond', 'admin.settings.creditDisplay.points', 'admin.settings.creditDisplay.custom'] },
   { tab: 'security', id: 'admin-api-key', titleKey: 'admin.settings.adminApiKey.title' },
   { tab: 'gateway', id: 'overload-cooldown', titleKey: 'admin.settings.overloadCooldown.title' },
   { tab: 'gateway', id: 'rate-limit429cooldown', titleKey: 'admin.settings.rateLimit429Cooldown.title' },

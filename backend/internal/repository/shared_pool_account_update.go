@@ -151,6 +151,15 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 			return err
 		}
 	}
+	if in.ImageInputModels != nil {
+		raw, e := json.Marshal(*in.ImageInputModels)
+		if e != nil {
+			return e
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::jsonb) WHERE id=$1`, id, service.ImageInputModelsExtraKey, string(raw)); err != nil {
+			return err
+		}
+	}
 	if in.WebSearchEmulation != nil {
 		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::text) WHERE id=$1`, id, "web_search_emulation", *in.WebSearchEmulation); err != nil {
 			return err

@@ -11,11 +11,18 @@ import (
 )
 
 const vm2apiSaveBindingSQL = `UPDATE vm2api_account_bindings SET key_id=$4,key_ciphertext=$5,handoff_ciphertext=$6,
-    credential_digest=$7,imported_digest=$8,identity_digest=$9,observed_state=$10,updated_at=NOW()
+    credential_digest=$7,imported_digest=$8,identity_digest=$9,observed_state=$10,provider_state=$11::jsonb,updated_at=NOW()
     WHERE account_id=$1 AND generation=$2 AND lease_owner=$3 AND lease_until>NOW()`
 
 func saveVM2APIBinding(ctx context.Context, exec sqlExecutor, l service.VM2APILease, b *service.VM2APIAccountBinding) error {
-	result, err := exec.ExecContext(ctx, vm2apiSaveBindingSQL, l.AccountID, l.Generation, l.WorkerID, b.KeyID, b.KeyCiphertext, b.HandoffCiphertext, b.CredentialDigest, b.ImportedDigest, b.IdentityDigest, b.ObservedState)
+	providerState, err := json.Marshal(b.ProviderState)
+	if err != nil {
+		return err
+	}
+	if b.ProviderState == nil {
+		providerState = []byte(`{}`)
+	}
+	result, err := exec.ExecContext(ctx, vm2apiSaveBindingSQL, l.AccountID, l.Generation, l.WorkerID, b.KeyID, b.KeyCiphertext, b.HandoffCiphertext, b.CredentialDigest, b.ImportedDigest, b.IdentityDigest, b.ObservedState, string(providerState))
 	if err != nil {
 		return err
 	}
@@ -64,7 +71,7 @@ func (r *vm2apiRepository) CompleteReady(ctx context.Context, l service.VM2APILe
 	}
 	metadata := service.VM2APIIdentityMetadata(state.Account)
 	// 巡检每两分钟走一次这里；账号行已是同一结果时不改账号、不发调度事件，避免无谓的快照刷新。
-	if !vm2apiReadyAccountChanged(state.Account, b.VMID, b.IdentityDigest, metadata) {
+	if !vm2apiReadyAccountChanged(state.Account, b.VMID, b.IdentityDigest, metadata, connection.HostingProvider()) {
 		return tx.Commit()
 	}
 	if _, err = tx.ExecContext(ctx, `SET LOCAL sub2api.vm2api_worker_update='true'`); err != nil {
@@ -79,7 +86,7 @@ func (r *vm2apiRepository) CompleteReady(ctx context.Context, l service.VM2APILe
         - 'accessToken' - 'refreshToken' - 'expires_at' - 'expiresAt'
 		- 'codex_ticket' - 'codex_cookie' - 'cookie')||$4::jsonb,
         extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object('vm2api_state','ready','vm2api_vm_id',$2::text,
-			'vm2api_identity_digest',$3::text),updated_at=NOW() WHERE id=$1`, l.AccountID, b.VMID, b.IdentityDigest, string(rawMetadata))
+			'vm2api_identity_digest',$3::text,'vm2api_provider',$5::text),updated_at=NOW() WHERE id=$1`, l.AccountID, b.VMID, b.IdentityDigest, string(rawMetadata), connection.HostingProvider())
 	if err != nil {
 		return err
 	}
@@ -95,9 +102,12 @@ var vm2apiHandoffStrippedCredentialKeys = []string{
 	"accessToken", "refreshToken", "expires_at", "expiresAt", "codex_ticket", "codex_cookie", "cookie",
 }
 
-func vm2apiReadyAccountChanged(a *service.Account, vmID, identityDigest string, metadata map[string]any) bool {
+func vm2apiReadyAccountChanged(a *service.Account, vmID, identityDigest string, metadata map[string]any, provider ...string) bool {
 	if a == nil || a.GetExtraString(service.VM2APIStateExtraKey) != "ready" ||
 		a.GetExtraString("vm2api_vm_id") != vmID || a.GetExtraString("vm2api_identity_digest") != identityDigest {
+		return true
+	}
+	if len(provider) > 0 && a.GetExtraString("vm2api_provider") != provider[0] {
 		return true
 	}
 	for _, key := range vm2apiHandoffStrippedCredentialKeys {

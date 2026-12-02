@@ -14,7 +14,7 @@ func (h *SettingHandler) vm2api(c *gin.Context) *service.VM2APIService {
 	if h.settingService != nil && h.settingService.VM2APIService() != nil {
 		return h.settingService.VM2APIService()
 	}
-	response.Error(c, http.StatusServiceUnavailable, "VM 托管服务不可用")
+	response.Error(c, http.StatusServiceUnavailable, "外部托管服务不可用")
 	return nil
 }
 

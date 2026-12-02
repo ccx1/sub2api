@@ -33,18 +33,22 @@ export function vmCleanupPending(extra?: Record<string, unknown> | null): boolea
   return state !== '' && state !== 'stopped' && state !== 'deleted'
 }
 
-const localExtraPrefixes = ['codex_ticket_', 'openai_codex_ticket_', 'openai_cps_', 'openai_excel_bps', 'openai_prism_', 'random_proxy_', 'proxy_region_', 'tls_fingerprint_']
+const localExtraPrefixes = ['codex_ticket_', 'openai_codex_ticket_', 'openai_excel_bps', 'openai_prism_', 'random_proxy_', 'proxy_region_', 'tls_fingerprint_']
 const localExtraKeys = ['openai_siwc', 'anti_degradation', 'anti_degrade', 'protection_scope', 'openai_oauth_ws_mode', 'openai_oauth_ws_sse_acceleration', 'openai_oauth_passthrough', 'openai_passthrough', 'openai_plugin_id', 'openai_plugin_enabled']
 
+export function stripRetiredAccountExtra(extra?: Record<string, unknown> | null): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(extra ?? {}).filter(([key]) => !key.startsWith('openai_cps_') && key !== 'vm2api_provider'))
+}
+
 export function executionExtra(extra: Record<string, unknown> | undefined, selection: AccountExecutionSelection): Record<string, unknown> | undefined {
-  if (selection.mode === 'inherit') return extra
-  const result = { ...extra, execution_mode: selection.mode, vm2api_connection_id: selection.mode === 'vm2api' ? selection.connectionId.trim() : '' } as Record<string, unknown>
+  if (selection.mode === 'inherit') return extra ? stripRetiredAccountExtra(extra) : extra
+  const result = { ...stripRetiredAccountExtra(extra), execution_mode: selection.mode, vm2api_connection_id: selection.mode === 'vm2api' ? selection.connectionId.trim() : '' } as Record<string, unknown>
   if (selection.mode === 'local') return result
   for (const key of Object.keys(result)) {
     if (localExtraKeys.includes(key) || localExtraPrefixes.some(prefix => key.startsWith(prefix))) delete result[key]
   }
   if (typeof extra?.openai_siwc === 'boolean') result.openai_siwc = false
-  Object.assign(result, { codex_ticket_enabled: false, openai_codex_ticket_enabled: false, openai_cps_enabled: false, openai_cps_ticket_enabled: false, openai_excel_bps: false, openai_prism_browser: false, anti_degradation: false, protection_scope: 'disabled', proxy_mode: 'direct', tls_fingerprint_enabled: false })
+  Object.assign(result, { codex_ticket_enabled: false, openai_codex_ticket_enabled: false, openai_excel_bps: false, openai_prism_browser: false, anti_degradation: false, protection_scope: 'disabled', proxy_mode: 'direct', tls_fingerprint_enabled: false })
   return result
 }
 
@@ -62,8 +66,11 @@ export function applyExecutionSelection<T extends object>(payload: T, selection:
 
 // 文件逐账号显式配置优先；这里只补没有显式模式的账号。
 export function applyImportExecution<T extends { extra?: Record<string, unknown> | null }>(account: T, selection: AccountExecutionSelection): T {
+  if (Object.keys(account.extra ?? {}).some(key => key.startsWith('openai_cps_') || key === 'vm2api_provider')) {
+    account = { ...account, extra: stripRetiredAccountExtra(account.extra) }
+  }
   if (account.extra?.execution_mode !== undefined) return account
   const source = account as T & Record<string, unknown>
-  if (source.codex_ticket_enabled === true || ['codex_ticket_enabled', 'openai_cps_enabled', 'openai_cps_ticket_enabled', 'openai_excel_bps', 'openai_prism_browser', 'openai_codex_ticket_enabled'].some(key => account.extra?.[key] === true)) return account
+  if (source.codex_ticket_enabled === true || ['codex_ticket_enabled', 'openai_excel_bps', 'openai_prism_browser', 'openai_codex_ticket_enabled'].some(key => account.extra?.[key] === true)) return account
   return applyExecutionSelection(account, selection)
 }

@@ -44,22 +44,7 @@ beforeEach(() => {
 })
 
 describe('ProtectionSettingsView', () => {
-  it('offers CPS TLS overlay for an account while excluding it from the global default', async () => {
-    mocks.strategies.mockResolvedValue([strategy('mode2'), { ...strategy('tls_cps_compat', false), overlay: true, requires_cps: true }])
-    mocks.getAccount.mockResolvedValue({ id: 42, name: 'CPS account', platform: 'openai', type: 'oauth', extra: { openai_cps_enabled: true } })
-    const wrapper = makeWrapper()
-    await flushPromises()
-    expect(wrapper.get('[data-testid="default-mode"]').findAll('option').map(option => option.attributes('value'))).toEqual(['mode2'])
-    await wrapper.get('[data-testid="account-id"]').setValue('42')
-    await wrapper.get('[data-testid="target-mode"]').setValue('tls_cps_compat')
-    await wrapper.get('[data-testid="inspect-account"]').trigger('submit')
-    await flushPromises()
-    expect(mocks.preview).toHaveBeenCalledWith(42, 'tls_cps_compat')
-    await wrapper.get('[data-testid="apply-strategy"]').trigger('click')
-    await flushPromises()
-    expect(mocks.apply).toHaveBeenCalledWith(42, 'tls_cps_compat')
-    wrapper.unmount()
-  })
+
   it('loads the persisted default and saves a changed default only once while pending', async () => {
     let completeSave!: (value: ProtectionSettingsUpdateResult) => void
     mocks.saveSettings.mockImplementation(() => new Promise(resolve => { completeSave = resolve }))

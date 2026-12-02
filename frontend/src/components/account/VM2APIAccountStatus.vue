@@ -9,9 +9,10 @@
     </div>
     <p v-if="loading" role="status" class="text-gray-500 dark:text-gray-400">{{ t('common.loading') }}</p>
     <dl class="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">
+      <div v-if="status"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('vm2api.provider') }}</dt><dd data-testid="hosting-status-provider" class="mt-1">{{ t(externalHostingProviderKey(status.provider)) }}</dd></div>
       <div><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('vm2api.accountState') }}</dt><dd data-testid="vm-observed-state" class="mt-1 break-words">{{ translated('accountStates', accountState) }}</dd></div>
       <div><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('vm2api.syncState') }}</dt><dd class="mt-1"><span data-testid="vm-sync-state" class="badge" :class="syncBadge">{{ translated('syncStates', syncState) }}</span></dd></div>
-      <div v-if="status?.vm_id"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('vm2api.vmId') }}</dt><dd class="mt-1 break-all font-mono text-xs">{{ status.vm_id }}</dd></div>
+      <div v-if="status?.remote_account_id || status?.vm_id"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t(status?.provider === 'cps' ? 'vm2api.remoteAccountId' : 'vm2api.vmId') }}</dt><dd data-testid="hosting-resource-id" class="mt-1 break-all font-mono text-xs">{{ status?.provider === 'cps' ? status.remote_account_id || status.vm_id : status?.vm_id }}</dd></div>
       <div v-if="status?.last_sync_at"><dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('vm2api.lastSyncAt') }}</dt><dd class="mt-1"><time :datetime="status.last_sync_at">{{ dateText(status.last_sync_at) }}</time></dd></div>
     </dl>
     <div v-if="recentReason" data-testid="vm-sync-reason" class="space-y-1 break-words" :class="reasonClass" :role="recovered ? 'status' : 'alert'">
@@ -37,6 +38,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { vm2apiAPI, type VM2APIStatus } from '@/api/admin/vm2api'
 import { formatDateTime } from '@/utils/format'
+import { externalHostingProviderKey } from '@/utils/externalHosting'
 
 const props = defineProps<{ accountId: number }>()
 const { t, te } = useI18n()
@@ -61,6 +63,7 @@ const reasonClass = computed(() => recovered.value ? 'text-gray-500 dark:text-gr
 const dateText = (value: string) => formatDateTime(value) || '—'
 const errorText = (cause: unknown) => (cause as { message?: string })?.message || t('vm2api.requestFailed')
 function translated(group: string, value: string) {
+  if (group === 'syncStages' && value === 'inspect_vm' && status.value?.provider === 'cps') return t('vm2api.cpsInspectAccount')
   const key = `vm2api.${group}.${value}`
   return te?.(key) ? t(key) : value
 }

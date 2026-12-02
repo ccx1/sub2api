@@ -30,7 +30,10 @@ func runOfficialLoopbackIntegration(m *testing.M) (int, bool) {
 	allowedDatabase := err == nil && (strings.HasPrefix(u.Path, "/sub2api_official_20261118_") ||
 		strings.HasPrefix(u.Path, "/sub2api_official_20261121_") ||
 		u.Path == "/sub2api_official_20261124" ||
-		(u.Path == "/sub2api_ranxi_20261126" && u.Port() == "55447"))
+		(u.Path == "/sub2api_official_20261129" && u.Port() == "55449") ||
+		(u.Path == "/sub2api_ranxi_20261130" && u.Port() == "55450") ||
+		(u.Path == "/sub2api_ranxi_20261126" && u.Port() == "55447") ||
+		(u.Path == "/sub2api_ranxi_20261128" && u.Port() == "55448"))
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") ||
 		u.Hostname() != "127.0.0.1" || !allowedDatabase {
 		log.Printf("refusing a non-disposable official integration database")

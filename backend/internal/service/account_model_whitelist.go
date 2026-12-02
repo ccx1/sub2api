@@ -76,7 +76,7 @@ func (s *AccountTestService) fetchReadonlyWhitelistModels(ctx context.Context, a
 		copyAccount.Type = AccountTypeAPIKey
 		copyAccount.Credentials["api_key"] = account.GetCredential("access_token")
 	}
-	if account.IsOpenAICPSModeEnabled() || account.Extra[PrismBrowserEnabledKey] == true {
+	if account.Extra[PrismBrowserEnabledKey] == true {
 		return nil, nil, infraerrors.BadRequest("READONLY_MODEL_SYNC_UNSUPPORTED", "Use the account's dedicated managed model catalog")
 	}
 	return s.fetchUpstreamModelList(ctx, &copyAccount)

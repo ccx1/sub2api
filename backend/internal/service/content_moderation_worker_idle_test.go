@@ -81,6 +81,25 @@ func TestContentModerationWorkersDoNotLoadSettingsWhileIdle(t *testing.T) {
 	}
 }
 
+func TestContentModerationLazyWorkersProcessFirstEnqueue(t *testing.T) {
+	settings := &contentModerationRuntimeSettingRepo{values: map[string]string{
+		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t),
+	}}
+	svc := runtimeCacheTestService(settings, time.Hour)
+	svc.asyncQueueLazy = true
+	svc.asyncWake = make(chan struct{})
+	startContentModerationTestWorkers(t, svc, 0)
+	require.Never(t, func() bool {
+		value, multiple := settings.calls()
+		return value != 0 || multiple != 0
+	}, 120*time.Millisecond, time.Millisecond)
+	require.Nil(t, svc.asyncQueueOf(), "idle workers must preserve lazy allocation")
+	svc.enqueueRecord(ContentModerationCheckInput{}, nil,
+		&ContentModerationLog{RequestID: "lazy-first-enqueue"}, "", false, false)
+	require.Eventually(t, func() bool { return svc.asyncProcessed.Load() == 1 }, time.Second, time.Millisecond)
+	require.Empty(t, svc.asyncQueueOf())
+}
+
 func TestContentModerationWorkerRetainsQueueOnConfigFailure(t *testing.T) {
 	settings := &contentModerationRuntimeSettingRepo{values: map[string]string{
 		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t),

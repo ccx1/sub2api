@@ -735,7 +735,7 @@ func (s *OpenAIGatewayService) openAI409AccountRouteSupported(ctx context.Contex
 	if r == nil || !r.omittedHistory {
 		return true
 	}
-	return account != nil && account.IsOpenAI() && !s.openAIRecoveryUsesPlugin(account) && !account.IsOpenAICPSModeEnabled() && !account.IsVM2APIExecution() && !account.IsShadow() &&
+	return account != nil && account.IsOpenAI() && !s.openAIRecoveryUsesPlugin(account) && !account.IsVM2APIExecution() && !account.IsShadow() &&
 		!account.IsCopilotSDKEnabled() && !account.IsSIWCEnabled() &&
 		!account.IsExcelBPSEnabledForModel(model) && !account.IsPrismBrowserEnabledForModel(model) &&
 		s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, account.GetMappedModel(model)) == APIProtocolResponses &&

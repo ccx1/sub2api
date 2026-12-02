@@ -63,6 +63,8 @@ func TestGetTodayStatsIncludesLifetimeTotals(t *testing.T) {
 	svc := &AccountUsageService{usageLogRepo: repo}
 
 	got, err := svc.GetTodayStats(context.Background(), 3)
+	waitTodayStatsLifetime(t, svc)
+	got, err = svc.GetTodayStats(context.Background(), 3)
 	if err != nil {
 		t.Fatalf("GetTodayStats: %v", err)
 	}
@@ -89,6 +91,8 @@ func TestGetTodayStatsBatchIncludesLifetimeTotals(t *testing.T) {
 	svc := &AccountUsageService{usageLogRepo: repo}
 
 	got, err := svc.GetTodayStatsBatch(context.Background(), []int64{3, 8, 3})
+	waitTodayStatsLifetime(t, svc)
+	got, err = svc.GetTodayStatsBatch(context.Background(), []int64{3, 8, 3})
 	if err != nil {
 		t.Fatalf("GetTodayStatsBatch: %v", err)
 	}
@@ -144,16 +148,35 @@ func readTodayStatsForJSON(t *testing.T, repo *todayStatsWindowRepoStub, mode st
 	svc := &AccountUsageService{usageLogRepo: repo}
 	if mode == "batch" {
 		stats, err := svc.GetTodayStatsBatch(context.Background(), []int64{3})
+		waitTodayStatsLifetime(t, svc)
+		stats, err = svc.GetTodayStatsBatch(context.Background(), []int64{3})
 		if err != nil {
 			t.Fatalf("GetTodayStatsBatch: %v", err)
 		}
 		return stats[3]
 	}
 	stats, err := svc.GetTodayStats(context.Background(), 3)
+	waitTodayStatsLifetime(t, svc)
+	stats, err = svc.GetTodayStats(context.Background(), 3)
 	if err != nil {
 		t.Fatalf("GetTodayStats: %v", err)
 	}
 	return stats
+}
+
+func waitTodayStatsLifetime(t *testing.T, svc *AccountUsageService) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		svc.listStats.mu.Lock()
+		busy := svc.listStats.busy
+		svc.listStats.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("lifetime query did not finish")
 }
 
 func assertTodayStatsJSON(t *testing.T, stats *WindowStats, hasLifetime bool) {

@@ -40,7 +40,6 @@ const (
 	AntiDegradeModeTLSNode24      AntiDegradeMode = "tls_node24"
 	AntiDegradeModeTLSCodexCLI    AntiDegradeMode = "tls_codex_cli"
 	AntiDegradeModeLowConcurrency AntiDegradeMode = "low_concurrency"
-	AntiDegradeModeTLSCPS         AntiDegradeMode = "tls_cps_compat"
 	// DefaultAntiDegradeMode applies only when selecting a new policy. Existing
 	// persisted policies must keep their original interpretation.
 	DefaultAntiDegradeMode AntiDegradeMode = AntiDegradeMode2
@@ -173,9 +172,6 @@ func PreviewAntiDegrade(account *Account) AntiDegradePreview {
 // PreviewAntiDegradeMode 计算指定方案的真实改动集（不写库）。
 func PreviewAntiDegradeMode(account *Account, mode AntiDegradeMode) AntiDegradePreview {
 	mode = normalizeAntiDegradeMode(mode)
-	if mode == AntiDegradeModeTLSCPS {
-		return previewOpenAICPSTLS(account)
-	}
 	if antiDegradeStrategyProfile(mode).ID == "" {
 		return AntiDegradePreview{Changes: []AntiDegradeChange{}, Reason: "未知的账号保护策略"}
 	}
@@ -354,9 +350,6 @@ func (s *AntiDegradeService) applyAntiDegradeMode(ctx context.Context, id int64,
 	}
 	if reason := antiDegradeEligibilityIssue(account, mode); reason != "" {
 		return nil, infraerrors.BadRequest("PROTECTION_NOT_ELIGIBLE", reason)
-	}
-	if mode == AntiDegradeModeTLSCPS {
-		return s.applyOpenAICPSTLS(ctx, account)
 	}
 	// This service operates on the transition's in-memory draft. Only its
 	// final state is committed by transition().

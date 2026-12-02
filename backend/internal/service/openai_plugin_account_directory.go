@@ -115,7 +115,7 @@ func accountReadableSnapshotJSON(account *Account) []byte {
 	clone.AccountGroups = nil
 	clone.Extra = make(map[string]any, len(account.Extra))
 	for key, value := range account.Extra {
-		if !IsOpenAICodexTicketPrivateExtraKey(key) && !IsOpenAICPSCookiePrivateExtraKey(key) {
+		if !IsOpenAICodexTicketPrivateExtraKey(key) && !IsRetiredAccountPrivateExtraKey(key) {
 			clone.Extra[key] = value
 		}
 	}

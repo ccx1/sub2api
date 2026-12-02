@@ -62,8 +62,8 @@ func TestVM2APIImportDefaultsRespectExplicitAccountStrategies(t *testing.T) {
 	}{
 		{"inherit", nil, true, false},
 		{"explicit_local", map[string]any{AccountExecutionModeExtraKey: AccountExecutionModeLocal}, false, false},
-		{"explicit_cps", map[string]any{"openai_cps_enabled": true}, false, false},
-		{"explicit_vm_conflict", map[string]any{AccountExecutionModeExtraKey: AccountExecutionModeVM2API, "openai_cps_enabled": true}, false, true},
+		{"retired_mode_ignored", map[string]any{"openai_cps_enabled": true}, true, false},
+		{"retired_mode_with_vm", map[string]any{AccountExecutionModeExtraKey: AccountExecutionModeVM2API, "openai_cps_enabled": true}, true, false},
 		{"explicit_connection", map[string]any{AccountExecutionModeExtraKey: AccountExecutionModeVM2API, VM2APIConnectionIDExtraKey: "other"}, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -100,7 +100,8 @@ func TestVM2APIImportSettingsRejectConflictingDefaults(t *testing.T) {
 	require.Error(t, normalizeAccountImportSettings(&settings))
 	settings.ExcelBPSEnabled = false
 	settings.Extra["openai_cps_enabled"] = true
-	require.Error(t, normalizeAccountImportSettings(&settings))
+	require.NoError(t, normalizeAccountImportSettings(&settings))
+	require.NotContains(t, settings.Extra, "openai_cps_enabled")
 	settings.Extra = nil
 	settings.VM2APIConnectionID = ""
 	require.Error(t, normalizeAccountImportSettings(&settings))

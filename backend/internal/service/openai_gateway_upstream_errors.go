@@ -314,6 +314,9 @@ func (s *OpenAIGatewayService) shouldFailoverUpstreamError(statusCode int) bool 
 }
 
 func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte) bool {
+	if isOpenAISessionTurnLimitError(statusCode, upstreamBody) {
+		return false
+	}
 	if isOpenAIEncryptedFunctionOutputError(upstreamBody) {
 		return true
 	}

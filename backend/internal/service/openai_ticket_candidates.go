@@ -51,7 +51,7 @@ func (s *OpenAIGatewayService) listSchedulableAccountsForRequest(
 	for i := range accounts {
 		account := &accounts[i]
 		if _, needed := hydrate[account.ID]; needed {
-			account = openAICPSAccountForContext(ctx, carryOpenAICPSRequestScope(account, full[account.ID]))
+			account = full[account.ID]
 			if account == nil || !s.openAIAccountMatchesSchedulingGroup(account, groupID) {
 				continue
 			}

@@ -167,12 +167,6 @@ func (d *coderOpenAIWSClientDialer) dialWithClient(ctx context.Context, wsURL st
 			return true
 		},
 	}
-	parsedCookieTarget, _ := url.Parse(targetURL)
-	if opts.HTTPHeader == nil {
-		opts.HTTPHeader = make(http.Header)
-	}
-	cpsCookieLease := ApplyOpenAICPSCookieHeadersFromContext(ctx, opts.HTTPHeader, parsedCookieTarget, proxyURL)
-	defer cpsCookieLease.ReleaseOpenAICPSCookie()
 	if profile != nil {
 		client, err := d.fingerprintHTTPClient(targetURL, proxyURL, profile)
 		if err != nil {
@@ -216,11 +210,7 @@ func (d *coderOpenAIWSClientDialer) dialWithClient(ctx context.Context, wsURL st
 		opts.HTTPClient = &clone
 	}
 
-	opts.HTTPClient = openAICPSCookieHandshakeClient(ctx, opts.HTTPClient, cpsCookieLease)
 	conn, resp, err := coderws.Dial(ctx, targetURL, opts)
-	if resp != nil {
-		CompleteOpenAICPSCookieResponse(ctx, cpsCookieLease, resp)
-	}
 	if region != "" {
 		parsed, _ := url.Parse(targetURL)
 		status := 0

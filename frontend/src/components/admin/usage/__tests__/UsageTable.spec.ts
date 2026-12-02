@@ -13,13 +13,16 @@ const appStoreMocks = vi.hoisted(() => ({
 vi.mock('@/utils/ipGeoLookup', () => ipGeoMocks)
 vi.mock('@/stores/app', () => ({ useAppStore: () => appStoreMocks }))
 
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
 import UsageTable from '../UsageTable.vue'
+import { setCreditDisplaySettings } from '@/utils/creditDisplay'
+
+afterEach(() => setCreditDisplaySettings())
 
 let locale: 'en' | 'zh' = 'en'
 const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
@@ -148,6 +151,40 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it.each(['diamond', 'custom'] as const)('formats standard prices and %s user charges consistently while keeping account costs in USD', async (mode) => {
+    setCreditDisplaySettings(mode === 'diamond'
+      ? { mode }
+      : { mode, name: '能量', symbol: '⚡', position: 'suffix' })
+    const row = {
+      ...baseImageRow, billing_mode: 'token', image_count: 0,
+      input_cost: 0.00000001, input_tokens: 1,
+      total_cost: 0.00000022, actual_cost: 0.00000042,
+      account_stats_cost: 0.00000012, account_rate_multiplier: 1.5,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const triggers = wrapper.findAll('.group.relative')
+    await triggers[triggers.length - 1].trigger('mouseenter')
+    const text = wrapper.get('.fixed').text()
+    expect(text).toContain(mode === 'diamond' ? '💎0.00000042' : '0.00000042 ⚡')
+    expect(text).toContain(mode === 'diamond' ? '💎0.00000022' : '0.00000022 ⚡')
+    expect(text).toContain(mode === 'diamond' ? '💎0.00000001' : '0.00000001 ⚡')
+    expect(text).toContain('$0.00000018')
+    expect(text).toContain(mode === 'diamond' ? '💎0.0100 / 1M tokens' : '0.0100 ⚡ / 1M tokens')
+    wrapper.unmount()
+  })
+
+  it('renders trimmed usernames and a placeholder for missing usernames', () => {
+    const wrapper = mount(UsageTable, {
+      props: { data: [{ ...baseImageRow, request_id: 'named', user: { username: ' Alice ' } }, { ...baseImageRow, request_id: 'empty' }] as any, loading: false, columns: [] },
+      global: { stubs: { DataTable: { props: ['data'], template: '<div><div v-for="row in data" :key="row.request_id" :data-row="row.request_id"><slot name="cell-username" :row="row" /></div></div>' }, EmptyState: true, Icon: true } }
+    })
+    expect(wrapper.get('[data-row="named"]').text()).toBe('Alice')
+    expect(wrapper.get('[data-row="empty"]').text()).toBe('-')
+    wrapper.unmount()
+  })
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {
@@ -336,6 +373,34 @@ describe('admin UsageTable tooltip', () => {
     wrapper.unmount()
   })
 
+  it('opens cost details as a dialog on narrow mobile viewports', async () => {
+    const originalWidth = window.innerWidth
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      // 浮层宽 260，触发图标贴在 375px 视口右侧
+      if (this.classList.contains('fixed')) return { left: 0, top: 0, right: 260, bottom: 200, width: 260, height: 200 } as DOMRect
+      return { left: 340, top: 100, right: 356, bottom: 116, width: 16, height: 16 } as DOMRect
+    })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+    const wrapper = mount(UsageTable, {
+      props: { data: [{ ...baseImageRow, billing_mode: 'token', image_count: 0, input_cost: 0.01, input_tokens: 100 }], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true,
+        BaseDialog: { props: ['show', 'width'], template: '<div v-if="show" role="dialog" :data-width="width"><slot /></div>' } } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('click')
+      await nextTick()
+      await nextTick()
+      expect(wrapper.get('[role="dialog"]').attributes('data-width')).toBe('narrow')
+      expect(wrapper.get('[role="dialog"]').text()).toContain('Cost Breakdown')
+      expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      rectSpy.mockRestore()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+    }
+  })
+
   it('shows service tier and billing breakdown in cost tooltip', async () => {
     const row = {
       request_id: 'req-admin-1',
@@ -469,6 +534,47 @@ describe('admin UsageTable tooltip', () => {
     const text = wrapper.text()
     expect(text).toContain('claude-sonnet-4')
     expect(text).toContain('claude-sonnet-4-20250514')
+  })
+
+  it.each([
+    ['shows', 'gpt-5.5-2026-01-01', true],
+    ['hides', null, false],
+  ])('%s the actual response model for user rows', (_label, responseModel, visible) => {
+    const row = {
+      request_id: 'req-user-model-1',
+      model: 'gpt-5.5',
+      response_model: responseModel,
+      actual_cost: 0,
+      total_cost: 0,
+      rate_multiplier: 1,
+      input_cost: 0,
+      output_cost: 0,
+      cache_creation_cost: 0,
+      cache_read_cost: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+    }
+
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [row],
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const text = wrapper.text()
+    expect(text).toContain('gpt-5.5')
+    expect(text.includes('↳gpt-5.5-2026-01-01') || text.includes('↳ gpt-5.5-2026-01-01')).toBe(visible)
   })
 
   it('shows requested and forwarded reasoning effort separately when they differ', () => {

@@ -11,6 +11,7 @@
         <AccountAdoptedOptions v-if="participateAdoptedOptions" v-model="adoptedOptions" :platform="targetSelectedPlatforms[0]" :type="targetSelectedTypes[0]" :disabled="submitting" />
       </section>
       <BatchWhitelistSync :account-ids="targetAccountIds" :disabled="submitting" />
+      <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="imageInputModelsEligible" :allow-reasoning="allOpenAIAPIKey" :disabled="submitting" />
       <AccountGatewayOptionsFields
         v-if="gatewaySearchEligible || gatewayCacheEligible" v-model="gatewayOptions"
         :allow-search="gatewaySearchEligible" :allow-cache="gatewayCacheEligible" :disabled="submitting"
@@ -27,7 +28,7 @@
       </section>
       <div class="space-y-3">
         <label class="flex items-center gap-2 text-sm"><input v-model="enableExecution" type="checkbox" :disabled="submitting" data-testid="bulk-execution-enabled" />{{ t('vm2api.applyBulk') }}</label>
-        <AccountExecutionSettings v-if="enableExecution" v-model="execution" :disabled="submitting" />
+        <AccountExecutionSettings v-if="enableExecution" v-model="execution" :platforms="target?.selectedExternalHostingEligible === false ? [] : targetSelectedPlatforms" :account-types="targetSelectedTypes" :disabled="submitting" />
       </div>
       <!-- Info -->
       <div class="rounded-lg bg-blue-50 p-4 dark:bg-blue-900/20">
@@ -281,44 +282,6 @@
             {{ t('common.enabled') }}
           </label>
         </div>
-      </div>
-
-      <div v-if="allOpenAICPSEligible" class="border-t border-gray-200 pt-4 dark:border-dark-600">
-        <div class="mb-3 flex items-center justify-between">
-          <div class="flex-1 pr-4">
-            <label class="input-label mb-0" for="bulk-edit-openai-cps-enabled">{{ t('admin.accounts.openai.cpsMode') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.cpsModeDesc') }}</p>
-          </div>
-          <input v-model="enableOpenAICPS" id="bulk-edit-openai-cps-enabled" type="checkbox" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
-        </div>
-        <div v-if="enableOpenAICPS" class="space-y-3">
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-sm">{{ t('admin.accounts.openai.cpsMode') }}</span>
-          <button
-            type="button"
-            role="switch"
-            :aria-checked="openaiCPSModeEnabled"
-            :aria-label="t('admin.accounts.openai.cpsMode')"
-            data-testid="bulk-edit-openai-cps-mode-toggle"
-            @click="openaiCPSModeEnabled = !openaiCPSModeEnabled"
-            :class="['relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2', openaiCPSModeEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']"
-          >
-            <span :class="['pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition', openaiCPSModeEnabled ? 'translate-x-5' : 'translate-x-0']" />
-            </button>
-          </div>
-        </div>
-        <div class="mt-3 flex items-center justify-between gap-3">
-          <label for="bulk-edit-openai-cps-ticket-apply" class="text-sm">{{ t('admin.accounts.openai.cpsTicketEnabled') }}</label>
-          <input v-model="enableOpenAICPSTicket" id="bulk-edit-openai-cps-ticket-apply" type="checkbox" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
-        </div>
-        <div v-if="enableOpenAICPSTicket" class="mt-3 flex items-center justify-between gap-3">
-          <span class="text-sm">{{ t('admin.accounts.openai.cpsTicketEnabled') }}</span>
-          <Toggle v-model="openaiCPSTicketEnabled" :aria-label="t('admin.accounts.openai.cpsTicketEnabled')" data-testid="bulk-edit-openai-cps-ticket-enabled" />
-        </div>
-        <label class="mt-3 flex items-center justify-between gap-3 text-sm"><span>{{ t('admin.accounts.openai.cpsProfile.applyBulk') }}</span><input v-model="enableOpenAICPSProfile" type="checkbox" data-testid="bulk-cps-profile-apply" /></label>
-        <CPSProfileSettings v-if="enableOpenAICPSProfile" v-model="openaiCPSProfile" v-model:error="openaiCPSProfileError" class="mt-3" />
-        <label class="mt-3 flex items-center justify-between gap-3 text-sm"><span>{{ t('admin.accounts.openai.cpsTLS.applyBulk') }}</span><input v-model="enableOpenAICPSTLS" type="checkbox" data-testid="bulk-cps-tls-apply" /></label>
-        <label v-if="enableOpenAICPSTLS" class="mt-3 block"><span class="input-label">{{ t('admin.accounts.openai.cpsTLS.title') }}</span><select v-model="openaiCPSTLSStrategy" class="input" data-testid="bulk-cps-tls"><option value="inherit">{{ t('admin.accounts.openai.cpsTLS.inherit') }}</option><option value="compat" :disabled="!enableOpenAICPS || !openaiCPSModeEnabled">{{ t('admin.accounts.openai.cpsTLS.compat') }}</option></select><p class="input-hint">{{ t('admin.accounts.openai.cpsTLS.description') }}</p></label>
       </div>
 
       <!-- OpenAI Codex namespace 工具摊平（兼容开关，仅 OAuth） -->
@@ -1858,6 +1821,8 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BatchWhitelistSync from './BatchWhitelistSync.vue'
 import AccountAdoptedOptions from './AccountAdoptedOptions.vue'
+import ModelCapabilitiesFields from './ModelCapabilitiesFields.vue'
+import { applyModelCapabilitiesPatch, supportsImageInputModels, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import { applyAdoptedOptions } from '@/utils/accountAdoptedOptions'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -1887,9 +1852,6 @@ import { randomProxyExtra, isValidRandomProxyReuseMinutes, normalizeRandomProxyG
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
-import Toggle from '@/components/common/Toggle.vue'
-import CPSProfileSettings from '@/components/account/CPSProfileSettings.vue'
-import { openAICPSProfilePatch, type OpenAICPSProfile, type OpenAICPSTLSStrategy } from '@/utils/openaiCPSProfile'
 import { defaultPrismBrowserOptions, normalizePrismBrowserOptions } from '@/utils/prismBrowserOptions'
 import Icon from '@/components/icons/Icon.vue'
 import {
@@ -1940,9 +1902,9 @@ interface Props {
     selectedPlanTypes?: string[]
     selectedExcelBPSEligible?: boolean
     selectedPrismEligible?: boolean
-    selectedCPSEligible?: boolean
     selectedOpenAIRPMEligible?: boolean
     selectedUpstreamGroupSyncEligible?: boolean
+    selectedExternalHostingEligible?: boolean
   }
   proxies: ProxyConfig[]
   groups: AdminGroup[]
@@ -1956,6 +1918,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const adoptedOptions = ref<Record<string, unknown>>({})
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>({})
+watch(() => props.show, () => { modelCapabilities.value = {} })
 const participateAdoptedOptions = ref(false)
 watch(() => props.show, () => { adoptedOptions.value = {}; participateAdoptedOptions.value = false })
 const appStore = useAppStore()
@@ -1989,6 +1953,7 @@ const targetMode = computed(() => props.target?.mode ?? 'selected')
 const targetAccountIds = computed(() => props.target?.mode === 'selected' ? props.target.accountIds ?? props.accountIds : props.accountIds)
 const targetPreviewCount = computed(() => props.target?.previewCount ?? props.accountIds.length)
 const targetSelectedPlatforms = computed(() => props.target?.selectedPlatforms ?? props.selectedPlatforms)
+const imageInputModelsEligible = computed(() => targetSelectedPlatforms.value.length > 0 && targetSelectedPlatforms.value.every(supportsImageInputModels))
 const targetSelectedTypes = computed(() => props.target?.selectedTypes ?? props.selectedTypes)
 const targetSelectedPlanTypes = computed(() => props.target?.selectedPlanTypes ?? props.selectedPlanTypes ?? [])
 const hasFreePlan = computed(() => targetSelectedPlanTypes.value.some(plan => plan.trim().toLowerCase() === 'free'))
@@ -2031,7 +1996,6 @@ const allOpenAIExcelBPSEligible = computed(() =>
   allOpenAIOAuthOnly.value && props.target?.selectedExcelBPSEligible === true
 )
 const allPrismEligible = computed(() => allOpenAIOAuthOnly.value && props.target?.selectedPrismEligible === true)
-const allOpenAICPSEligible = computed(() => allOpenAIOAuth.value && props.target?.selectedCPSEligible === true)
 
 const allOpenAIAPIKey = computed(() => {
   return (
@@ -2196,15 +2160,6 @@ const excelBPS403GroupOptions = computed(() => [
 ])
 const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
-const enableOpenAICPS = ref(false)
-const enableOpenAICPSTicket = ref(false)
-const openaiCPSModeEnabled = ref(false)
-const openaiCPSTicketEnabled = ref(false)
-const enableOpenAICPSProfile = ref(false)
-const openaiCPSProfile = ref<OpenAICPSProfile | null>(null)
-const openaiCPSProfileError = ref<string | null>(null)
-const enableOpenAICPSTLS = ref(false)
-const openaiCPSTLSStrategy = ref<OpenAICPSTLSStrategy>('compat')
 
 const handleRandomProxyChange = (enabled: boolean) => {
   if (enabled) {
@@ -2473,6 +2428,12 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     if (adoptedOptions.value.videos_modified === true) credentials.openai_capabilities = {videos: adoptedOptions.value.videos === true}
     credentialsChanged = Object.keys(credentials).length > 0 || credentialsChanged
   }
+  if (imageInputModelsEligible.value && modelCapabilities.value.image_input_models !== undefined) {
+    applyModelCapabilitiesPatch(targetSelectedPlatforms.value[0], '', { image_input_models: modelCapabilities.value.image_input_models }, ensureExtra())
+  }
+  if (allOpenAIAPIKey.value && modelCapabilities.value.openai_chat_reasoning_content !== undefined) {
+    applyModelCapabilitiesPatch('openai', 'apikey', { openai_chat_reasoning_content: modelCapabilities.value.openai_chat_reasoning_content }, ensureExtra())
+  }
   if (props.target?.selectedOpenAIRPMEligible && openAIRPMLimit.value !== null) ensureExtra().base_rpm = openAIRPMLimit.value
   if (gatewaySearchEligible.value && gatewayOptions.value.web_search_emulation !== undefined) {
     ensureExtra().web_search_emulation = gatewayOptions.value.web_search_emulation
@@ -2595,13 +2556,6 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     if (!openaiPassthroughEnabled.value) {
       extra.openai_oauth_passthrough = false
     }
-  }
-
-  if (allOpenAICPSEligible.value) {
-    if (enableOpenAICPS.value) ensureExtra().openai_cps_enabled = openaiCPSModeEnabled.value
-    if (enableOpenAICPSTicket.value) ensureExtra().openai_cps_ticket_enabled = openaiCPSTicketEnabled.value
-    if (enableOpenAICPSProfile.value) Object.assign(ensureExtra(),openAICPSProfilePatch(openaiCPSProfile.value))
-    if (enableOpenAICPSTLS.value) ensureExtra().openai_cps_tls_strategy = openaiCPSTLSStrategy.value
   }
 
   // extra 按键合并；未勾选修改时省略该键，保留各账号原有的筛选设置。
@@ -2844,10 +2798,8 @@ const handleSubmit = async () => {
   }
   if (enableExecution.value && execution.value.mode === 'vm2api') {
     enableProxy.value = false; enableProxyRegion.value = false; enableCodexTicketProxy.value = false
-    enableExcelBPS.value = false; enablePrismBrowser.value = false; enableSIWC.value = false; enableOpenAICPSProfile.value = false
-    openaiCPSProfileError.value = null
+    enableExcelBPS.value = false; enablePrismBrowser.value = false; enableSIWC.value = false
   }
-  if (enableOpenAICPSProfile.value && openaiCPSProfileError.value) { appStore.showError(t(openaiCPSProfileError.value)); return }
   if (submitting.value) return
   const regionError = enableProxyRegion.value && accountProxyRegionValidationError(proxyRegion.value)
   if (regionError) {
@@ -2884,7 +2836,7 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
-    (participateAdoptedOptions.value && Object.keys(adoptedOptions.value).length > 0) ||
+    (participateAdoptedOptions.value && Object.keys(adoptedOptions.value).length > 0) || Object.keys(modelCapabilities.value).length > 0 ||
     (enableQuota.value && allQuotaEligible.value && Object.keys(quotaPatch.value).length > 0) ||
     enableExecution.value ||
     enableProxyRegion.value ||
@@ -2898,7 +2850,6 @@ const handleSubmit = async () => {
     (enableSIWC.value && allPrismEligible.value) ||
     (enableAnthropicStripIdentity.value && allAnthropicAPIKey.value) ||
     enableOpenAIPassthrough.value ||
-    (allOpenAICPSEligible.value && (enableOpenAICPS.value || enableOpenAICPSTicket.value || enableOpenAICPSProfile.value || enableOpenAICPSTLS.value)) ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
@@ -3141,15 +3092,6 @@ watch(
       excelBPS403TargetGroupID.value = ''
       openaiPassthroughEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
-      enableOpenAICPS.value = false
-      enableOpenAICPSTicket.value = false
-      openaiCPSModeEnabled.value = false
-      openaiCPSTicketEnabled.value = false
-      enableOpenAICPSProfile.value = false
-      openaiCPSProfile.value = null
-      openaiCPSProfileError.value = null
-      enableOpenAICPSTLS.value = false
-      openaiCPSTLSStrategy.value = 'compat'
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
       openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]

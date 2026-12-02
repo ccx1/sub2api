@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import EndpointDistributionChart from '../EndpointDistributionChart.vue'
+import { setCreditDisplayAudience, setCreditDisplaySettings } from '@/utils/creditDisplay'
+afterEach(() => { setCreditDisplaySettings(); setCreditDisplayAudience('user') })
 
 const { getUserBreakdown } = vi.hoisted(() => ({ getUserBreakdown: vi.fn().mockResolvedValue({ users: [] }) }))
 vi.mock('@/api/admin/dashboard', () => ({ getUserBreakdown }))
@@ -10,6 +12,15 @@ vi.mock('vue-chartjs', () => ({ Doughnut: { props: ['data'], template: '<div dat
 const endpointStats = [{ endpoint: 'responses', requests: 3, total_tokens: 1000, cost: 9, actual_cost: 4, account_cost: 2 }]
 
 describe('EndpointDistributionChart cost attribution', () => {
+  it('uses diamonds for Standard and customer charges while preserving account costs in dollars', () => {
+    setCreditDisplaySettings({ mode: 'diamond' })
+    const wrapper = mount(EndpointDistributionChart, { props: { endpointStats, metric: 'actual_cost' } })
+    const cells = wrapper.findAll('tbody tr')[0].findAll('td')
+    expect(cells[3].text()).toBe('💎4.00')
+    expect(cells[4].text()).toBe('$2.00')
+    expect(cells[5].text()).toBe('💎9.00')
+    wrapper.unmount()
+  })
   it('shows actual deduction and account cost separately and charts the actual deduction', () => {
     const wrapper = mount(EndpointDistributionChart, { props: { endpointStats, metric: 'actual_cost' } })
     expect(wrapper.findAll('thead th')).toHaveLength(6)

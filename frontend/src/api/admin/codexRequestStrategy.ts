@@ -11,6 +11,7 @@ export type CodexRequestComplianceMode = 'account' | 'preserve' | 'strip'
 
 export interface CodexRequestStrategyPolicy {
   enabled: boolean
+  session_turn_limit_recovery_enabled: boolean
   strategy: CodexRequestStrategyMode
   scope: CodexRequestStrategyScope
   failure_mode: CodexRequestStrategyFailureMode

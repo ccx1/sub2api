@@ -1,5 +1,16 @@
 export default {
     settings: {
+      creditDisplay: {
+        title: '站内额度显示', description: '统一余额、消费、套餐额度、返利和奖励的显示单位。',
+        scope: '生效范围', scopeUsers: '仅用户界面（管理区保持美元）', scopeAll: '全局（用户及管理界面）',
+        unit: '显示单位', usd: '美元额度（$）', diamond: '钻石（💎）', points: '积分', custom: '自定义',
+        name: '单位名称', symbol: '显示符号', position: '符号位置', prefix: '金额前', suffix: '金额后',
+        preview: '显示预览', consumption: '本次消费', quota: '套餐额度',
+        hint: '默认仅改变用户界面，管理区保持原有美元显示；选择全局后，管理区也使用所选单位。只修改显示，不兑换或缩放金额。实际付款、上游成本和官方参考价继续显示真实币种。已有自定义邮件和活动文案需另行调整。',
+        adminPreview: '管理区余额预览',
+        invalid: '请填写单位名称（最多 32 字符）和显示符号（最多 16 字符），不能包含控制字符。',
+        plazaOverride: '客户价使用全站设置的“{unit}”；官方参考价保留原币种。',
+      },
       gatewayFeatures: {
         title: '通道与请求选项',
         excelBps: '启用 BPS 通道',
@@ -558,9 +569,9 @@ export default {
       },
       platformQuota: {
         platform:    '平台',
-        daily:       '日限额 (USD)',
-        weekly:      '周限额 (USD)',
-        monthly:     '月限额 (USD, 30天滚动)',
+        daily:       "日限额 (@:{'creditDisplay.unit'})",
+        weekly:      "周限额 (@:{'creditDisplay.unit'})",
+        monthly:     "月限额 (@:{'creditDisplay.unit'}, 30天滚动)",
         placeholder: '不限',
       },
       claudeCode: {
@@ -908,8 +919,8 @@ export default {
         maxAmount: '最高金额',
         dailyLimit: '每日限额',
         balanceRechargeMultiplier: '余额充值倍率',
-        balanceRechargeMultiplierHint: '用户每支付 1 CNY 可获得多少 USD 余额（最多 6 位小数，可按实时汇率配置）',
-        balanceRechargePreview: '预览：1 CNY = {usd} USD',
+        balanceRechargeMultiplierHint: "用户每支付 1 CNY 可获得多少 @:{'creditDisplay.unit'} 余额（最多 6 位小数，可按实时汇率配置）",
+        balanceRechargePreview: "预览：1 CNY = {usd} @:{'creditDisplay.unit'}",
         subscriptionUsdToCnyRate: '订阅 CNY 换算汇率',
         subscriptionUsdToCnyRateHint:
           'CNY 支付通道下，套餐每 1 USD 价格收取多少 CNY（如 7.15）。0 或留空 = 不换算，订阅按 price 数值直接收款。启用后所有套餐 price 必须按 USD 定价',
@@ -1133,8 +1144,16 @@ export default {
         enabledHint: '开启后，系统会在订阅到期前 7 天、3 天、1 天各发送一次提醒。'
       },
       smtp: {
-        title: 'SMTP 设置',
-        description: '配置用于发送验证码的邮件服务',
+        title: '邮件发送设置',
+        description: '配置用于发送账户邮件和通知邮件的服务',
+        provider: '邮件服务商',
+        smtpHint: '使用现有 SMTP 服务器。默认服务商仍为 SMTP。',
+        resendHint: '使用 Resend 发送邮件。请先创建 API Key 并在 Resend 验证发件域名。',
+        resendAPIKey: 'Resend API Key',
+        resendKeyPlaceholder: 're_…',
+        resendKeyConfiguredPlaceholder: '********',
+        resendKeyHint: '密钥在服务端加密保存，API 不会返回密钥内容。',
+        resendKeyConfiguredHint: 'API Key 已配置。留空即可保留现有密钥。',
         testConnection: '测试连接',
         testing: '测试中...',
         host: 'SMTP 主机',

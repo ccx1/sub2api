@@ -116,10 +116,8 @@ var accountImportTicketProxyKeys = []string{
 
 var accountImportTicketCredentialKeys = []string{CodexTicketCredentialPolicyExtraKey}
 
-var accountImportCPSKeys = []string{OpenAICPSEnabledExtraKey, OpenAICPSTicketEnabledExtraKey}
-var accountImportCPSProfileKeys = []string{OpenAICPSProfileExtraKey, OpenAICPSTLSStrategyExtraKey}
-
 func normalizeAccountImportSettings(settings *AccountImportSettings) error {
+	DropRetiredAccountExtra(settings.Extra)
 	for _, choices := range []map[string]bool{settings.JSONImportAutoSchedule, settings.TwoFALoginAutoSchedule} {
 		for platform := range choices {
 			if !isKnownAccountImportPlatform(platform) {
@@ -166,7 +164,7 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 			return infraerrors.BadRequest("INVALID_VM2API_CONNECTION", "VM 导入默认必须选择有效连接")
 		}
 		if settings.CodexTicketEnabled || settings.ExcelBPSEnabled || hasLocalExecutionStrategy(settings.Extra) {
-			return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 导入默认不能同时开启打票、借票、CPS、Excel / BPS 或 Prism")
+			return infraerrors.BadRequest("VM2API_EXECUTION_CONFLICT", "VM 导入默认不能同时开启打票、借票、Excel / BPS 或 Prism")
 		}
 	}
 	settings.ProxyMode = strings.TrimSpace(settings.ProxyMode)
@@ -188,11 +186,6 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 		return err
 	}
 	settings.ExcelBPSOptions = options
-	cpsEnabled, _ := settings.Extra[OpenAICPSEnabledExtraKey].(bool)
-	prismEnabled, _ := settings.Extra["openai_prism_browser"].(bool)
-	if cpsEnabled && (settings.ExcelBPSEnabled || prismEnabled) {
-		return infraerrors.BadRequest("OPENAI_CPS_MODE_CONFLICT", "CPS 导入默认配置不能同时开启 Excel / BPS 或 Prism")
-	}
 	if settings.Extra == nil {
 		settings.Extra = map[string]any{}
 	}
@@ -216,6 +209,8 @@ func validateAccountImportExtra(extra map[string]any) error {
 	}
 	clearDisabledOpenAIPassthroughFilter(extra)
 	allowed[featureKeyWebSearchEmulation] = true
+	allowed[imageInputModelsExtraKey] = true
+	allowed[chatReasoningContentExtraKey] = true
 	allowed[AccountExtraOpenAIImageSizeTiers] = true
 	if err := ValidateOpenAIImageSizeTiersExtra(extra); err != nil {
 		return err
@@ -250,7 +245,7 @@ func validateAccountImportExtra(extra map[string]any) error {
 	if err := ValidateOpenAIRequestTimezoneExtra(PlatformOpenAI, extra); err != nil {
 		return err
 	}
-	for _, keys := range [][]string{accountImportRoutingKeys[1:], accountImportRegionKeys, accountImportTicketProxyKeys, accountImportTicketCredentialKeys, accountImportCPSKeys, accountImportCPSProfileKeys, PrismBrowserExtraKeys()} {
+	for _, keys := range [][]string{accountImportRoutingKeys[1:], accountImportRegionKeys, accountImportTicketProxyKeys, accountImportTicketCredentialKeys, PrismBrowserExtraKeys()} {
 		for _, key := range keys {
 			allowed[key] = true
 		}
@@ -267,14 +262,11 @@ func validateAccountImportExtra(extra map[string]any) error {
 		}
 	}
 	for _, validate := range []func(map[string]any) error{
-		ValidateRandomProxyPoolExtra, ValidateRandomProxyReuseExtra, ValidateProxyRegionExtra, ValidateCodexTicketProxyExtra, NormalizePrismBrowserExtra, NormalizeOpenAICPSExtra,
+		ValidateRandomProxyPoolExtra, ValidateRandomProxyReuseExtra, ValidateProxyRegionExtra, ValidateCodexTicketProxyExtra, NormalizePrismBrowserExtra,
 	} {
 		if err := validate(extra); err != nil {
 			return err
 		}
-	}
-	if err := ValidateOpenAICPSTLSStrategy(&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: extra}); err != nil {
-		return err
 	}
 	return nil
 }

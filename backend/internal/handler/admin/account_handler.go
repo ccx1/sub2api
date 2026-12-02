@@ -233,7 +233,7 @@ type AccountWithConcurrency struct {
 	ModerationScopeEligible bool `json:"moderation_scope_eligible"`
 	*dto.Account
 	simpleMode         bool                         `json:"-"`
-	CurrentConcurrency int                          `json:"current_concurrency"`
+	CurrentConcurrency *int                         `json:"current_concurrency"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	// 以下字段仅对 Anthropic OAuth/SetupToken 账号有效，且仅在启用相应功能时返回
@@ -248,7 +248,7 @@ type AccountWithConcurrency struct {
 type AccountListItemWithConcurrency struct {
 	ModerationScopeEligible bool `json:"moderation_scope_eligible"`
 	*dto.AccountListItem
-	CurrentConcurrency int                          `json:"current_concurrency"`
+	CurrentConcurrency *int                         `json:"current_concurrency"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	CurrentWindowCost  *float64                     `json:"current_window_cost,omitempty"`
@@ -459,22 +459,32 @@ func (h *AccountHandler) isSimpleMode() bool {
 	return h != nil && h.cfg != nil && h.cfg.RunMode == config.RunModeSimple
 }
 
+// 展示读取保留原有独立超时，但缓存不可用或结果不全时不再伪造空闲。
+func (h *AccountHandler) accountConcurrencyForDisplay(ctx context.Context, ids []int64) map[int64]int {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	counts, _ := h.concurrencyService.GetAccountConcurrencySnapshot(readCtx, ids)
+	return counts
+}
+
+func accountConcurrencyValue(counts map[int64]int, id int64) *int {
+	if count, ok := counts[id]; ok && count >= 0 {
+		return &count
+	}
+	return nil
+}
+
 func (h *AccountHandler) buildAccountResponseWithRuntime(ctx context.Context, account *service.Account) AccountWithConcurrency {
 	item := AccountWithConcurrency{
 		ModerationScopeEligible: service.ModerationUpstreamAccountEligible(account),
 		Account:                 dto.AccountForObserver(ctx, h.accountResponseFromService(account)),
 		simpleMode:              h.isSimpleMode(),
-		CurrentConcurrency:      0,
 	}
 	if account == nil {
 		return item
 	}
 
-	if h.concurrencyService != nil {
-		if counts, err := h.concurrencyService.GetAccountConcurrencyBatch(ctx, []int64{account.ID}); err == nil {
-			item.CurrentConcurrency = counts[account.ID]
-		}
-	}
+	item.CurrentConcurrency = accountConcurrencyValue(h.accountConcurrencyForDisplay(ctx, []int64{account.ID}), account.ID)
 
 	if account.IsAnthropicOAuthOrSetupToken() {
 		if h.accountUsageService != nil && account.GetWindowCostLimit() > 0 {
@@ -806,7 +816,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		accountIDs[i] = acc.ID
 	}
 
-	concurrencyCounts := make(map[int64]int)
+	var concurrencyCounts map[int64]int
 	var windowCosts map[int64]float64
 	var activeSessions map[int64]int
 	var rpmCounts map[int64]int
@@ -825,12 +835,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		schedulerScores, schedulerGroupScores = h.buildOpenAIAccountSchedulerScores(c.Request.Context(), accounts, schedulerFilterPool)
 	}
 
-	// 始终获取并发数（Redis ZCARD，极低开销）
-	if h.concurrencyService != nil {
-		if cc, ccErr := h.concurrencyService.GetAccountConcurrencyBatch(c.Request.Context(), accountIDs); ccErr == nil && cc != nil {
-			concurrencyCounts = cc
-		}
-	}
+	concurrencyCounts = h.accountConcurrencyForDisplay(c.Request.Context(), accountIDs)
 
 	// 识别需要查询窗口费用、会话数和 RPM 的账号（Anthropic OAuth/SetupToken 且启用了相应功能）
 	windowCostAccountIDs := make([]int64, 0)
@@ -912,7 +917,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 			ModerationScopeEligible: service.ModerationUpstreamAccountEligible(acc),
 			Account:                 accountResponse,
 			simpleMode:              h.isSimpleMode(),
-			CurrentConcurrency:      concurrencyCounts[acc.ID],
+			CurrentConcurrency:      accountConcurrencyValue(concurrencyCounts, acc.ID),
 			SchedulerScore:          schedulerScores[acc.ID],
 			SchedulerScores:         schedulerGroupScores[acc.ID],
 		}
@@ -1171,7 +1176,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			ProbeEnabled:          req.ProbeEnabled,
 			ProtectionEnabled:     req.ProtectionEnabled,
 			CodexTicketEnabled:    req.CodexTicketEnabled,
-			SkipImportDefaults:    skipAccountImportDefaults(req.UseImportDefaults),
+			SkipImportDefaults:    skipSingleAccountImportDefaults(req.Type, req.UseImportDefaults),
 			GroupSyncEnabled:      req.GroupSyncEnabled,
 			SkipMixedChannelCheck: skipCheck,
 		})
@@ -2883,7 +2888,11 @@ func (h *AccountHandler) GetBatchTodayStats(c *gin.Context) {
 		return
 	}
 
-	cacheKey := buildAccountTodayStatsBatchCacheKey(accountIDs)
+	if err := h.accountUsageService.ValidateTodayStatsAccess(c.Request.Context(), accountIDs); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	cacheKey := timezone.Today().Format(time.RFC3339) + ":" + buildAccountTodayStatsBatchCacheKey(accountIDs)
 	if cached, ok := accountTodayStatsBatchCache.Get(cacheKey); ok {
 		if cached.ETag != "" {
 			c.Header("ETag", cached.ETag)

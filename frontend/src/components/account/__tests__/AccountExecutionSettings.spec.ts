@@ -11,6 +11,46 @@ describe('execution selector', () => {
     vi.clearAllMocks()
     getFeatureSettings.mockResolvedValue({ enabled: true })
   })
+  it('filters connection types for each platform without rewriting the saved binding', async () => {
+    connections.mockResolvedValue([
+      { id: 'legacy', name: 'Legacy VM', enabled: true },
+      { id: 'cps', name: 'External CPS', provider: 'cps', enabled: true },
+      { id: 'unknown', name: 'Unknown', provider: 'other', enabled: true }
+    ])
+    const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'vm2api', connectionId: 'cps' }, platforms: ['openai'], accountTypes: ['oauth'] } })
+    await flushPromises()
+    const choices = () => wrapper.get('[data-testid="execution-connection"]').findAll('option:not([disabled])').map(option => option.attributes('value'))
+    expect(choices()).toEqual(['', 'legacy', 'cps'])
+    expect(wrapper.text()).toContain('vm2api.providers.vm2api')
+    expect(wrapper.text()).toContain('vm2api.providers.cps')
+    await wrapper.setProps({ platforms: ['anthropic'] })
+    expect(choices()).toEqual(['', 'legacy'])
+    expect(wrapper.get('[role="alert"]').text()).toContain('vm2api.connectionUnavailable')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    await wrapper.setProps({ platforms: ['openai', 'anthropic'] })
+    expect(choices()).toEqual(['', 'legacy'])
+    await wrapper.setProps({ platforms: ['openai'], accountTypes: ['apikey'] })
+    expect(choices()).toEqual([''])
+    wrapper.unmount()
+  })
+  it('filters incompatible credential modes and includes CPS in generic import defaults', async () => {
+    connections.mockResolvedValue([{ id: 'cps', name: 'CPS', provider: 'cps', enabled: true }])
+    const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'vm2api', connectionId: '' } } })
+    await flushPromises()
+    expect(wrapper.find('option[value="cps"]').exists()).toBe(true)
+    await wrapper.setProps({ platforms: ['openai'], accountTypes: ['oauth'], credentials: { auth_mode: 'personalAccessToken' } })
+    expect(wrapper.find('option[value="cps"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('displays safe provider labels from the shared directory without reading management settings', async () => {
+    sharedConnections.mockResolvedValue([{ id: 'cps', name: 'Public name', provider: 'cps' }])
+    const wrapper = mount(AccountExecutionSettings, { props: { shared: true, platforms: ['openai'], modelValue: { mode: 'vm2api', connectionId: 'cps' } } })
+    await flushPromises()
+    expect(wrapper.get('option[value="cps"]').text()).toBe('Public name · vm2api.providers.cps')
+    expect(connections).not.toHaveBeenCalled()
+    expect(getFeatureSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('emits a complete selection and loads only enabled admin connections', async () => {
     connections.mockResolvedValue([{ id: 'conn', name: 'Docker', enabled: true }, { id: 'disabled', name: 'Disabled', enabled: false }])
     const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'inherit', connectionId: '' }, allowInherit: true } })
@@ -32,9 +72,9 @@ describe('execution selector', () => {
     expect(getFeatureSettings).not.toHaveBeenCalled()
     wrapper.unmount()
   })
-  it('preserves the configured connection while VM is disabled and reloads after enabling', async () => {
+  it.each(['vm2api', 'cps'])('preserves the configured %s connection while external hosting is disabled and reloads after enabling', async provider => {
     getFeatureSettings.mockResolvedValue({ enabled: false })
-    connections.mockResolvedValue([{ id: 'conn', name: 'Docker', enabled: true }])
+    connections.mockResolvedValue([{ id: 'conn', name: 'Docker', provider, enabled: true }])
     const wrapper = mount(AccountExecutionSettings, { props: { modelValue: { mode: 'vm2api', connectionId: 'conn' } } })
     await flushPromises()
     expect(wrapper.get('[data-testid="execution-connection"]').attributes('disabled')).toBeDefined()

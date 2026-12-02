@@ -6540,6 +6540,7 @@
 
         <!-- Tab: General -->
         <div v-show="activeTab === 'general'" class="space-y-6">
+          <CreditDisplaySettings v-model="form.credit_display" />
           <!-- Site Settings -->
           <div class="card">
             <div
@@ -7695,7 +7696,7 @@
               <Toggle v-model="form.model_plaza_require_auth" />
             </div>
 
-            <ModelPlazaCurrencySettings v-if="form.model_plaza_enabled" v-model="form.model_plaza_currency" />
+            <ModelPlazaCurrencySettings v-if="form.model_plaza_enabled" v-model="form.model_plaza_currency" :credit-display="form.credit_display" />
             <div v-if="form.model_plaza_enabled">
               <label class="input-label" for="plaza-exchange-rate">{{ t('admin.settings.features.modelPlaza.displayExchangeRate') }}</label>
               <p class="input-hint">{{ t('admin.settings.features.modelPlaza.displayExchangeRateHint') }}</p>
@@ -8874,7 +8875,7 @@
             </div>
           </div>
 
-          <!-- SMTP Settings - Only show when email verification is enabled -->
+          <!-- Email provider settings - Only show when email verification is enabled -->
           <div v-if="form.email_verify_enabled" class="card">
             <div
               class="flex items-center justify-between border-b border-gray-100 px-6 py-4 dark:border-dark-700"
@@ -8883,11 +8884,13 @@
                 <h2 id="settings-section-smtp" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
                   {{ t("admin.settings.smtp.title") }}
                 </h2>
+
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.smtp.description") }}
                 </p>
               </div>
               <button
+                v-if="form.email_provider === 'smtp'"
                 type="button"
                 @click="testSmtpConnection"
                 :disabled="testingSmtp || loadFailed"
@@ -8919,10 +8922,49 @@
                     : t("admin.settings.smtp.testConnection")
                 }}
               </button>
+              <button
+                v-else
+                type="button"
+                @click="sendTestEmail"
+                :disabled="sendingTestEmail || loadFailed"
+                class="btn btn-secondary btn-sm"
+              >
+                {{ sendingTestEmail ? t("admin.settings.testEmail.sending") : t("admin.settings.testEmail.sendTestEmail") }}
+              </button>
             </div>
             <div class="space-y-6 p-6">
+              <div>
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.smtp.provider") }}
+                </label>
+                <select v-model="form.email_provider" class="input" data-testid="email-provider-select">
+                  <option value="smtp">SMTP</option>
+                  <option value="resend">Resend</option>
+                </select>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ form.email_provider === 'resend' ? t("admin.settings.smtp.resendHint") : t("admin.settings.smtp.smtpHint") }}
+                </p>
+              </div>
+              <div v-if="form.email_provider === 'resend'">
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.smtp.resendAPIKey") }}
+                </label>
+                <input
+                  v-model="form.resend_api_key"
+                  type="password"
+                  class="input"
+                  autocomplete="new-password"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  data-testid="resend-api-key"
+                  :placeholder="form.resend_api_key_configured ? t('admin.settings.smtp.resendKeyConfiguredPlaceholder') : t('admin.settings.smtp.resendKeyPlaceholder')"
+                />
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ form.resend_api_key_configured ? t("admin.settings.smtp.resendKeyConfiguredHint") : t("admin.settings.smtp.resendKeyHint") }}
+                </p>
+              </div>
               <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -8935,7 +8977,7 @@
                     :placeholder="t('admin.settings.smtp.hostPlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -8950,7 +8992,7 @@
                     :placeholder="t('admin.settings.smtp.portPlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -8963,7 +9005,7 @@
                     :placeholder="t('admin.settings.smtp.usernamePlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -9021,7 +9063,7 @@
               </div>
 
               <!-- Use TLS Toggle -->
-              <div
+              <div v-if="form.email_provider === 'smtp'"
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <div>
@@ -9163,7 +9205,7 @@
                 <div class="relative">
                   <span
                     class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                    >$</span
+                    >{{ creditPrefix() }}</span
                   >
                   <input
                     v-model.number="form.balance_low_notify_threshold"
@@ -9172,6 +9214,7 @@
                     step="0.01"
                     class="input pl-7"
                   />
+                  <span v-if="creditSuffix()" class="mt-1 block text-xs text-gray-500">{{ creditSuffix() }}</span>
                 </div>
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.balanceNotify.thresholdHint") }}
@@ -9353,6 +9396,8 @@
 
 <script setup lang="ts">
 import ModelPlazaCurrencySettings from '@/components/settings/ModelPlazaCurrencySettings.vue'
+import CreditDisplaySettings from '@/components/settings/CreditDisplaySettings.vue'
+import { defaultCreditDisplaySettings, isValidCreditDisplaySettings, setCreditDisplaySettings, creditPrefix, creditSuffix } from '@/utils/creditDisplay'
 import { defaultPlazaCurrencySettings } from '@/utils/plazaCurrency'
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
@@ -10114,6 +10159,7 @@ type SettingsForm = Omit<
   pelican_showcase_enabled: boolean;
   pelican_showcase_config: PelicanShowcaseConfig;
   smtp_password: string;
+  resend_api_key: string;
   turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;
   tencent_captcha_cloud_secret_id: string;
@@ -10208,6 +10254,7 @@ const form = reactive<SettingsForm>({
   force_email_on_third_party_signup: false,
   default_user_rpm_limit: 0,
   site_name: "Sub2API",
+  credit_display: defaultCreditDisplaySettings(),
   site_logo: "",
   site_subtitle: "Subscription to API Conversion Platform",
   api_base_url: "",
@@ -10269,6 +10316,9 @@ const form = reactive<SettingsForm>({
   }>,
   frontend_url: "",
   smtp_host: "",
+  email_provider: "smtp",
+  resend_api_key: "",
+  resend_api_key_configured: false,
   smtp_port: 587,
   smtp_username: "",
   smtp_password: "",
@@ -11599,6 +11649,7 @@ async function loadSettings() {
     );
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
+    form.resend_api_key = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
     form.tencent_captcha_app_secret_key = "";
@@ -11799,6 +11850,10 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    if (!isValidCreditDisplaySettings(form.credit_display ?? defaultCreditDisplaySettings())) {
+      appStore.showError(t('admin.settings.creditDisplay.invalid'));
+      return;
+    }
     const retry = form.upstream_error_retry;
     const errorLines = retry.errors.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (!Number.isInteger(retry.max_retries) || retry.max_retries < 1 || retry.max_retries > 10 ||
@@ -12054,6 +12109,7 @@ async function saveSettings() {
       force_email_on_third_party_signup: form.force_email_on_third_party_signup,
       default_user_rpm_limit: form.default_user_rpm_limit,
       site_name: form.site_name,
+      credit_display: form.credit_display,
       site_logo: form.site_logo,
       site_subtitle: form.site_subtitle,
       api_base_url: form.api_base_url,
@@ -12075,6 +12131,8 @@ async function saveSettings() {
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
       smtp_password: form.smtp_password || undefined,
+      email_provider: form.email_provider,
+      resend_api_key: form.resend_api_key || undefined,
       smtp_from_email: form.smtp_from_email,
       smtp_from_name: form.smtp_from_name,
       smtp_use_tls: form.smtp_use_tls,
@@ -12423,6 +12481,7 @@ async function saveSettings() {
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
     );
+    setCreditDisplaySettings(updated.credit_display);
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
       if (value !== null && value !== undefined) {
@@ -12460,6 +12519,7 @@ async function saveSettings() {
     form.prism_browser_api_key_configured = Boolean(updated.prism_browser_api_key_configured);
     form.prism_browser_api_key = "";
     loadedPrismBrowserSettings = { enabled: Boolean(form.prism_browser_enabled), baseURL: form.prism_browser_base_url || "" };
+    form.resend_api_key = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
     form.aliyun_captcha_access_key_secret = "";
@@ -12581,6 +12641,8 @@ async function sendTestEmail() {
       : "";
     const result = await adminAPI.settings.sendTestEmail({
       email: testEmailAddress.value,
+      email_provider: form.email_provider,
+      resend_api_key: form.resend_api_key || undefined,
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,

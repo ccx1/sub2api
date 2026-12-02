@@ -53,7 +53,7 @@ export default {
       tokens: 'Token',
       cache: '缓存',
       recentUsage: '最近使用',
-      actualSpending: '实际消费 ($)',
+      actualSpending: "实际消费 (@:{'creditDisplay.unit'})",
       viewModelDistribution: '模型分布',
       viewSpendingRanking: '用户消费榜',
       spendingRankingTitle: '用户消费榜',
@@ -472,7 +472,7 @@ export default {
         changeUser: '更换用户',
         availableQuota: '当前可提取额度',
         frozenHint: '冻结期内的返利不计入可提取额度',
-        amount: '提现金额（USD）',
+        amount: "提现金额（@:{'creditDisplay.unit'}）",
         amountHint: '填写已在站外实际打款给该用户的金额',
         fillAll: '全部',
         warning: '登记后将从该用户的可提取返利额度中扣除，且无法撤销。请确认已完成站外打款。',
@@ -679,7 +679,7 @@ export default {
       adjustConcurrency: '调整并发数',
       adjustmentAmount: '调整金额',
       adjustmentAmountHint: '正数增加，负数减少',
-      currentBalance: '当前余额',
+      currentBalance: "@:{'creditDisplay.currentBalanceLabel'}",
       currentConcurrency: '当前并发数',
       saving: '保存中...',
       noUsers: '暂无用户',
@@ -733,7 +733,7 @@ export default {
       withdrawNotesPlaceholder: '例如：服务问题退款、错误充值退回、账户注销退款等',
       notesOptional: '备注为可选项，有助于未来查账',
       amountHint: '请输入正数金额',
-      newBalance: '操作后余额',
+      newBalance: "@:{'creditDisplay.afterBalanceLabel'}",
       depositing: '充值中...',
       withdrawing: '退款中...',
       confirmDeposit: '确认充值',
@@ -833,9 +833,9 @@ export default {
         subtitle: '为用户 {email} 配置各上游平台的日 / 周 / 月用量上限',
         columns: {
           platform: '平台',
-          daily: '日 (USD)',
-          weekly: '周 (USD)',
-          monthly: '月 (USD, 30天滚动)',
+          daily: "日 (@:{'creditDisplay.unit'})",
+          weekly: "周 (@:{'creditDisplay.unit'})",
+          monthly: "月 (@:{'creditDisplay.unit'}, 30天滚动)",
           usage: '当前用量',
         },
         placeholder: '不限制',
@@ -868,14 +868,14 @@ export default {
     // Groups Management
     groups: {
       antiDistillation: {
-        title: 'OpenAI 防蒸馏保护（零缓存规则）',
-        enable: '启用本 OpenAI 分组的保护',
-        rule: '同一客户跨 API Key、跨已开启的 OpenAI 分组，最近 20 条完整成功且缓存统计明确的有效文本请求中，至少 18 条缓存读取为 0 时，暂停该客户在已开启分组的新请求，并异步通知其账号邮箱。未知缓存统计不计入。',
+        title: '防蒸馏保护（非流式零缓存规则）',
+        enable: '启用本分组的非流式保护',
+        rule: '同一客户跨 API Key，在本分组同一模型的最近 20 条完整成功且缓存统计明确的非流式文本请求中，至少 18 条缓存读取为 0 时，暂停该客户在本分组该模型的非流式新请求，并异步通知其账号邮箱。流式请求及未知缓存统计不计入。',
         signalHint: '零缓存仅是保护信号，不代表已认定蒸馏。正常的新会话和无缓存场景也可能触发。',
         pauseMinutes: '暂停请求时长（分钟）',
         minutesHint: '可设置 1–1440 分钟，默认 5 分钟；由触发保护的分组决定，已开始的暂停不会续期。',
         invalidMinutes: '请输入 1–1440 之间的整数。',
-        scopeHint: '仅影响已开启保护分组的新请求；现有流式响应继续完成。未开启的分组不受此保护限制，也不会自动转入更高价格的分组。',
+        scopeHint: '流式请求始终豁免（包括暂停期间）；其他客户、分组和模型不受影响。下游中转站按本站一个客户处理，不识别其中的终端用户。不会自动转入更高价格的分组。',
         saveHint: '本项单独保存，最多 10 秒生效；无需点击底部的分组保存按钮。关闭保护后，本分组按配置生效时间恢复放行。',
         createHint: '默认关闭。请先创建分组，再进入“编辑分组”单独配置并保存防蒸馏保护。',
         save: '保存防蒸馏设置',
@@ -1147,9 +1147,9 @@ export default {
         typeNotEditable: '分组创建后无法修改计费类型。',
         standard: '标准（余额）',
         subscription: '订阅（配额）',
-        dailyLimit: '每日限额（USD）',
-        weeklyLimit: '每周限额（USD）',
-        monthlyLimit: '每月限额（USD）',
+        dailyLimit: "每日限额（@:{'creditDisplay.unit'}）",
+        weeklyLimit: "每周限额（@:{'creditDisplay.unit'}）",
+        monthlyLimit: "每月限额（@:{'creditDisplay.unit'}）",
         defaultValidityDays: '默认有效期（天）',
         validityHint: '分配给用户时订阅的有效天数',
         noLimit: '无限制'
@@ -1174,7 +1174,7 @@ export default {
       videoPricing: {
         title: '视频生成计费',
         description:
-          '配置 Grok 视频生成的每秒单价（USD/秒），留空则使用默认每秒价（grok-imagine-video：480p $0.05/s、720p $0.07/s；video-1.5：480p $0.08/s、720p $0.14/s、1080p $0.25/s）',
+          "配置 Grok 视频生成的每秒单价（@:{'creditDisplay.unit'}/秒），留空则使用默认每秒价（grok-imagine-video：480p 0.05 @:{'creditDisplay.unit'}/s、720p 0.07 @:{'creditDisplay.unit'}/s；video-1.5：480p 0.08 @:{'creditDisplay.unit'}/s、720p 0.14 @:{'creditDisplay.unit'}/s、1080p 0.25 @:{'creditDisplay.unit'}/s）",
         modelOverridesTitle: '按模型覆盖视频价格',
         modelOverridesDescription: '已填写的单元格会覆盖该模型族的平面分辨率价格。video-1.5 的 preview 与 legacy 别名共用同一模型族；留空则回退到平面分辨率价格。',
         independentMultiplier: '视频倍率独立',
@@ -1186,8 +1186,8 @@ export default {
       },
       explicitPricing: {
         title: 'Grok 搜索与 Voice 定价',
-        description: '分组级 web_search（每千次）与 Voice realtime / TTS / STT 单价（USD）。留空表示未配置。',
-        searchPricePer1k: '搜索每千次价格（USD）',
+        description: "分组级 web_search（每千次）与 Voice realtime / TTS / STT 单价（@:{'creditDisplay.unit'}）。留空表示未配置。",
+        searchPricePer1k: "搜索每千次价格（@:{'creditDisplay.unit'}）",
         pricePlaceholder: '可选'
       },
       modelPricing: {
@@ -1199,17 +1199,17 @@ export default {
       },
       voicePricing: {
         title: 'Grok Voice 定价',
-        description: '分组级 Voice realtime / TTS / STT 单价（USD）。留空表示未配置。',
-        audioRealtimePerMin: 'Realtime 每分钟价格（USD）',
-        audioTtsPerMillionChars: 'TTS 每百万字符价格（USD）',
-        audioSttPerHour: 'STT 每小时价格（USD）',
+        description: "分组级 Voice realtime / TTS / STT 单价（@:{'creditDisplay.unit'}）。留空表示未配置。",
+        audioRealtimePerMin: "Realtime 每分钟价格（@:{'creditDisplay.unit'}）",
+        audioTtsPerMillionChars: "TTS 每百万字符价格（@:{'creditDisplay.unit'}）",
+        audioSttPerHour: "STT 每小时价格（@:{'creditDisplay.unit'}）",
         pricePlaceholder: '可选'
       },
       webSearchPricing: {
         title: 'Codex 网页搜索计费',
-        pricePerCall: '搜索单次价格（USD/次）',
+        pricePerCall: "搜索单次价格（@:{'creditDisplay.unit'}/次）",
         pricePerCallHint:
-          '留空使用默认价 $0.01/次（官方定价 $10/1000 次）；填 0 表示免费。实际扣费会叠加分组费率倍数。',
+          "留空使用默认价 0.01 @:{'creditDisplay.unit'}/次（官方定价 $10/1000 次）；填 0 表示免费。实际扣费会叠加分组费率倍数。",
         finalPricePreview: '应用当前倍率后的单次价格：{price}'
       },
       peakRate: {

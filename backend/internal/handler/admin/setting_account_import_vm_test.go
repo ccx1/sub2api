@@ -20,7 +20,6 @@ func TestAccountImportSettingsVMRoundTrip(t *testing.T) {
 	settings.ProtectionEnabled = false
 	settings.CodexTicketEnabled = false
 	settings.Extra = map[string]any{
-		"openai_cps_enabled": false, "openai_cps_ticket_enabled": false,
 		"openai_prism_browser": false,
 	}
 	body, err := json.Marshal(settings)
@@ -50,7 +49,7 @@ func TestAccountImportSettingsVMRejectsInvalidPayloadWithoutSaving(t *testing.T)
 		message string
 	}{
 		{"extra_ticket_flag", `{"enabled":true,"protection_enabled":false,"codex_ticket_enabled":false,"execution_mode":"vm2api","vm2api_connection_id":"primary","proxy_mode":"preserve","extra":{"codex_ticket_enabled":false}}`, "导入默认设置包含不支持的字段: codex_ticket_enabled"},
-		{"local_ticket_enabled", `{"enabled":true,"protection_enabled":false,"codex_ticket_enabled":true,"execution_mode":"vm2api","vm2api_connection_id":"primary","proxy_mode":"preserve","extra":{}}`, "VM 导入默认不能同时开启打票、借票、CPS、Excel / BPS 或 Prism"},
+		{"local_ticket_enabled", `{"enabled":true,"protection_enabled":false,"codex_ticket_enabled":true,"execution_mode":"vm2api","vm2api_connection_id":"primary","proxy_mode":"preserve","extra":{}}`, "VM 导入默认不能同时开启打票、借票、Excel / BPS 或 Prism"},
 		{"missing_connection", `{"enabled":true,"protection_enabled":false,"codex_ticket_enabled":false,"execution_mode":"vm2api","vm2api_connection_id":"","proxy_mode":"preserve","extra":{}}`, "VM 导入默认必须选择有效连接"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -14,7 +14,9 @@ const { route, login, push, replace, exchangeCompletion } = vi.hoisted(() => ({
 }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push, replace, currentRoute: { value: route } }) }))
 vi.mock('vue-i18n', () => ({
-  createI18n: () => ({ global: { t: (key: string) => key } }),
+  createI18n: (options: { locale: string }) => ({
+    global: { locale: { value: options.locale }, t: (key: string) => key }
+  }),
   useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } })
 }))
 vi.mock('@/stores', () => ({

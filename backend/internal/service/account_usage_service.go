@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +88,15 @@ type accountWindowStatsBatchReader interface {
 	GetAccountWindowStatsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]*usagestats.AccountStats, error)
 }
 
+type accountUpstreamErrorStatsReader interface {
+	GetAccountUpstreamErrorCountsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]int64, error)
+	GetAccountDailyUpstreamErrorCounts(ctx context.Context, accountID int64, startTime, endTime time.Time) (map[string]int64, error)
+}
+
+type opsMonitoringStatusReader interface {
+	IsMonitoringEnabled(ctx context.Context) bool
+}
+
 // apiUsageCache 缓存从 Anthropic API 获取的使用率数据（utilization, resets_at）
 // 同时支持缓存错误响应（负缓存），防止 429 等错误导致的重试风暴
 type apiUsageCache struct {
@@ -154,8 +164,13 @@ type WindowStats struct {
 	StandardCost float64 `json:"standard_cost"`
 	UserCost     float64 `json:"user_cost"`
 	// Lifetime totals (no time filter); only populated by today-stats queries.
-	LifetimeTokens *int64   `json:"lifetime_tokens,omitempty"`
-	LifetimeCost   *float64 `json:"lifetime_cost,omitempty"`
+	LifetimeTokens    *int64     `json:"lifetime_tokens,omitempty"`
+	LifetimeCost      *float64   `json:"lifetime_cost,omitempty"`
+	UpdatedAt         *time.Time `json:"updated_at,omitempty"`
+	LifetimeStatus    string     `json:"lifetime_status,omitempty"`
+	LifetimeUpdatedAt *time.Time `json:"lifetime_updated_at,omitempty"`
+	// 监控关闭或查询失败时不下发，避免把未记录误显示成零。
+	UpstreamErrors *int64 `json:"upstream_errors,omitempty"`
 }
 
 // UsageProgress 使用量进度
@@ -186,8 +201,8 @@ type AntigravityQuotaWindow struct {
 
 // AntigravityModelQuota Antigravity 单个模型的配额信息
 type AntigravityModelQuota struct {
-	Utilization int    `json:"utilization"` // 使用率 0-100
-	ResetTime   string `json:"reset_time"`  // 重置时间 ISO8601
+	Utilization float64 `json:"utilization"` // 使用率 0-100
+	ResetTime   string  `json:"reset_time"`  // 重置时间 ISO8601
 }
 
 // AntigravityModelDetail Antigravity 单个模型的详细能力信息
@@ -335,6 +350,7 @@ type ClaudeUsageFetcher interface {
 
 // AccountUsageService 账号使用量查询服务
 type AccountUsageService struct {
+	listStats               accountListStatsCache
 	accountRepo             AccountRepository
 	usageLogRepo            UsageLogRepository
 	usageFetcher            ClaudeUsageFetcher
@@ -349,6 +365,7 @@ type AccountUsageService struct {
 	tlsFPProfileService     *TLSFingerprintProfileService
 	agentIdentityTaskMu     sync.Mutex
 	agentIdentityWS         agentIdentityWSConnectionInvalidator
+	opsMonitoring           opsMonitoringStatusReader
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -897,9 +914,9 @@ func isOpenAICodexSnapshotStale(account *Account, now time.Time) bool {
 	if account == nil || !account.IsOpenAIOAuth() {
 		return false
 	}
-	// CPS 和 Spark 影子不依赖旧 WSv2 开关，均按快照 TTL 刷新，避免窗口过期后停在零用量。
+	// Spark 影子不依赖旧 WSv2 开关，按快照 TTL 刷新，避免窗口过期后停在零用量。
 	// 实际查询频率仍由 shouldProbeOpenAICodexSnapshot 的缓存 TTL 节流。
-	if !account.IsShadow() && !account.IsExcelBPSEnabled() && !account.IsOpenAICPSModeEnabled() && !account.IsOpenAIResponsesWebSocketV2Enabled() {
+	if !account.IsShadow() && !account.IsExcelBPSEnabled() && !account.IsOpenAIResponsesWebSocketV2Enabled() {
 		return false
 	}
 	if account.Extra == nil {
@@ -1585,101 +1602,42 @@ func (s *AccountUsageService) GetTodayStats(ctx context.Context, accountID int64
 	if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.stats.read", false); err != nil {
 		return nil, err
 	}
-	stats, err := s.usageLogRepo.GetAccountTodayStats(ctx, accountID)
+	stats, err := s.GetTodayStatsBatch(ctx, []int64{accountID})
 	if err != nil {
-		return nil, fmt.Errorf("get today stats failed: %w", err)
+		return nil, err
 	}
-
-	ws := &WindowStats{
-		Requests:     stats.Requests,
-		Tokens:       stats.Tokens,
-		Cost:         stats.Cost,
-		StandardCost: stats.StandardCost,
-		UserCost:     stats.UserCost,
-	}
-	if lifetime, lerr := s.usageLogRepo.GetAccountWindowStats(ctx, accountID, time.Time{}); lerr == nil {
-		attachLifetimeStats(ws, lifetime)
-	}
-	return ws, nil
+	return stats[accountID], nil
 }
 
-// GetTodayStatsBatch 批量获取账号今日统计，优先走批量 SQL，失败时回退单账号查询。
-func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs []int64) (map[int64]*WindowStats, error) {
-	if adminaccess.RestrictedFromContext(ctx) != nil {
-		if len(accountIDs) > 100 {
-			return nil, fmt.Errorf("账户数量超过限制")
-		}
-		for _, id := range accountIDs {
-			if err := scopedAccountIDAccess(ctx, s.accountRepo, id, "accounts.stats.read", false); err != nil {
-				return nil, err
-			}
-		}
+func (s *AccountUsageService) upstreamErrorStatsReader(ctx context.Context) accountUpstreamErrorStatsReader {
+	if s.opsMonitoring == nil || !s.opsMonitoring.IsMonitoringEnabled(ctx) {
+		return nil
 	}
-	uniqueIDs := make([]int64, 0, len(accountIDs))
-	seen := make(map[int64]struct{}, len(accountIDs))
+	reader, ok := s.usageLogRepo.(accountUpstreamErrorStatsReader)
+	if !ok {
+		return nil
+	}
+	return reader
+}
+
+func (s *AccountUsageService) attachTodayUpstreamErrors(ctx context.Context, result map[int64]*WindowStats, accountIDs []int64) {
+	reader := s.upstreamErrorStatsReader(ctx)
+	if reader == nil || len(accountIDs) == 0 {
+		return
+	}
+	counts, err := reader.GetAccountUpstreamErrorCountsBatch(ctx, accountIDs, timezone.Today())
+	if err != nil {
+		slog.Warn("account_today_upstream_errors_query_failed", "accounts", len(accountIDs), "error", err)
+		return
+	}
 	for _, accountID := range accountIDs {
-		if accountID <= 0 {
+		stats := result[accountID]
+		if stats == nil {
 			continue
 		}
-		if _, exists := seen[accountID]; exists {
-			continue
-		}
-		seen[accountID] = struct{}{}
-		uniqueIDs = append(uniqueIDs, accountID)
+		count := counts[accountID]
+		stats.UpstreamErrors = &count
 	}
-
-	result := make(map[int64]*WindowStats, len(uniqueIDs))
-	if len(uniqueIDs) == 0 {
-		return result, nil
-	}
-
-	startTime := timezone.Today()
-	if batchReader, ok := s.usageLogRepo.(accountWindowStatsBatchReader); ok {
-		statsByAccount, err := batchReader.GetAccountWindowStatsBatch(ctx, uniqueIDs, startTime)
-		if err == nil {
-			lifetimeByAccount, lerr := batchReader.GetAccountWindowStatsBatch(ctx, uniqueIDs, time.Time{})
-			for _, accountID := range uniqueIDs {
-				ws := windowStatsFromAccountStats(statsByAccount[accountID])
-				if lerr == nil {
-					attachLifetimeStats(ws, lifetimeByAccount[accountID])
-				}
-				result[accountID] = ws
-			}
-			return result, nil
-		}
-	}
-
-	var mu sync.Mutex
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(8)
-
-	for _, accountID := range uniqueIDs {
-		id := accountID
-		g.Go(func() error {
-			stats, err := s.usageLogRepo.GetAccountWindowStats(gctx, id, startTime)
-			if err != nil {
-				return nil
-			}
-			mu.Lock()
-			result[id] = windowStatsFromAccountStats(stats)
-			mu.Unlock()
-			return nil
-		})
-	}
-
-	_ = g.Wait()
-
-	for _, accountID := range uniqueIDs {
-		ws, ok := result[accountID]
-		if !ok {
-			ws = &WindowStats{}
-			result[accountID] = ws
-		}
-		if lifetime, err := s.usageLogRepo.GetAccountWindowStats(ctx, accountID, time.Time{}); err == nil {
-			attachLifetimeStats(ws, lifetime)
-		}
-	}
-	return result, nil
 }
 
 func windowStatsFromAccountStats(stats *usagestats.AccountStats) *WindowStats {
@@ -1783,7 +1741,46 @@ func (s *AccountUsageService) GetAccountUsageStats(ctx context.Context, accountI
 	if err != nil {
 		return nil, fmt.Errorf("get account usage stats failed: %w", err)
 	}
+	if reader := s.upstreamErrorStatsReader(ctx); reader != nil && stats != nil {
+		counts, err := reader.GetAccountDailyUpstreamErrorCounts(ctx, accountID, startTime, endTime)
+		if err != nil {
+			slog.Warn("account_daily_upstream_errors_query_failed", "account_id", accountID, "error", err)
+		} else {
+			mergeAccountDailyUpstreamErrors(stats, counts, timezone.Now().Format("2006-01-02"))
+		}
+	}
 	return stats, nil
+}
+
+// 纯失败日期补空用量行，避免错误趋势缺点；不改变活跃天数和费用口径。
+func mergeAccountDailyUpstreamErrors(stats *usagestats.AccountUsageStatsResponse, counts map[string]int64, todayStr string) {
+	seen := make(map[string]struct{}, len(stats.History))
+	for i := range stats.History {
+		h := &stats.History[i]
+		count := counts[h.Date]
+		h.UpstreamErrors = &count
+		seen[h.Date] = struct{}{}
+	}
+	for date, count := range counts {
+		if _, ok := seen[date]; ok {
+			continue
+		}
+		t, err := time.Parse("2006-01-02", date)
+		if err != nil {
+			continue
+		}
+		stats.History = append(stats.History, usagestats.AccountUsageHistory{
+			Date: date, Label: t.Format("01/02"), UpstreamErrors: &count,
+		})
+	}
+	sort.Slice(stats.History, func(i, j int) bool { return stats.History[i].Date < stats.History[j].Date })
+	var total int64
+	for _, count := range counts {
+		total += count
+	}
+	today := counts[todayStr]
+	stats.Summary.TotalUpstreamErrors = &total
+	stats.Summary.TodayUpstreamErrors = &today
 }
 
 // fetchOAuthUsageRaw 从 Anthropic API 获取原始响应（不构建 UsageInfo）

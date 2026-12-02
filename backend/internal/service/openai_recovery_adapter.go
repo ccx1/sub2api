@@ -5,5 +5,5 @@ func (s *OpenAIGatewayService) openAIRecoveryUsesPlugin(account *Account) bool {
 }
 
 func (s *OpenAIGatewayService) openAIRecoverySpecialAdapter(account *Account, model string) bool {
-	return account != nil && (s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsOpenAICPSModeEnabled() || account.IsShadow() || account.IsSIWCEnabled() || account.IsCopilotSDKEnabled() || account.IsExcelBPSEnabledForModel(model) || account.IsPrismBrowserEnabledForModel(model))
+	return account != nil && (s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() || account.IsSIWCEnabled() || account.IsCopilotSDKEnabled() || account.IsExcelBPSEnabledForModel(model) || account.IsPrismBrowserEnabledForModel(model))
 }

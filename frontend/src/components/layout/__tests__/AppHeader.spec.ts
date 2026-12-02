@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en/common'
 import zh from '@/i18n/locales/zh/common'
 import AppHeader from '../AppHeader.vue'
+import { creditDisplayMessages, creditDisplayAudienceForPath, setCreditDisplayAudience, setCreditDisplayLocale, setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 const copyToClipboard = vi.fn().mockResolvedValue(true)
 const authStore = reactive({
@@ -49,11 +50,13 @@ vi.mock('@/composables/useClipboard', () => ({
 }))
 
 enableAutoUnmount(afterEach)
+afterEach(() => { setCreditDisplayAudience('user'); setCreditDisplaySettings(); setCreditDisplayLocale('en') })
 
 function mountHeader(locale = 'zh') {
+  setCreditDisplayLocale(locale)
   return shallowMount(AppHeader, {
     global: {
-      plugins: [createI18n({ legacy: false, locale, messages: { en, zh }, missingWarn: false, fallbackWarn: false })],
+      plugins: [createI18n({ legacy: false, locale, messages: { en: { ...en, creditDisplay: creditDisplayMessages }, zh: { ...zh, creditDisplay: creditDisplayMessages } }, missingWarn: false, fallbackWarn: false })],
       renderStubDefaultSlot: true,
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
     },
@@ -83,6 +86,22 @@ describe('AppHeader user ID', () => {
     expect(button.attributes('type')).toBe('button')
     expect(button.attributes('title')).toBe('复制用户 ID：42')
     expect(button.text()).toContain('用户 ID: 42')
+  })
+
+  it('uses the page scope for the shared balance pill, independently of the account role', async () => {
+    authStore.user!.role = 'admin'
+    authStore.user!.balance = 12.25
+    setCreditDisplaySettings({ mode: 'diamond', scope: 'users' })
+    setCreditDisplayAudience(creditDisplayAudienceForPath('/admin/dashboard'))
+    const wrapper = mountHeader()
+    expect(wrapper.get('.app-balance-pill').text()).toContain('$12.25')
+    setCreditDisplayAudience(creditDisplayAudienceForPath('/purchase'))
+    await flushPromises()
+    expect(wrapper.get('.app-balance-pill').text()).toContain('💎12.25')
+    setCreditDisplayAudience(creditDisplayAudienceForPath('/admin/accounts'))
+    setCreditDisplaySettings({ mode: 'diamond', scope: 'all' })
+    await flushPromises()
+    expect(wrapper.get('.app-balance-pill').text()).toContain('💎12.25')
   })
 
   it('copies only the ID and leaves the menu open', async () => {

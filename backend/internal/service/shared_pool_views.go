@@ -104,6 +104,7 @@ func sharedAccountView(a *Account, r SharedPoolAccountRecord, p, q int, admin bo
 		ProtectionEnabled: a.AntiDegradationEnabled(), DailyCooldown: sharedDailyCooldownView(a.Extra), GroupIDs: []int64{}, Groups: []SharedPoolGroupView{},
 		PlatformRateBPS: p, ProxyRateBPS: q, LastUsedAt: a.LastUsedAt, CreatedAt: a.CreatedAt}
 	v.IdentityRequired, v.IdentitySource = r.IdentityRequired, r.IdentitySource
+	v.ImageInputModels = AccountDeclaredImageInputModels(a)
 	if a.Type == AccountTypeAPIKey && (a.Platform == PlatformOpenAI || a.Platform == PlatformAnthropic) {
 		v.WebSearchEmulation = new(a.GetWebSearchEmulationMode())
 	}

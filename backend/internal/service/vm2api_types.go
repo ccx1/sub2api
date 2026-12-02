@@ -7,12 +7,13 @@ import (
 )
 
 var (
-	ErrVM2APINotReady = errors.New("VM 托管账号尚未就绪")
-	ErrVM2APIChanged  = errors.New("VM 托管账号状态已变更，请重试")
+	ErrVM2APINotReady = errors.New("外部托管账号尚未就绪")
+	ErrVM2APIChanged  = errors.New("外部托管账号状态已变更，请重试")
 )
 
 type VM2APIConnection struct {
 	ID                      string `json:"id"`
+	Provider                string `json:"provider"`
 	Name                    string `json:"name"`
 	BaseURL                 string `json:"base_url"`
 	ManagementKey           string `json:"management_key,omitempty"`
@@ -25,21 +26,24 @@ type VM2APIConnection struct {
 }
 
 type VM2APIAccountBinding struct {
-	AccountID         int64      `json:"account_id"`
-	ConnectionID      string     `json:"connection_id"`
-	VMID              string     `json:"vm_id"`
-	KeyID             string     `json:"key_id"`
-	KeyCiphertext     string     `json:"-"`
-	HandoffCiphertext string     `json:"-"`
-	CredentialDigest  string     `json:"-"`
-	ImportedDigest    string     `json:"-"`
-	IdentityDigest    string     `json:"-"`
-	DesiredState      string     `json:"desired_state"`
-	ObservedState     string     `json:"observed_state"`
-	Generation        int64      `json:"generation"`
-	LastError         string     `json:"last_error"`
-	LastSyncAt        *time.Time `json:"last_sync_at"`
-	Attempts          int        `json:"attempts"`
+	Provider          string            `json:"provider,omitempty"`
+	RemoteAccountID   string            `json:"remote_account_id,omitempty"`
+	AccountID         int64             `json:"account_id"`
+	ConnectionID      string            `json:"connection_id"`
+	VMID              string            `json:"vm_id"`
+	KeyID             string            `json:"key_id"`
+	KeyCiphertext     string            `json:"-"`
+	HandoffCiphertext string            `json:"-"`
+	CredentialDigest  string            `json:"-"`
+	ImportedDigest    string            `json:"-"`
+	IdentityDigest    string            `json:"-"`
+	DesiredState      string            `json:"desired_state"`
+	ObservedState     string            `json:"observed_state"`
+	Generation        int64             `json:"generation"`
+	LastError         string            `json:"last_error"`
+	LastSyncAt        *time.Time        `json:"last_sync_at"`
+	Attempts          int               `json:"attempts"`
+	ProviderState     map[string]string `json:"-"`
 }
 
 type VM2APILease struct {

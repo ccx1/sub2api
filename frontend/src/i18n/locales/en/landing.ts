@@ -170,7 +170,7 @@ export default {
     cost: 'Cost',
     // Status
     quotaMode: 'Key Quota Mode',
-    walletBalance: 'Wallet Balance',
+    walletBalance: "@:{'creditDisplay.walletBalanceLabel'}",
     // Ring card titles
     totalQuota: 'Total Quota',
     limit5h: '5-Hour Limit',

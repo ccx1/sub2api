@@ -310,9 +310,6 @@
               </div>
             </div>
           </template>
-          <template #cell-openai_cps="{ row }">
-            <AccountCPSCell :account="row" :busy="updatingCPS.has(row.id)" @update="handleUpdateCPS(row, $event)" />
-          </template>
           <template #cell-capacity="{ row }">
             <AccountCapacityCell :account="row" />
           </template>
@@ -353,6 +350,7 @@
               :stats="todayStatsByAccountId[String(row.id)] ?? null"
               :loading="todayStatsLoading"
               :error="todayStatsError"
+              @retry="refreshTodayStatsBatch"
             />
           </template>
           <template #cell-groups="{ row }">
@@ -369,6 +367,8 @@
               :account="row"
               :today-stats="todayStatsByAccountId[String(row.id)] ?? null"
               :today-stats-loading="todayStatsLoading"
+              :today-stats-error="todayStatsError"
+              @retry-stats="refreshTodayStatsBatch"
               :manual-refresh-token="usageManualRefreshToken"
               :batched-usage="usageBatchByAccountId[String(row.id)] ?? null"
               :batched-usage-error="usageBatchErrorByAccountId[String(row.id)] ?? null"
@@ -455,6 +455,7 @@
               <span @click.stop>
                 <HelpTooltip :content="t('admin.accounts.upstreamBilling.trustWarning')" width-class="w-80" />
               </span>
+              <button v-if="upstreamBillingReadError" type="button" class="text-amber-600 underline" :disabled="upstreamBillingRateRefreshing" :title="t('admin.accounts.statsRead.stale')" @click.stop="refreshUpstreamBillingRates(true)">{{ t('admin.accounts.statsRead.retry') }}</button>
             </div>
           </template>
           <template #cell-upstream_billing_rate="{ row }">
@@ -545,7 +546,7 @@
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
     <NewAPIUpstreamConfigDialog v-if="authStore.isAdmin" :show="newAPIConfigAccount !== null" :account="newAPIConfigAccount" @close="newAPIConfigAccount = null" @saved="reload" />
-    <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="reload" />
+    <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
@@ -647,9 +648,9 @@ import ExcelBPS403Badge from '@/components/account/ExcelBPS403Badge.vue'
 import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
 import NewAPIUpstreamConfigDialog from '@/components/account/NewAPIUpstreamConfigDialog.vue'
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
-import AccountCPSCell from '@/components/account/AccountCPSCell.vue'
-import { supportsOpenAICPS, type OpenAICPSPatch } from '@/utils/openaiCPS'
 import { supportsOpenAIRPM } from '@/utils/openaiRPM'
+import { supportsOpenAIUsage } from '@/utils/externalHosting'
+import { supportsVMExecution } from '@/utils/accountExecution'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
@@ -707,20 +708,26 @@ function fixedProxyGroupName(proxy: AccountProxy): string {
 
 const proxyDirectoryState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
 let proxyDirectoryRequest: Promise<void> | null = null
+let proxyDirectorySequence = 0
+let proxyDirectoryAppliedSequence = 0
 
 const loadProxyDirectory = (force = false): Promise<void> => {
-  if (proxyDirectoryRequest) return proxyDirectoryRequest
+  if (proxyDirectoryRequest && !force) return proxyDirectoryRequest
   if (!force && proxyDirectoryState.value === 'loaded') return Promise.resolve()
 
   proxyDirectoryState.value = 'loading'
+  const sequence = ++proxyDirectorySequence
   let request: Promise<void>
   request = adminAPI.proxies.getAll()
     .then(result => {
-      proxies.value = result
-      proxyDirectoryState.value = 'loaded'
+      if (sequence > proxyDirectoryAppliedSequence) {
+        proxyDirectoryAppliedSequence = sequence
+        proxies.value = result
+        proxyDirectoryState.value = 'loaded'
+      }
     })
     .catch(error => {
-      proxyDirectoryState.value = 'error'
+      if (sequence >= proxyDirectoryAppliedSequence) proxyDirectoryState.value = 'error'
       console.error('Failed to load proxies:', error)
     })
     .finally(() => {
@@ -747,8 +754,8 @@ type AccountBulkEditTarget =
       selectedTypes: AccountType[]
       selectedPlanTypes: string[]
       selectedExcelBPSEligible: boolean
+      selectedExternalHostingEligible: boolean
       selectedPrismEligible: boolean
-      selectedCPSEligible: boolean
       selectedOpenAIRPMEligible: boolean
       selectedUpstreamGroupSyncEligible: boolean
     }
@@ -769,8 +776,8 @@ type AccountBulkEditTarget =
       selectedTypes: AccountType[]
       selectedPlanTypes: string[]
       selectedExcelBPSEligible: boolean
+      selectedExternalHostingEligible: boolean
       selectedPrismEligible: boolean
-      selectedCPSEligible: boolean
       selectedOpenAIRPMEligible: boolean
       selectedUpstreamGroupSyncEligible: boolean
     }
@@ -803,9 +810,8 @@ const showExportDataDialog = ref(false)
 const export2faIds = ref<number[]>([])
 const includeProxyOnExport = ref(true)
 const showBulkEdit = ref(false)
-watch([showCreate, showEdit, showBulkEdit], async (opened) => {
-  if (!opened.some(Boolean)) return
-  await loadProxyDirectory(true)
+watch([showCreate, showEdit, showBulkEdit], (opened, previous) => {
+  if (opened.some((open, index) => open && !previous?.[index])) void loadProxyDirectory(true)
 })
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
@@ -823,6 +829,13 @@ const showCodexTicketVault = ref(false)
 const showIQTest = ref(false)
 const showErrorPassthrough = ref(false)
 const showTLSFingerprintProfiles = ref(false)
+
+// 批量创建可能部分成功并保持弹窗打开，每次成功后都刷新绑定计数。
+const handleAccountsCreated = (): void => {
+  void reload()
+  void loadProxyDirectory(true)
+}
+
 const edAcc = ref<Account | null>(null)
 const tempUnschedAcc = ref<Account | null>(null)
 const deletingAcc = ref<Account | null>(null)
@@ -840,7 +853,6 @@ const scheduleAcc = ref<Account | null>(null)
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = ref<number | null>(null)
 const togglingCodexTicket = ref<number | null>(null)
-const updatingCPS = ref(new Set<number>())
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
@@ -849,6 +861,7 @@ const upstreamBillingProbeGloballyEnabled = ref<boolean | undefined>(undefined)
 const upstreamBillingNow = ref(Date.now())
 const upstreamBillingRateETag = ref<string | null>(null)
 const upstreamBillingRateRefreshing = ref(false)
+const upstreamBillingReadError = ref(false)
 let upstreamBillingRateAbortController: AbortController | null = null
 useIntervalFn(() => { upstreamBillingNow.value = Date.now() }, 60_000)
 
@@ -948,6 +961,11 @@ const autoRefreshIntervalSeconds = ref<(typeof autoRefreshIntervals)[number]>(30
 const autoRefreshCountdown = ref(0)
 const autoRefreshETag = ref<string | null>(null)
 const autoRefreshFetching = ref(false)
+let autoRefreshAbortController: AbortController | null = null
+let accountViewDisposed = false
+let accountListContextVersion = 0
+let accountReadSequence = 0
+let accountAppliedReadSequence = 0
 const AUTO_REFRESH_SILENT_WINDOW_MS = 15000
 const autoRefreshSilentUntil = ref(0)
 const hasPendingListSync = ref(false)
@@ -955,6 +973,8 @@ const todayStatsByAccountId = ref<Record<string, WindowStats>>({})
 const todayStatsLoading = ref(false)
 const todayStatsError = ref<string | null>(null)
 const todayStatsReqSeq = ref(0)
+let todayStatsAbort: AbortController | null = null
+let todayStatsContext = ''
 const pendingTodayStatsRefresh = ref(false)
 const usageManualRefreshToken = ref(0)
 
@@ -976,21 +996,13 @@ let usageBatchFlushTimer: ReturnType<typeof setTimeout> | null = null
 let queuedUsageBatchForce = false
 let usageBatchRequestToken = 0
 
-const buildDefaultTodayStats = (): WindowStats => ({
-  requests: 0,
-  tokens: 0,
-  cost: 0,
-  standard_cost: 0,
-  user_cost: 0
-})
-
 const accountSupportsBatchUsage = (account: Account) => {
   if (account.platform === 'anthropic') {
     return account.type === 'oauth' || account.type === 'setup-token'
   }
   if (account.platform === 'gemini') return true
   if (account.platform === 'antigravity') return account.type === 'oauth'
-  if (account.platform === 'openai') return account.type === 'oauth'
+  if (account.platform === 'openai') return supportsOpenAIUsage(account)
   if (account.platform === 'grok') return account.type === 'oauth'
   return false
 }
@@ -1153,46 +1165,46 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
 }
 
 const refreshTodayStatsBatch = async () => {
-  // Why this checks both columns:
-  // - today_stats column shows dedicated today's metrics.
-  // - usage column also embeds today's stats for Key/Bedrock rows.
-  // So we only skip fetching when BOTH columns are hidden.
-  if (hiddenColumns.has('today_stats') && hiddenColumns.has('usage')) {
+  if (accountViewDisposed) return
+  const ids = accounts.value.map(account => account.id)
+  const context = JSON.stringify([accountListContextVersion, [...ids].sort((a, b) => a - b), pagination.page, params])
+  if (todayStatsLoading.value && context === todayStatsContext) return
+  todayStatsAbort?.abort()
+  const seq = ++todayStatsReqSeq.value
+  const controller = new AbortController()
+  todayStatsAbort = controller
+  todayStatsContext = context
+  todayStatsByAccountId.value = Object.fromEntries(Object.entries(todayStatsByAccountId.value).filter(([id]) => ids.includes(Number(id))))
+  if (!ids.length || (hiddenColumns.has('today_stats') && hiddenColumns.has('usage'))) {
     todayStatsLoading.value = false
     todayStatsError.value = null
     return
   }
-
-  const accountIDs = accounts.value.map(account => account.id)
-  const reqSeq = ++todayStatsReqSeq.value
-  if (accountIDs.length === 0) {
-    todayStatsByAccountId.value = {}
-    todayStatsError.value = null
-    todayStatsLoading.value = false
-    return
-  }
-
   todayStatsLoading.value = true
   todayStatsError.value = null
-
+  const version = accountListContextVersion
   try {
-    const result = await adminAPI.accounts.getBatchTodayStats(accountIDs)
-    if (reqSeq !== todayStatsReqSeq.value) return
-    const serverStats = result.stats ?? {}
-    const nextStats: Record<string, WindowStats> = {}
-    for (const accountID of accountIDs) {
-      const key = String(accountID)
-      nextStats[key] = serverStats[key] ?? buildDefaultTodayStats()
+    const result = await adminAPI.accounts.getBatchTodayStats(ids, { signal: controller.signal })
+    if (controller.signal.aborted || accountViewDisposed || seq !== todayStatsReqSeq.value || version !== accountListContextVersion) return
+    const next: Record<string, WindowStats> = {}
+    let missing = false
+    for (const id of ids) {
+      const key = String(id)
+      const value = result.stats?.[key]
+      if (value) next[key] = value
+      else {
+        missing = true
+        if (todayStatsByAccountId.value[key]) next[key] = todayStatsByAccountId.value[key]
+      }
     }
-    todayStatsByAccountId.value = nextStats
+    todayStatsByAccountId.value = next
+    todayStatsError.value = missing ? t('admin.accounts.statsRead.missing') : null
   } catch (error) {
-    if (reqSeq !== todayStatsReqSeq.value) return
-    todayStatsError.value = 'Failed'
+    if (controller.signal.aborted || accountViewDisposed || seq !== todayStatsReqSeq.value || version !== accountListContextVersion) return
+    todayStatsError.value = t('admin.accounts.statsRead.failed')
     console.error('Failed to load account today stats:', error)
   } finally {
-    if (reqSeq === todayStatsReqSeq.value) {
-      todayStatsLoading.value = false
-    }
+    if (seq === todayStatsReqSeq.value) todayStatsLoading.value = false
   }
 }
 
@@ -1438,7 +1450,18 @@ useSwipeSelect(accountTableRef, {
   batchUpdate
 }, swipeVirtualContext)
 
+const cancelAutoRefreshRequest = () => {
+  autoRefreshAbortController?.abort()
+  autoRefreshAbortController = null
+  autoRefreshFetching.value = false
+}
+
 const resetAutoRefreshCache = () => {
+  accountListContextVersion++
+  todayStatsAbort?.abort()
+  todayStatsReqSeq.value++
+  todayStatsLoading.value = false
+  cancelAutoRefreshRequest()
   autoRefreshETag.value = null
   upstreamBillingRateETag.value = null
   upstreamBillingRateAbortController?.abort()
@@ -1495,7 +1518,8 @@ const upstreamBillingRateContextKey = () => JSON.stringify({
 const applyUpstreamBillingRateSnapshots = async (
   result: NonNullable<Awaited<ReturnType<typeof adminAPI.accounts.getUpstreamBillingRatesWithEtag>>['data']>,
   requestContextKey: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  readSequence: number
 ) => {
   const nextIDs = result.items.map(item => item.account_id)
   const currentIDs = accounts.value.map(account => account.id)
@@ -1509,7 +1533,8 @@ const applyUpstreamBillingRateSnapshots = async (
       { ...toRaw(params), lite: '1' },
       { signal }
     )
-    if (signal.aborted || loading.value || requestContextKey !== upstreamBillingRateContextKey()) return
+    if (signal.aborted || loading.value || requestContextKey !== upstreamBillingRateContextKey() || readSequence < accountAppliedReadSequence) return
+    accountAppliedReadSequence = readSequence
     pagination.total = page.total
     pagination.pages = page.pages
     mergeAccountsIncrementally(page.items)
@@ -1518,6 +1543,7 @@ const applyUpstreamBillingRateSnapshots = async (
     return
   }
 
+  accountAppliedReadSequence = readSequence
   const itemsByID = new Map(result.items.map(item => [item.account_id, item]))
   let changed = !sameAccountIDOrder(nextIDs, currentIDs)
   const nextAccounts = nextIDs.map(id => {
@@ -1561,6 +1587,10 @@ const refreshUpstreamBillingRates = async (force = false) => {
   )) return
 
   const controller = new AbortController()
+  // Routine readers do not cancel each other: only a successfully applied
+  // newer response supersedes an older one. Explicit probes may cancel lists.
+  const readSequence = ++accountReadSequence
+  if (force) cancelAutoRefreshRequest()
   upstreamBillingRateAbortController = controller
   upstreamBillingRateRefreshing.value = true
   try {
@@ -1572,15 +1602,18 @@ const refreshUpstreamBillingRates = async (force = false) => {
       buildUpstreamBillingRateFilters(),
       { etag: force ? null : upstreamBillingRateETag.value, signal: controller.signal }
     )
-    if (controller.signal.aborted || loading.value || requestContextKey !== upstreamBillingRateContextKey()) return
+    if (controller.signal.aborted || loading.value || requestContextKey !== upstreamBillingRateContextKey() || readSequence < accountAppliedReadSequence) return
+    upstreamBillingReadError.value = false
     if (result.etag) upstreamBillingRateETag.value = result.etag
     if (!result.notModified && result.data) {
-      await applyUpstreamBillingRateSnapshots(result.data, requestContextKey, controller.signal)
+      await applyUpstreamBillingRateSnapshots(result.data, requestContextKey, controller.signal, readSequence)
     }
   } catch (error) {
+    if (controller.signal.aborted || accountViewDisposed || readSequence < accountAppliedReadSequence) return
     upstreamBillingRateETag.value = null
     const refreshError = error as { name?: string; code?: string }
     if (refreshError.name !== 'AbortError' && refreshError.name !== 'CanceledError' && refreshError.code !== 'ERR_CANCELED') {
+      if (!controller.signal.aborted && !accountViewDisposed) upstreamBillingReadError.value = true
       console.error('Failed to refresh upstream billing rates:', error)
     }
   } finally {
@@ -1589,7 +1622,14 @@ const refreshUpstreamBillingRates = async (force = false) => {
   }
 }
 
-useIntervalFn(() => { void refreshUpstreamBillingRates() }, 5 * 60_000, { immediate: false })
+// Persisted metrics refresh independently of the optional whole-list refresh.
+// This reader never probes upstreams or enables model discovery.
+const refreshVisibleStats = () => {
+  if (accountViewDisposed || document.hidden || loading.value || !accounts.value.length || isAnyModalOpen.value || menu.show || showAccountToolsDropdown.value || showAutoRefreshDropdown.value) return
+  void refreshTodayStatsBatch()
+  void refreshUpstreamBillingRates()
+}
+useIntervalFn(refreshVisibleStats, 30_000)
 
 const saveAccountFilterValues = () => {
   try {
@@ -1653,6 +1693,22 @@ watch(loading, (isLoading, wasLoading) => {
     })
   }
 })
+
+watch(
+  () => accounts.value.map(account => account.id).sort((a, b) => a - b).join(','),
+  () => {
+    todayStatsAbort?.abort()
+    todayStatsReqSeq.value++
+    todayStatsLoading.value = false
+    todayStatsError.value = null
+    const ids = new Set(accounts.value.map(account => String(account.id)))
+    todayStatsByAccountId.value = Object.fromEntries(Object.entries(todayStatsByAccountId.value).filter(([id]) => ids.has(id)))
+    // load() already starts the initial/page read. A declaration-only membership
+    // change has no load() caller, so it must start its own stats read here.
+    if (!loading.value) void refreshTodayStatsBatch()
+  },
+  { flush: 'sync' }
+)
 
 watch(accounts, (rows) => {
   const visibleIDs = new Set(rows.map((row) => String(row.id)))
@@ -1763,6 +1819,10 @@ const mergeAccountsIncrementally = (nextRows: Account[]) => {
 const refreshAccountsIncrementally = async () => {
   if (autoRefreshFetching.value) return
   syncAccountListDerivedParams()
+  const requestContextVersion = accountListContextVersion
+  const controller = new AbortController()
+  const readSequence = ++accountReadSequence
+  autoRefreshAbortController = controller
   autoRefreshFetching.value = true
   try {
     const result = await adminAPI.accounts.listWithEtag(
@@ -1779,8 +1839,11 @@ const refreshAccountsIncrementally = async () => {
         sort_order?: AccountSortOrder
 
       },
-      { etag: autoRefreshETag.value }
+      { etag: autoRefreshETag.value, signal: controller.signal }
     )
+
+    // A sort/filter/page change may finish while this refresh is in flight.
+    if (controller.signal.aborted || !autoRefreshEnabled.value || requestContextVersion !== accountListContextVersion || readSequence < accountAppliedReadSequence) return
 
     if (result.etag) {
       autoRefreshETag.value = result.etag
@@ -1788,16 +1851,20 @@ const refreshAccountsIncrementally = async () => {
     if (!result.notModified && result.data) {
       pagination.total = result.data.total || 0
       pagination.pages = result.data.pages || 0
+      accountAppliedReadSequence = readSequence
       mergeAccountsIncrementally(result.data.items || [])
       hasPendingListSync.value = false
     }
     upstreamBillingNow.value = Date.now()
 
-    await refreshTodayStatsBatch()
+    void refreshTodayStatsBatch()
   } catch (error) {
-    console.error('Auto refresh failed:', error)
+    if (!controller.signal.aborted) console.error('Auto refresh failed:', error)
   } finally {
-    autoRefreshFetching.value = false
+    if (autoRefreshAbortController === controller) {
+      autoRefreshAbortController = null
+      autoRefreshFetching.value = false
+    }
   }
 }
 
@@ -2120,7 +2187,6 @@ const allColumns = computed(() => {
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
-    { key: 'openai_cps', label: t('admin.accounts.columns.openaiCPS'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
     { key: 'schedulable', label: t('admin.accounts.columns.schedulable'), sortable: true },
@@ -2450,6 +2516,9 @@ const handleSelectAllResults = async () => {
 }
 
 const collectSelectionMetadata = (rows: Account[]) => {
+  const selectedExternalHostingEligible = rows.length > 0 && rows.every(account =>
+    account.parent_account_id == null && account.credentials !== undefined && supportsVMExecution(account.platform, account.type, account.credentials)
+  )
   const selectedPlatforms = Array.from(new Set(rows.map(account => account.platform)))
   const selectedTypes = Array.from(new Set(rows.map(account => account.type)))
   const selectedPlanTypes = Array.from(new Set(rows.map(account => {
@@ -2470,12 +2539,11 @@ const collectSelectionMetadata = (rows: Account[]) => {
   const selectedPrismEligible = rows.length > 0 && rows.every(account =>
     account.platform === 'openai' && account.type === 'oauth' && account.parent_account_id == null
   )
-  const selectedCPSEligible = rows.length > 0 && rows.every(supportsOpenAICPS)
   const selectedOpenAIRPMEligible = rows.length > 0 && rows.every(account => supportsOpenAIRPM(account.platform, account.type, account.extra, account.parent_account_id != null))
   const selectedUpstreamGroupSyncEligible = rows.length > 0 && rows.every(account =>
     account.type === 'apikey' && account.extra?.execution_mode !== 'vm2api'
   )
-  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedPrismEligible, selectedCPSEligible, selectedOpenAIRPMEligible, selectedUpstreamGroupSyncEligible }
+  return { selectedPlatforms, selectedTypes, selectedPlanTypes, selectedExcelBPSEligible, selectedExternalHostingEligible, selectedPrismEligible, selectedOpenAIRPMEligible, selectedUpstreamGroupSyncEligible }
 }
 
 const selectionMetadataLoading = ref(false)
@@ -2676,7 +2744,7 @@ const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Accou
   codex_ticket_global_enabled: updatedAccount.codex_ticket_global_enabled ?? oldAccount.codex_ticket_global_enabled,
   codex_ticket_enabled: updatedAccount.codex_ticket_enabled ?? oldAccount.codex_ticket_enabled,
   codex_turn_tickets: updatedAccount.codex_turn_tickets ?? oldAccount.codex_turn_tickets,
-  current_concurrency: updatedAccount.current_concurrency ?? oldAccount.current_concurrency,
+  current_concurrency: updatedAccount.current_concurrency === undefined ? oldAccount.current_concurrency : updatedAccount.current_concurrency,
   current_window_cost: updatedAccount.current_window_cost ?? oldAccount.current_window_cost,
   active_sessions: updatedAccount.active_sessions ?? oldAccount.active_sessions
 })
@@ -3095,21 +3163,6 @@ const handleToggleCodexTicket = async (a: AccountListItem) => {
     togglingCodexTicket.value = null
   }
 }
-const handleUpdateCPS = async (account: AccountListItem, patch: OpenAICPSPatch) => {
-  if (!supportsOpenAICPS(account) || updatingCPS.value.has(account.id)) return
-  updatingCPS.value.add(account.id)
-  try {
-    const result = await adminAPI.accounts.bulkUpdate([account.id], { extra: patch })
-    if (result.failed > 0 || result.success !== 1) throw new Error(result.results.find(item => !item.success)?.error || t('admin.accounts.openai.cpsSaveFailed'))
-    const current = accounts.value.find(item => item.id === account.id)
-    if (current) patchAccountInList({ ...current, extra: { ...current.extra, ...patch } })
-    enterAutoRefreshSilentWindow()
-  } catch (error) {
-    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.openai.cpsSaveFailed')))
-  } finally {
-    updatingCPS.value.delete(account.id)
-  }
-}
 const handleShowTempUnsched = (a: Account) => { tempUnschedAcc.value = a; showTempUnsched.value = true }
 const handleTempUnschedReset = async (updated: Account) => {
   showTempUnsched.value = false
@@ -3154,6 +3207,10 @@ const handleViewportResize = () => {
   if (showAccountToolsDropdown.value) updateAccountToolsDropdownPosition()
 }
 
+const handleStatsVisibilityChange = () => {
+  if (!document.hidden) refreshVisibleStats()
+}
+
 // 点击外部关闭顶部下拉菜单
 const handleClickOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement
@@ -3194,6 +3251,7 @@ onMounted(async () => {
   window.addEventListener('scroll', handleScroll, true)
   window.addEventListener('resize', handleViewportResize)
   document.addEventListener('click', handleClickOutside)
+  document.addEventListener('visibilitychange', handleStatsVisibilityChange)
 
   if (autoRefreshEnabled.value) {
     autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
@@ -3204,6 +3262,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  accountViewDisposed = true
+  todayStatsAbort?.abort()
+  todayStatsReqSeq.value++
+  accountListContextVersion++
+  cancelAutoRefreshRequest()
   clearTimeout(timerListRefresh)
   bulkMetadataRequest++
   upstreamBillingRateAbortController?.abort()
@@ -3215,6 +3278,7 @@ onUnmounted(() => {
   window.removeEventListener('scroll', handleScroll, true)
   window.removeEventListener('resize', handleViewportResize)
   document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('visibilitychange', handleStatsVisibilityChange)
   if (desktopViewportMediaQuery && desktopViewportListener) {
     if (typeof desktopViewportMediaQuery.removeEventListener === 'function') {
       desktopViewportMediaQuery.removeEventListener('change', desktopViewportListener)

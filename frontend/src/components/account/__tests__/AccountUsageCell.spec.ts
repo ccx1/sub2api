@@ -115,6 +115,22 @@ const cnUsageCellStubs = {
 }
 
 describe('AccountUsageCell', () => {
+  it('shows small nonzero Antigravity utilization and local usage even when upstream fails', async () => {
+    getUsage.mockResolvedValue({ antigravity_quota: { 'claude-sonnet-4-5': { utilization: 0.021136, reset_time: '2026-11-30T01:00:00Z' } } })
+    const wrapper = mount(AccountUsageCell, { props: { account: makeAccount({ id: 6401 }),
+      todayStats: { requests: 56, tokens: 5715898, cost: 2.6253228, user_cost: 0.003426 } },
+      global: { stubs: { AccountQuotaInfo: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('0.02%')
+    expect(wrapper.text()).toContain('56 req')
+    expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.63')
+    expect(wrapper.find('[title="usage.userBilled"]').text()).toContain('U $0.00')
+    getUsage.mockRejectedValue(new Error('upstream unavailable'))
+    await wrapper.setProps({ account: makeAccount({ id: 6402 }) })
+    await flushPromises()
+    expect(wrapper.text()).toContain('56 req')
+    wrapper.unmount()
+  })
   it('keeps Gemini daily usage visible during a batch refetch', async () => {
     const usage = { five_hour: null, seven_day: null, seven_day_sonnet: null, gemini_pro_daily: { utilization: 60, resets_at: '2026-11-19T00:00:00Z', remaining_seconds: 0 } } as AccountUsageInfo
     const wrapper = mount(AccountUsageCell, { props: {
@@ -202,6 +218,61 @@ describe('AccountUsageCell', () => {
     await wrapper.setProps({ account: { ...next, updated_at: 'unrelated', current_concurrency: 3 } })
     await flushPromises()
     expect(getUsage).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('refetches Gemini usage when the account quota tier changes', async () => {
+    const account = makeAccount({ id: 98210, platform: 'gemini', type: 'oauth', credentials: { oauth_type: 'google_one', tier_id: 'google_ai_pro' } })
+    getUsage.mockResolvedValue({ gemini_shared_daily: { utilization: 31 } })
+    const wrapper = mount(AccountUsageCell, { props: { account } })
+    await flushPromises()
+    expect(getUsage).toHaveBeenCalledTimes(1)
+    expect(getUsage).toHaveBeenLastCalledWith(account.id)
+    await wrapper.setProps({ account: { ...account, credentials: { ...account.credentials, tier_id: 'google_ai_ultra' } } })
+    await flushPromises()
+    expect(getUsage).toHaveBeenCalledTimes(2)
+    expect(getUsage).toHaveBeenLastCalledWith(account.id)
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('sends one usage request when a relay Gemini base_url becomes the official one (batch %s)', async (batch) => {
+    const requestBatchedUsage = vi.fn()
+    const relayAccount = (baseUrl: string) => makeAccount({
+      id: 98220,
+      platform: 'gemini',
+      type: 'apikey',
+      credentials: { base_url: baseUrl, tier_id: 'aistudio_free' }
+    })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: relayAccount('https://relay.example'), ...(batch ? { requestBatchedUsage } : {}) }
+    })
+    const calls = () => (batch ? requestBatchedUsage.mock.calls.length : getUsage.mock.calls.length)
+    await flushPromises()
+    const before = calls()
+    await wrapper.setProps({ account: relayAccount('https://generativelanguage.googleapis.com') })
+    await flushPromises()
+    expect(calls() - before).toBe(1)
+    if (!batch) expect(getUsage).toHaveBeenLastCalledWith(98220)
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('sends no usage request when one relay Gemini base_url becomes another (batch %s)', async (batch) => {
+    const requestBatchedUsage = vi.fn()
+    const relayAccount = (baseUrl: string) => makeAccount({
+      id: 98230,
+      platform: 'gemini',
+      type: 'apikey',
+      credentials: { base_url: baseUrl, tier_id: 'aistudio_free' }
+    })
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: relayAccount('https://relay.example'), ...(batch ? { requestBatchedUsage } : {}) }
+    })
+    const calls = () => (batch ? requestBatchedUsage.mock.calls.length : getUsage.mock.calls.length)
+    await flushPromises()
+    const before = calls()
+    await wrapper.setProps({ account: relayAccount('https://relay2.example') })
+    await flushPromises()
+    expect(calls()).toBe(before)
     wrapper.unmount()
   })
 
@@ -809,6 +880,21 @@ describe('AccountUsageCell', () => {
 
 
   describe('OpenAI quota freshness', () => {
+    it.each(['oauth', 'setup-token'])('displays CPS %s quota without inventing a reset time', async type => {
+      getUsage.mockResolvedValue({ source: 'cps', updated_at: null, five_hour: { utilization: 0, resets_at: null, remaining_seconds: 0 }, seven_day: { utilization: 60, resets_at: null, remaining_seconds: 0 }, seven_day_sonnet: null })
+      const wrapper = mount(AccountUsageCell, {
+        props: { account: makeAccount({ id: type === 'oauth' ? 9811 : 9812, platform: 'openai', type: type as 'oauth' | 'setup-token', extra: { execution_mode: 'vm2api', vm2api_provider: 'cps', vm2api_connection_id: 'cps' } }) },
+        global: { stubs: { OpenAIQuotaResetCell: { template: '<div><slot name="pre-actions" /></div>' } } }
+      })
+      await flushPromises()
+      expect(getUsage).toHaveBeenCalled()
+      expect(wrapper.text()).toContain('0%')
+      expect(wrapper.text()).toContain('60%')
+      expect(wrapper.text()).not.toContain('usage.resetNow')
+      await wrapper.get('button').trigger('click'); await flushPromises()
+      expect(getUsage).toHaveBeenLastCalledWith(type === 'oauth' ? 9811 : 9812, 'active', true)
+      wrapper.unmount()
+    })
     const observedAt = '2026-11-11T03:33:55Z'
     const snapshot = (): AccountUsageInfo => ({
       source: 'passive',

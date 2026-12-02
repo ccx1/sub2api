@@ -160,9 +160,10 @@ func TestSharedImportDefaultsConfigIsAllowlistedAndHonorsMasterSwitch(t *testing
 		}
 		var defaults map[string]any
 		require.NoError(t, json.Unmarshal(response.Data["import_defaults"], &defaults))
-		require.Len(t, defaults, 7)
-		require.Equal(t,"local",defaults["execution_mode"])
-		require.NotContains(t,defaults,"vm2api_connection_id")
+		require.Len(t, defaults, 8)
+		require.Equal(t, "local", defaults["execution_mode"])
+		require.Equal(t, "vm2api", defaults["vm2api_provider"])
+		require.NotContains(t, defaults, "vm2api_connection_id")
 		require.Equal(t, false, defaults["protection_enabled"])
 		require.Equal(t, false, defaults["codex_ticket_enabled"])
 		require.Equal(t, true, defaults["excel_bps_enabled"])

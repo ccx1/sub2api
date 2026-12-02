@@ -33,6 +33,7 @@ export interface SharedPoolOverview extends SharedPoolCapacity {
   updated_at: string; tiers: SharedPoolTier[]
 }
 export interface SharedAccount {
+  image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
 	openai_image_size_tiers?: string[]
@@ -75,6 +76,7 @@ export interface SharedExclusiveState {
 }
 export interface ExclusiveUserGroup { id: number; name: string; platform: SharedPlatform; exclusive_owner_user_id: number }
 export interface SharedAccountInput {
+  image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
 	openai_image_size_tiers?: string[]
@@ -96,8 +98,9 @@ export interface SharedAccountInput {
 export interface SharedAccountAllocationInput {
   group_ids?: number[]; admin_disabled?: boolean; enabled?: boolean; subscription_tier?: string; priority?: number
 }
-export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'openai_rpm_limit' | 'web_search_emulation' | 'openai_image_size_tiers' | 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
+export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'image_input_models' | 'openai_rpm_limit' | 'web_search_emulation' | 'openai_image_size_tiers' | 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
 export interface SharedAccountImportDefaults {
+  image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
 	openai_image_size_tiers?: string[]
@@ -115,6 +118,7 @@ export interface SharedConfig extends SharedSettlementPolicy {
   import_defaults?: SharedAccountImportDefaults
 }
 export interface SharedImportDefaults {
+  image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
 	openai_image_size_tiers?: string[]

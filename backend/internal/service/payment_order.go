@@ -216,6 +216,7 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 		return nil, err
 	}
 	providerSnapshot := buildPaymentOrderProviderSnapshot(sel, req)
+	providerSnapshot = addLotteryQualificationSnapshot(providerSnapshot, sel, req, limitAmount)
 	selectedInstanceID := ""
 	selectedProviderKey := ""
 	if sel != nil {

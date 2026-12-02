@@ -18,7 +18,7 @@ export default {
   "yes": "是",
   "no": "否",
   "legacyFirst": "原首字（转发口径）",
-  "legacyTotal": "原总耗时（转发口径）",
+  "legacyTotal": "服务端总耗时",
   "requestTotal": "完整请求耗时",
   "inbound": "客户端 → Sub2API",
   "internal": "Sub2API 内部",

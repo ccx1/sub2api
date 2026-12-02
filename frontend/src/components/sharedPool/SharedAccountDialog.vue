@@ -81,6 +81,7 @@
         </div>
         <label v-if="form.platform === 'openai'" class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="shared-request-timezone" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
         <OpenAIImageSizeTiersField v-if="form.platform === 'openai'" v-model="imageSizeTiers" :disabled="saving" test-id-prefix="shared-image-size-tier" />
+        <ModelCapabilitiesFields v-if="form.platform === 'openai'" v-model="modelCapabilities" :allow-reasoning="false" :disabled="saving" />
         <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="saving" @update:model-value="openAIRPMTouched = true" />
         <AccountGatewayOptionsFields v-if="form.type === 'apikey' && (form.platform === 'openai' || form.platform === 'anthropic')" v-model="gatewayOptions" :allow-cache="false" :disabled="saving" />
         <SharedCredentialsForm v-if="!account" :platform="form.platform" :type="form.type" :proxy-url="form.proxy_url" :editing="false" :disabled="saving" @change="credentials = $event" @valid="credentialsValid = $event" @busy="authorizing = $event" />
@@ -116,6 +117,8 @@ import DailyCooldownSettings from '@/components/account/DailyCooldownSettings.vu
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import ModelCapabilitiesFields from '@/components/account/ModelCapabilitiesFields.vue'
+import { readModelCapabilities, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
 import { validOpenAIRPM } from '@/utils/openaiRPM'
 import AccountGatewayOptionsFields from '@/components/account/AccountGatewayOptionsFields.vue'
@@ -147,6 +150,9 @@ const platformColors: Record<SharedPlatform, string> = {
   gemini: 'text-blue-600 dark:text-blue-400', antigravity: 'text-purple-600 dark:text-purple-400'
 }
 const importDefaults = resolveSharedAccountImportDefaults(props.account ? undefined : props.config.import_defaults)
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: props.account?.image_input_models ?? importDefaults.image_input_models }))
+const imageInput = () => form.platform === 'openai' && modelCapabilities.value.image_input_models !== undefined
+  ? { image_input_models: [...modelCapabilities.value.image_input_models] } : {}
 const initialRPMLimit = props.account?.openai_rpm_limit ?? importDefaults.openai_rpm_limit ?? null
 const openAIRPMLimit = ref<number | null>(initialRPMLimit)
 const openAIRPMTouched = ref(false)
@@ -220,7 +226,7 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput() })
+  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput() })
 }
 function importInput<T extends SharedImportDefaults>(input: T): T {
   const result = applyExecutionSelection(input, execution.value, true)
@@ -250,6 +256,7 @@ async function save() {
       const input: SharedAccountUpdateInput = {
         ...(openAIRPMLimit.value !== initialRPMLimit ? { openai_rpm_limit: openAIRPMLimit.value ?? 0 } : {}),
         ...gatewayInput(),
+        ...imageInput(),
         ...(JSON.stringify(imageSizeTiers.value) !== JSON.stringify(initialImageSizeTiers) ? imageSizeInput() : {}),
         name: form.name.trim(), platform: props.account.platform, type: props.account.type,
         enabled: props.account.enabled, protection_enabled: props.account.protection_enabled,
@@ -259,7 +266,7 @@ async function save() {
       }
       await sharedPoolAPI.update(props.account.id, input)
     } else {
-      await sharedPoolAPI.create(importInput({ ...form, ...sharingInput(), ...cooldownInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
+      await sharedPoolAPI.create(importInput({ ...form, ...sharingInput(), ...cooldownInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
         ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...timezoneInput() }))
     }
     emit('saved')

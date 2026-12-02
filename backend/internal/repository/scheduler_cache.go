@@ -1665,7 +1665,6 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 		"openai_capabilities", "model_mapping", "compact_model_mapping", "api_key", "project_id", "oauth_type", "plan_type",
 		// Gemini 候选阶段依据上游地址区分官方与第三方，不能因投影缺失误套模拟配额。
 		"base_url",
-		// CPS 候选资格也要排除 PAT/Agent Identity，不能等完整账号加载后才发现。
 		"auth_mode", "openai_auth_mode",
 		"account_scheduling_threshold", "billing_currency", "price_country",
 		// 100% 配额在完整账号加载前即可停调；身份比对字段必须同时保留，
@@ -1691,7 +1690,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 	}
 	keys := []string{
 		service.AccountExecutionModeExtraKey, service.VM2APIConnectionIDExtraKey,
-		"vm2api_state", "vm2api_vm_id", "vm2api_identity_digest",
+		"vm2api_state", "vm2api_vm_id", "vm2api_identity_digest", "vm2api_provider",
 		service.SharedPoolOwnerKey,
 		service.ExclusiveModeKey,
 		service.ExclusiveActiveKey,
@@ -1768,10 +1767,6 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// 走网关报 no available accounts"。
 		"openai_passthrough",
 		"openai_oauth_passthrough",
-		service.OpenAICPSEnabledExtraKey,
-		service.OpenAICPSTicketEnabledExtraKey,
-		service.OpenAICPSProfileExtraKey,
-		service.OpenAICPSTLSStrategyExtraKey,
 		"openai_excel_bps",
 		"openai_excel_bps_auto_disable_on_403",
 		service.ExcelBPSAutoMoveOn403Key,

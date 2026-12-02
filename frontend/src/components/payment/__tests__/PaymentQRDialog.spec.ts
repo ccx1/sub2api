@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PaymentQRDialog from '../PaymentQRDialog.vue'
+import { setCreditDisplaySettings } from '@/utils/creditDisplay'
 
 const pollOrderStatus = vi.hoisted(() => vi.fn())
 const cancelOrder = vi.hoisted(() => vi.fn())
@@ -71,9 +72,17 @@ describe('PaymentQRDialog currency display', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    setCreditDisplaySettings()
   })
 
-  it('uses order currency for pay_amount and USD for credited amount', async () => {
+  it.each([
+    ['usd', 'subscription', '$100.00'],
+    ['diamond', 'subscription', '$100.00'],
+    ['diamond', 'balance', '💎100.00'],
+    ['custom', 'balance', '100.00 宝石'],
+  ] as const)('keeps CNY payment separate from %s %s quotation', async (mode, orderType, expected) => {
+    setCreditDisplaySettings({ mode, name: '宝石', symbol: '宝石', position: 'suffix' })
+    pollOrderStatus.mockResolvedValue({ ...paidOrder, order_type: orderType })
     const wrapper = mount(PaymentQRDialog, {
       props: {
         show: false,
@@ -99,7 +108,7 @@ describe('PaymentQRDialog currency display', () => {
     await flushPromises()
 
     expect(pollOrderStatus).toHaveBeenCalledWith(42)
-    expect(wrapper.text()).toContain('$100.00')
+    expect(wrapper.text()).toContain(expected)
     expect(wrapper.text()).toContain('¥108.00')
   })
 })

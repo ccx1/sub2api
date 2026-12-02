@@ -45,19 +45,20 @@ func (h *SettingHandler) UpdateCodexRequestStrategyPolicy(c *gin.Context) {
 	}
 	middleware.SetAuditAction(c, "codex.request_strategy.settings.update")
 	middleware.SetAuditExtra(c, map[string]any{
-		"enabled":                        updated.Enabled,
-		"strategy":                       updated.Strategy,
-		"scope":                          updated.Scope,
-		"failure_mode":                   updated.FailureMode,
-		"cookie_mode":                    updated.CookieMode,
-		"route_affinity_mode":            updated.RouteAffinityMode,
-		"route_prewarm_connections":      updated.RoutePrewarmConnections,
-		"route_failure_cooldown_seconds": updated.RouteFailureCooldownSeconds,
-		"region_mode":                    updated.RegionMode,
-		"time_context_mode":              updated.TimeContextMode,
-		"path_context_mode":              updated.PathContextMode,
-		"path_placeholder":               updated.PathPlaceholder,
-		"compliance_mode":                updated.ComplianceMode,
+		"enabled":                             updated.Enabled,
+		"strategy":                            updated.Strategy,
+		"scope":                               updated.Scope,
+		"failure_mode":                        updated.FailureMode,
+		"session_turn_limit_recovery_enabled": updated.SessionTurnLimitRecoveryEnabled,
+		"cookie_mode":                         updated.CookieMode,
+		"route_affinity_mode":                 updated.RouteAffinityMode,
+		"route_prewarm_connections":           updated.RoutePrewarmConnections,
+		"route_failure_cooldown_seconds":      updated.RouteFailureCooldownSeconds,
+		"region_mode":                         updated.RegionMode,
+		"time_context_mode":                   updated.TimeContextMode,
+		"path_context_mode":                   updated.PathContextMode,
+		"path_placeholder":                    updated.PathPlaceholder,
+		"compliance_mode":                     updated.ComplianceMode,
 	})
 	response.Success(c, updated)
 }

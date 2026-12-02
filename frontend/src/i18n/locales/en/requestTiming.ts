@@ -18,7 +18,7 @@ export default {
   "yes": "Yes",
   "no": "No",
   "legacyFirst": "Original TTFT (forwarding scope)",
-  "legacyTotal": "Original duration (forwarding scope)",
+  "legacyTotal": "Server total",
   "requestTotal": "Full request duration",
   "inbound": "Client → Sub2API",
   "internal": "Inside Sub2API",

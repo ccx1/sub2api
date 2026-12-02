@@ -44,6 +44,15 @@ const countText = (wrapper: ReturnType<typeof render>) => buttons(wrapper)[0].te
 beforeEach(() => { vi.clearAllMocks(); finishQuotaReset(1); finishQuotaReset(2) })
 
 describe('OpenAIQuotaResetCell 共享账号接入', () => {
+  it('keeps CPS Setup Token quota errors explicit without falling back to another API', async () => {
+    const queryQuota = vi.fn().mockRejectedValue(new Error('CPS 托管暂不支持此额度操作'))
+    const wrapper = render({ account: { ...account(), type: 'setup-token', extra: { execution_mode: 'vm2api', vm2api_provider: 'cps' } }, queryQuota })
+    await buttons(wrapper)[0].trigger('click'); await flushPromises()
+    expect(queryQuota).toHaveBeenCalledWith(1)
+    expect(refreshOpenAIQuota).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('CPS 托管暂不支持此额度操作')
+    wrapper.unmount()
+  })
   it('使用注入的查询接口并在请求期间上报忙碌状态', async () => {
     const pending = deferred<OpenAIQuotaRefreshResult>()
     const queryQuota = vi.fn(() => pending.promise)

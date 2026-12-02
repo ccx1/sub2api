@@ -13,6 +13,7 @@ import (
 
 // ProvideAdminHandlers creates the AdminHandlers struct
 func ProvideAdminHandlers(
+	lotteryHandler *admin.LotteryHandler,
 	openaiOAuthReauthService *service.OpenAIOAuthReauthService,
 	openaiOAuthReauthHandler *admin.OpenAIOAuthReauthHandler,
 	accountTokenGuardV2Handler *admin.AccountTokenGuardV2Handler,
@@ -79,6 +80,7 @@ func ProvideAdminHandlers(
 	settingHandler.SetCodexIPStatusReader(codexIPStatusReader)
 	accountHandler.SetClaudeResetCreditService(claudeResetCredits)
 	return &AdminHandlers{
+		Lottery:                lotteryHandler,
 		OpenAIOAuthReauth:      openaiOAuthReauthHandler,
 		AccountTokenGuardV2:    accountTokenGuardV2Handler,
 		RequestCapture:         requestCaptureHandler,
@@ -223,6 +225,7 @@ func ProvideAdminSettingHandler(settingService *service.SettingService, emailSer
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	lotteryHandler *LotteryHandler,
 	sharedPoolHandler *SharedPoolHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
@@ -254,6 +257,7 @@ func ProvideHandlers(
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
 	return &Handlers{
+		Lottery:          lotteryHandler,
 		SharedPool:       sharedPoolHandler,
 		Auth:             authHandler,
 		User:             userHandler,
@@ -285,6 +289,8 @@ func ProvideHandlers(
 
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
+	NewLotteryHandler,
+	admin.NewLotteryHandler,
 	ProvideSharedPoolHandler,
 	NewSharedPoolOAuthHandler,
 	// Top-level handlers

@@ -23,7 +23,7 @@ type vm2apiOpenAIForwardInput struct {
 
 func (s *OpenAIGatewayService) forwardVM2APIResponses(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
 	if isOpenAIResponsesCompactPath(c) {
-		writeResponsesError(c, http.StatusBadRequest, "unsupported_operation", "VM 托管账号暂不支持 compact")
+		writeResponsesError(c, http.StatusBadRequest, "unsupported_operation", "外部托管账号暂不支持 compact")
 		return nil, ErrVM2APIDirectExecution
 	}
 	original := gjson.GetBytes(body, "model").String()
@@ -34,7 +34,7 @@ func (s *OpenAIGatewayService) forwardVM2APIResponses(ctx context.Context, c *gi
 		return nil, err
 	}
 	if payload == nil {
-		return nil, fmt.Errorf("VM 请求必须是 JSON 对象")
+		return nil, fmt.Errorf("外部托管请求必须是 JSON 对象")
 	}
 	payload["model"] = upstream
 	wire, err := json.Marshal(payload)
@@ -146,7 +146,7 @@ func (s *OpenAIGatewayService) forwardVM2APIOpenAI(ctx context.Context, c *gin.C
 			return nil, ctx.Err()
 		}
 		s.coolDownVM2APIUnreachable(ctx, account, err)
-		return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: []byte(`{"error":{"type":"upstream_error","message":"VM 托管服务不可用"}}`)}
+		return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: []byte(`{"error":{"type":"upstream_error","message":"外部托管服务不可用"}}`)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

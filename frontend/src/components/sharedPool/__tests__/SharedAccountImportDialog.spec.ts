@@ -28,6 +28,16 @@ async function choose(wrapper: ReturnType<typeof render>, files: File[]) {
 }
 
 describe('shared account import', () => {
+  it('passes optional image declarations as defaults and preserves an explicit empty list', async () => {
+    const wrapper = render({ concurrency: 1, enabled: true, protection_enabled: true, image_input_models: ['vision-model'] })
+    expect((wrapper.get('[data-testid="model-image-models"]').element as HTMLTextAreaElement).value).toBe('vision-model')
+    await wrapper.get('textarea').setValue('{"accounts":[]}')
+    await wrapper.get('[data-testid="model-image-models"]').setValue('')
+    expect(wrapper.find('[data-testid="model-reasoning-content"]').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(importAccounts.mock.lastCall?.[0].defaults.image_input_models).toEqual([])
+    wrapper.unmount()
+  })
   it('passes an explicit OpenAI RPM default and preserves zero', async () => {
     const wrapper = render()
     await wrapper.get('textarea').setValue('{}')

@@ -1,4 +1,6 @@
 import vm2api from './vm2api'
+import lottery from './lottery'
+import { defaultCreditDisplayMessages } from '@/utils/creditDisplay'
 import usageApi from './usageApi'
 import ranxiManagement from './ranxiManagement'
 import moderationAccounts from './moderationAccounts'
@@ -34,6 +36,8 @@ import accountProxyGroups from './accountProxyGroups'
 import requestTiming from './requestTiming'
 
 export default {
+  creditDisplay: defaultCreditDisplayMessages('en'),
+  lottery,
   usageApi,
   ranxiManagement,
   moderationAccounts,

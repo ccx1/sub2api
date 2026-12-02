@@ -17,17 +17,26 @@ func (s *VM2APIService) ValidateAccount(ctx context.Context, a *Account) error {
 		return nil
 	}
 	if s == nil || s.repo == nil {
-		return errors.New("VM 托管服务尚未配置")
+		return errors.New("外部托管服务尚未配置")
 	}
 	c, err := s.repo.GetConnection(ctx, a.GetExtraString(VM2APIConnectionIDExtraKey))
 	if err != nil {
 		return err
 	}
 	if c == nil || !c.Enabled {
-		return errors.New("VM 托管连接不存在或已停用")
+		return errors.New("外部托管连接不存在或已停用")
+	}
+	switch c.HostingProvider() {
+	case ExternalHostingProviderCPS:
+		if a.Platform != PlatformOpenAI {
+			return infraerrors.BadRequest("CPS_HOSTING_ACCOUNT_INELIGIBLE", "CPS 托管仅支持 OpenAI OAuth / Setup Token 账号")
+		}
+	case ExternalHostingProviderVM2API:
+	default:
+		return infraerrors.BadRequest("INVALID_HOSTING_PROVIDER", "外部托管连接类型无效")
 	}
 	if a.ProxyID != nil || a.IsRandomProxy() {
-		return infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "VM 出口由托管连接配置，请先清除账号本地代理策略")
+		return infraerrors.BadRequest("VM2API_LOCAL_PROXY_UNSUPPORTED", "出口由外部托管服务配置，请先清除账号本地代理策略")
 	}
 	return nil
 }
@@ -51,7 +60,7 @@ func preserveVM2APIManagedExtra(incoming, current map[string]any) map[string]any
 	if out == nil {
 		out = map[string]any{}
 	}
-	for _, key := range []string{VM2APIStateExtraKey, "vm2api_vm_id", "vm2api_identity_digest"} {
+	for _, key := range []string{VM2APIStateExtraKey, "vm2api_vm_id", "vm2api_identity_digest", "vm2api_provider"} {
 		delete(out, key)
 		if value, ok := current[key]; ok {
 			out[key] = value
@@ -85,13 +94,13 @@ func validateVM2APIExecutionChangeWithPolicy(ctx context.Context, runtime *VM2AP
 	}
 	if current != nil && current.IsVM2APIExecution() && next.IsVM2APIExecution() &&
 		current.GetExtraString(VM2APIConnectionIDExtraKey) != next.GetExtraString(VM2APIConnectionIDExtraKey) && !vm2apiSecretCredentials(next) {
-		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "更换 VM 连接必须重新授权，现有 VM 凭证不能迁移")
+		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "更换外部托管连接必须重新授权，现有托管凭证不能直接迁移")
 	}
 	if current == nil || !current.IsVM2APIExecution() || next.IsVM2APIExecution() {
 		return nil
 	}
 	if requireLocalCredentials && !vm2apiHasLocalExecutionCredentials(next) {
-		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "退出 VM 模式需要同时提交新的本地授权凭证")
+		return infraerrors.BadRequest("VM2API_REAUTH_REQUIRED", "退出外部托管需要同时提交新的本地授权凭证")
 	}
 	return nil
 }
