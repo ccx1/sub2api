@@ -39,6 +39,15 @@ const mountModal = () => mount(BulkEditKeysModal, {
 })
 
 describe('BulkEditKeysModal', () => {
+  it('explains a primary-only change and never sends an additional-group replacement', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('[data-test="enable-group"]').setValue(true)
+    await wrapper.get('[data-test="group-input"]').setValue('7')
+    expect(wrapper.get('[data-test="primary-group-only-hint"]').text()).toContain('keys.primaryGroupEditHint')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenCalledWith([1, 2], { group_id: 7 })
+  })
   it('labels private owner groups as zero balance charge without removing ordinary groups', async () => {
     const wrapper = mountModal()
     await wrapper.setProps({ groups: [{ id: 7, name: 'Platform group', is_exclusive: true }, { id: 9, name: 'internal-private', platform: 'openai', exclusive_owner_user_id: 1 }] as Group[] })

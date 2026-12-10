@@ -61,6 +61,15 @@ func (s *SharedPoolService) Create(ctx context.Context, userID int64, in SharedP
 		return nil, err
 	}
 	extra := map[string]any{SharedPoolOwnerKey: userID, SharedPoolEnabledKey: in.Enabled, SharedPoolAdminDisabledKey: false, SharedPoolDispatchConsentKey: in.DispatchConsent}
+	if in.UpstreamCostGuard != nil {
+		if err := ValidateUpstreamCostGuardConfig(*in.UpstreamCostGuard); err != nil {
+			return nil, err
+		}
+		extra[UpstreamCostGuardExtraKey] = *in.UpstreamCostGuard
+	}
+	if err := applySharedCreateGatewayOptions(in, credentials, extra); err != nil {
+		return nil, err
+	}
 	if in.WebSearchEmulation != nil {
 		extra[featureKeyWebSearchEmulation] = *in.WebSearchEmulation
 	}
@@ -187,11 +196,18 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 		return nil, infraerrors.BadRequest("SHARED_SWITCH_SEPARATE", "请在账号卡片上单独操作共享和保护开关，刷新后重试")
 	}
 	input := SharedPoolAccountUpdate{Name: strings.TrimSpace(in.Name), Concurrency: in.Concurrency,
-		OpenAIRPMLimit:       in.OpenAIRPMLimit,
-		WebSearchEmulation:   in.WebSearchEmulation,
-		OpenAIImageSizeTiers: in.OpenAIImageSizeTiers,
-		ImageInputModels:     in.ImageInputModels,
-		ProxyChanged:         in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
+		CodexRequestCompression:   in.CodexRequestCompression,
+		UpstreamCostGuardRevision: in.UpstreamCostGuardRevision,
+		UpstreamCostGuard:         in.UpstreamCostGuard,
+		OpenAIChatSessionID:       in.OpenAIChatSessionID,
+		OpenAIRPMLimit:            in.OpenAIRPMLimit,
+		WebSearchEmulation:        in.WebSearchEmulation,
+		OpenAIImageSizeTiers:      in.OpenAIImageSizeTiers,
+		ImageInputModels:          in.ImageInputModels,
+		ProxyChanged:              in.ProxyURL != nil, DailyCooldown: dailyCooldown, OpenAIRequestTimezone: in.OpenAIRequestTimezone}
+	if input.AccountSchedulingThreshold, err = sharedInputSchedulingThreshold(in); err != nil {
+		return nil, err
+	}
 	targetVM := a.IsVM2APIExecution()
 	if in.ExecutionMode != nil {
 		targetVM = *in.ExecutionMode == AccountExecutionModeVM2API
@@ -319,6 +335,11 @@ func (s *SharedPoolService) Update(ctx context.Context, userID, id int64, in Sha
 	}
 	if err := ValidateAccountExecutionPolicy(&updated); err != nil {
 		return nil, err
+	}
+	if input.UpstreamCostGuard != nil {
+		if err := ValidateUpstreamCostGuardConfig(*input.UpstreamCostGuard); err != nil {
+			return nil, err
+		}
 	}
 	if input.OpenAIRPMLimit != nil {
 		updated.Extra["base_rpm"] = *input.OpenAIRPMLimit
@@ -467,6 +488,17 @@ func (s *SharedPoolService) Remove(ctx context.Context, userID, id int64) error 
 }
 
 func validateSharedAccountInput(in SharedPoolAccountInput, cfg *SharedPoolSettings) error {
+	if in.CodexRequestCompression != nil && (in.Platform != PlatformOpenAI || in.Type != AccountTypeOAuth) {
+		return infraerrors.BadRequest("INVALID_CODEX_REQUEST_COMPRESSION", "Codex 请求压缩仅适用于 OpenAI OAuth 共享账号")
+	}
+	if _, err := sharedInputSchedulingThreshold(in); err != nil {
+		return err
+	}
+	if in.OpenAIChatSessionID != nil {
+		if err := validateAccountGatewayPatch(&Account{Platform: in.Platform, Type: in.Type}, map[string]any{OpenAIChatSessionIDExtraKey: *in.OpenAIChatSessionID}, nil); err != nil {
+			return err
+		}
+	}
 	if in.ImageInputModels != nil {
 		if err := validateAccountModelCapabilities(&Account{Platform: in.Platform, Type: in.Type}, map[string]any{imageInputModelsExtraKey: *in.ImageInputModels}); err != nil {
 			return err

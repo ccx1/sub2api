@@ -123,6 +123,7 @@ func openAIImagesSSEErrorStatus(errType, code string) int {
 	case strings.Contains(errType, "invalid_request"),
 		errType == "image_generation_user_error",
 		code == "moderation_blocked",
+		code == "contentfilter", strings.Contains(code, "content_filter"),
 		strings.Contains(code, "content_policy"),
 		strings.Contains(code, "policy_violation"),
 		strings.Contains(code, "safety_violation"):
@@ -408,7 +409,7 @@ func buildOpenAIImagesResponsesRequest(parsed *OpenAIImagesRequest, toolModel st
 	req, _ = sjson.SetRawBytes(req, "input", input)
 
 	action := "generate"
-	if parsed.IsEdits() {
+	if parsed.IsEdits() || len(inputImages) > 0 {
 		action = "edit"
 	}
 	tool := []byte(`{"type":"image_generation","action":"","model":""}`)
@@ -637,7 +638,10 @@ func openAIImagesUpstreamErrorFromSSEPayload(payload []byte) *OpenAIImagesUpstre
 	}
 	switch gjson.GetBytes(payload, "type").String() {
 	case "error":
-		return openAIImagesUpstreamErrorFromGJSON(gjson.GetBytes(payload, "error"), "")
+		if nested := gjson.GetBytes(payload, "error"); nested.IsObject() {
+			return openAIImagesUpstreamErrorFromGJSON(nested, "")
+		}
+		return openAIImagesUpstreamErrorFromGJSON(gjson.ParseBytes(payload), "")
 	case "response.failed":
 		response := gjson.GetBytes(payload, "response")
 		return openAIImagesUpstreamErrorFromGJSON(response.Get("error"), response.Get("id").String())
@@ -647,6 +651,9 @@ func openAIImagesUpstreamErrorFromSSEPayload(payload []byte) *OpenAIImagesUpstre
 		// 且不触发 failover。这里把它显式建模为可重试的上游错误，使其能换账号重试。
 		return openAIImagesIncompleteUpstreamError(gjson.GetBytes(payload, "response"))
 	default:
+		if nested := gjson.GetBytes(payload, "error"); nested.IsObject() {
+			return openAIImagesUpstreamErrorFromGJSON(nested, "")
+		}
 		return nil
 	}
 }
@@ -1884,7 +1891,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	var responsesBody []byte
 	var targetURL string
 	if direct {
-		responsesBody, targetURL, err = buildOpenAIImagesOAuthPayload(parsed, upstreamModel)
+		responsesBody, targetURL, err = buildOpenAIImagesOAuthPayloadForContext(ctx, parsed, upstreamModel)
 	} else {
 		responsesBody, err = buildOpenAIImagesResponsesRequest(parsed, upstreamModel)
 		targetURL = chatgptCodexURL
@@ -1893,6 +1900,10 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		return nil, err
 	}
 	upstreamCtx = withOpenAIImagesSelfBuiltRequest(upstreamCtx)
+	targetURL, err = resolveOpenAIOAuthAddress(upstreamCtx, s.settingService, account, targetURL)
+	if err != nil {
+		return nil, err
+	}
 	upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, parsed.StickySessionSeed(), false)
 	if err != nil {
 		return nil, err
@@ -1902,6 +1913,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	if err != nil {
 		return nil, err
 	}
+	upstreamReq.Host = upstreamReq.URL.Host
 	upstreamReq.Header.Set("Content-Type", "application/json")
 	upstreamReq.Header.Set("Accept", "text/event-stream")
 	if direct {
@@ -1940,7 +1952,12 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		respBody := s.readUpstreamErrorBody(resp)
 		_ = resp.Body.Close()
 		respBody = s.redactAgentIdentitySensitiveBody(upstreamCtx, account, respBody)
-		if direct && !requiresCodexDirectImages(upstreamModel) && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
+		endpointUnavailable := resp.StatusCode == http.StatusMethodNotAllowed ||
+			(resp.StatusCode == http.StatusNotFound && !isOpenAICompatibleModelNotFoundBody(respBody))
+		if direct && parsed.IsEdits() && !isOpenAIImagesForceUnifiedGenerations(ctx) && endpointUnavailable {
+			return s.forwardOpenAIImagesOAuth(withOpenAIImagesForceUnifiedGenerations(ctx), c, account, parsed, channelMappedModel)
+		}
+		if direct && !requiresCodexDirectImages(upstreamModel) && endpointUnavailable {
 			return s.forwardOpenAIImagesOAuth(withOpenAIImagesForceResponses(ctx), c, account, parsed, channelMappedModel)
 		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {

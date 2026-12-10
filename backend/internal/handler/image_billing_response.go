@@ -137,14 +137,25 @@ func (w *imageBillingResponse) passthrough() {
 	w.ResponseWriter.Flush()
 }
 func (w *imageBillingResponse) errorResponse(code, message string) {
+	w.writeErrorResponse(http.StatusServiceUnavailable, "api_error", code, message)
+}
+
+// 无完成图片时无需等待结算，保留上游终态错误。
+func (w *imageBillingResponse) writeErrorResponse(status int, errType, code, message string) {
+	if status < http.StatusBadRequest {
+		status = http.StatusBadGateway
+	}
+	if errType == "" {
+		errType = "upstream_error"
+	}
 	w.flushed = true
-	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "api_error", "code": code, "message": message}})
+	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": errType, "code": code, "message": message}})
 	if w.sse || (w.stream && !w.bodyStarted) {
 		w.ResponseWriter.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w.ResponseWriter, "event: error\ndata: %s\n\n", payload)
 	} else {
 		w.ResponseWriter.Header().Set("Content-Type", "application/json")
-		w.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
+		w.ResponseWriter.WriteHeader(status)
 		_, _ = w.ResponseWriter.Write(payload)
 	}
 	w.ResponseWriter.Flush()

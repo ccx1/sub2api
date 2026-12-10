@@ -103,8 +103,21 @@ func sharedAccountView(a *Account, r SharedPoolAccountRecord, p, q int, admin bo
 		Enabled:          r.Enabled, AdminDisabled: r.AdminDisabled, Status: a.Status, ProxyMode: "custom", HasCustomProxy: a.ProxyID != nil,
 		ProtectionEnabled: a.AntiDegradationEnabled(), DailyCooldown: sharedDailyCooldownView(a.Extra), GroupIDs: []int64{}, Groups: []SharedPoolGroupView{},
 		PlatformRateBPS: p, ProxyRateBPS: q, LastUsedAt: a.LastUsedAt, CreatedAt: a.CreatedAt}
+	if c, err := costGuardConfigFromExtra(a.Extra); err == nil {
+		v.UpstreamCostGuard = &c
+	}
+	v.UpstreamCostGuardRevision = a.UpdatedAt
 	v.IdentityRequired, v.IdentitySource = r.IdentityRequired, r.IdentitySource
 	v.ImageInputModels = AccountDeclaredImageInputModels(a)
+	if value, configured := accountSchedulingThresholdOverride(a); configured && isAllowedSchedulingThresholdPlatform(a.Platform) {
+		v.AccountSchedulingThreshold = &value
+	}
+	if a.IsOpenAIApiKey() {
+		v.OpenAIChatSessionID = new(a.getExtraBool(OpenAIChatSessionIDExtraKey))
+	}
+	if a.Platform == PlatformOpenAI && a.Type == AccountTypeOAuth {
+		v.CodexRequestCompression = new(a.getExtraBool("codex_request_compression"))
+	}
 	if a.Type == AccountTypeAPIKey && (a.Platform == PlatformOpenAI || a.Platform == PlatformAnthropic) {
 		v.WebSearchEmulation = new(a.GetWebSearchEmulationMode())
 	}

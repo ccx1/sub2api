@@ -26,7 +26,7 @@ import (
 )
 
 func TestResolveMessagesDispatchModel_CNProvidersNoDispatchMapping(t *testing.T) {
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo} {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformMiMo, PlatformDoubao, PlatformHunyuan} {
 		g := &Group{Platform: platform}
 		require.Empty(t, g.ResolveMessagesDispatchModel("claude-sonnet-4-5"),
 			"CN 分组(%s)不得返回调度级映射模型（openai 默认值会发给 CN 上游）", platform)
@@ -65,6 +65,11 @@ func TestFilterCNProviderBillingModelCandidates(t *testing.T) {
 		[]string{"claude-sonnet-4-5", "muse-spark-1.3-contributor-free"})
 	require.Equal(t, []string{"muse-spark-1.3-contributor-free"}, openCodeFiltered,
 		"OpenCode 无显式定价时不得按 Claude 原价计费 claude-*")
+	for _, platform := range []string{PlatformMiMo, PlatformDoubao, PlatformHunyuan} {
+		account := &Account{Platform: platform, Type: AccountTypeAPIKey}
+		require.Equal(t, []string{"native-model"}, svc.filterCNProviderBillingModelCandidates(context.Background(), account, apiKey, []string{"claude-sonnet-4-5", "native-model"}))
+		require.Equal(t, []string{"claude-sonnet-4-5"}, dropUnpricedClaudeBillingCandidates([]string{"claude-sonnet-4-5"}, func(string) bool { return true }))
+	}
 }
 
 func TestCalculateOpenAIRecordUsageCost_EmptyCandidatesIsPricingUnavailable(t *testing.T) {

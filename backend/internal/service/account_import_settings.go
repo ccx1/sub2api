@@ -134,11 +134,20 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 		}
 	}
 	for key := range settings.Credentials {
+		if key == "pool_mode" || key == "pool_error_guard" || key == openAIVideoCreatePathCredential {
+			continue
+		}
+		if key == accountSchedulingThresholdCredentialKey {
+			continue
+		}
 		if key != "openai_capabilities" && key != "qwen_video_protocol" && key != GeminiExplicitCacheUpstreamCredentialKey && key != GeminiExplicitCacheUpstreamMaxTTLCredentialKey && key != qwenSessionCacheCredential && key != qwenStrictSessionCredential && key != credKeyHeaderOverrideEnabled && key != credKeyHeaderOverrides {
 			return invalidGatewayOptions()
 		}
 	}
 	if err := NormalizeHeaderOverrideCredentials(settings.Credentials); err != nil {
+		return err
+	}
+	if err := ValidatePoolErrorGuard(settings.Credentials); err != nil {
 		return err
 	}
 	if err := ValidateHeaderOverrideVariableUsage(AccountTypeAPIKey, settings.Credentials); err != nil {
@@ -198,7 +207,19 @@ func normalizeAccountImportSettings(settings *AccountImportSettings) error {
 }
 
 func validateAccountImportExtra(extra map[string]any) error {
+	if err := NormalizeUpstreamCostGuardExtra(extra); err != nil {
+		return err
+	}
 	allowed := make(map[string]bool)
+	allowed[UpstreamCostGuardExtraKey] = true
+	for _, key := range []string{"anthropic_passthrough", "anthropic_payload_passthrough"} {
+		allowed[key] = true
+		if value, exists := extra[key]; exists {
+			if _, ok := value.(bool); !ok {
+				return invalidGatewayOptions()
+			}
+		}
+	}
 	for _, key := range openAIPassthroughImportKeys {
 		allowed[key] = true
 		if value, exists := extra[key]; exists {
@@ -209,6 +230,8 @@ func validateAccountImportExtra(extra map[string]any) error {
 	}
 	clearDisabledOpenAIPassthroughFilter(extra)
 	allowed[featureKeyWebSearchEmulation] = true
+	allowed[OpenAIChatSessionIDExtraKey] = true
+	allowed["codex_request_compression"] = true
 	allowed[imageInputModelsExtraKey] = true
 	allowed[chatReasoningContentExtraKey] = true
 	allowed[AccountExtraOpenAIImageSizeTiers] = true
@@ -222,7 +245,7 @@ func validateAccountImportExtra(extra map[string]any) error {
 		return err
 	}
 	allowed[anthropicStripClaudeCodeIdentityExtraKey] = true
-	for _, key := range []string{"cache_ttl_billing_from_request", "domestic_route_auto_schedule"} {
+	for _, key := range []string{"cache_ttl_billing_from_request", "domestic_route_auto_schedule", grokSkipServerErrorPauseExtraKey} {
 		allowed[key] = true
 		if value, exists := extra[key]; exists {
 			if _, ok := value.(bool); !ok {

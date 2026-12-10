@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/schema/mixins"
 	dbuser "github.com/Wei-Shaw/sub2api/ent/user"
 	dbusersub "github.com/Wei-Shaw/sub2api/ent/usersubscription"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -157,6 +158,9 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 
 	if err := r.hydrateUsageLogAssociations(ctx, logs); err != nil {
 		return nil, nil, err
+	}
+	if err := r.hydrateImageFailureReasons(ctx, logs); err != nil {
+		logger.LegacyPrintf("repository.usage_log", "Image failure status unavailable: %v", err)
 	}
 	return logs, page, nil
 }

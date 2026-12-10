@@ -4,6 +4,7 @@ import PaymentView from '../PaymentView.vue'
 import { PAYMENT_RECOVERY_STORAGE_KEY } from '@/components/payment/paymentFlow'
 import { formatPaymentAmount } from '@/components/payment/currency'
 import AmountInput from '@/components/payment/AmountInput.vue'
+import RechargeCouponPicker from '@/components/payment/RechargeCouponPicker.vue'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
@@ -520,6 +521,54 @@ describe('PaymentView recharge rate preview', () => {
     await submit.trigger('click')
     await flushPromises()
     expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, order_type: 'balance', payment_type: 'wxpay' }))
+    wrapper.unmount()
+  })
+
+  it('blocks checkout until a coupon quote arrives and sends the coupon with the original recharge amount', async () => {
+    const wrapper = shallowMount(PaymentView, { global: { stubs: {
+      AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false,
+    } } })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    const picker = wrapper.getComponent(RechargeCouponPicker)
+    picker.vm.$emit('change', 7, null, true)
+    await flushPromises()
+    const submit = wrapper.findAll('button').find(button => button.text().includes('payment.createOrder'))!
+    expect(submit.element.disabled).toBe(true)
+    const quote = {
+      coupon_id: 7, instance_id: '19', name: 'Recharge', currency: 'CNY', original_amount: 100, pay_base: 90,
+      pay_amount: 91.8, credited: 107, bonus_amount: 7, discount_amount: 10, coupon_bonus: 7, fee_rate: 2,
+    }
+    picker.vm.$emit('change', 7, { ...quote, instance_id: '' }, false)
+    await flushPromises()
+    expect(submit.element.disabled).toBe(true)
+    picker.vm.$emit('change', 7, quote, false)
+    await flushPromises()
+    expect(submit.text()).toContain(formatPaymentAmount(91.8, 'CNY'))
+    expect(wrapper.get('[data-testid="recharge-credited-row"]').text()).toContain('107.00')
+    createOrder.mockRejectedValueOnce({ reason: 'COUPON_QUOTE_CHANGED' })
+    await submit.trigger('click')
+    await flushPromises()
+    expect(submit.element.disabled).toBe(true)
+    expect(picker.props('refreshKey')).toBe(1)
+    expect(createOrder).toHaveBeenCalledTimes(1)
+    picker.vm.$emit('change', 7, { ...quote, instance_id: '22', credited: 103 }, false)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="recharge-credited-row"]').text()).toContain('103.00')
+    expect(createOrder).toHaveBeenCalledTimes(1)
+    createOrder.mockRejectedValueOnce({ reason: 'WECHAT_H5_NOT_AUTHORIZED' })
+    await submit.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 100, order_type: 'balance', coupon_id: 7, coupon_instance_id: '19',
+      expected_coupon_pay_amount: 91.8, expected_coupon_credited: 107, expected_coupon_currency: 'CNY',
+    }))
+    expect(createOrder).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      coupon_id: 7, coupon_instance_id: '22', expected_coupon_credited: 103, expected_coupon_pay_amount: 91.8, expected_coupon_currency: 'CNY', is_mobile: true,
+    }))
+    expect(createOrder).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      coupon_id: 7, coupon_instance_id: '22', expected_coupon_credited: 103, expected_coupon_pay_amount: 91.8, expected_coupon_currency: 'CNY', is_mobile: false,
+    }))
     wrapper.unmount()
   })
 

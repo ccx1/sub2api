@@ -212,6 +212,12 @@ func normalizeSharedImportEntry(value any, defaults sharedImportDefaults, index 
 	if err := applySharedImportImageInputModels(&entry.input, defaults, object); err != nil {
 		entry.item.Message = "文件中的图像输入模型声明无效"
 	}
+	if err := applySharedImportSchedulingAndSession(&entry.input, defaults, object); err != nil {
+		entry.item.Message = err.Error()
+	}
+	if err := applySharedImportFileCodexRequestCompression(&entry.input, defaults, object); err != nil {
+		entry.item.Message = err.Error()
+	}
 	if objectValue {
 		extra, _ := object["extra"].(map[string]any)
 		if raw, configured := extra["web_search_emulation"]; configured && entry.input.Type == service.AccountTypeAPIKey && (entry.input.Platform == service.PlatformOpenAI || entry.input.Platform == service.PlatformAnthropic) {

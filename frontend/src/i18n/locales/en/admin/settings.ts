@@ -1,3 +1,4 @@
+import { collection } from '../bepusdt'
 export default {
     settings: {
       creditDisplay: {
@@ -196,11 +197,16 @@ export default {
           cyberSessionTranscriptFallback: 'Match conversation history when session ID is missing',
           cyberSessionTranscriptFallbackHint: 'Disabled by default. Applies only when identity is missing and strict identity is off. Exact history prefixes still match long conversations. Shared history templates may also match.',
         },
+        apiKeyMultiGroup: {
+          title: 'API key multiple groups',
+          description: 'Allow a primary group and additional groups, up to 20 total. Requests choose an authorized group using availability and effective price. Disabling uses only the primary group and preserves additional bindings.',
+        },
         affiliate: {
           title: 'Affiliate (Invite Rebate)',
           description: 'Existing users invite new ones; the inviter earns a percentage rebate on the invitee’s recharges. Disabled by default.',
+          agentReseller: 'Enable agent consumption commission',
           enabled: 'Enable Affiliate',
-          enabledHint: 'When off, the affiliate menu is hidden, the aff parameter is ignored at signup, and new recharges generate no rebate. Existing rebate balances can still be transferred.',
+          enabledHint: 'When off, new recharges generate no rebate. Existing rebate balances remain transferable. Agent consumption commissions and agent invitation links are controlled independently.',
           adminRechargeRebate: 'Rebate Admin Deposits',
           adminRechargeRebateHint: 'When enabled, balance added through User Management > Deposit generates affiliate rebates. Setting a balance or withdrawing funds does not.',
           rebateRate: 'Global Rebate Rate',
@@ -211,6 +217,7 @@ export default {
           durationDaysDesc: 'Rebate relationship expires after this many days since invitee registration. 0 = permanent.',
           perInviteeCap: 'Per-Invitee Rebate Cap',
           perInviteeCapDesc: 'Maximum total rebate from a single invitee. 0 = no limit.',
+          agentResellerHint: 'Independent of recharge rebates. Agents set customer prices for assigned groups; administrators record settlement for balance usage commission.',
           customUsers: {
             title: 'Per-User Overrides',
             description: 'Set a custom invite code or exclusive rebate rate for specific users. Lists only users that have an override applied.',
@@ -456,6 +463,18 @@ export default {
         quickSetCopy: 'Generate & Copy (current site)',
         redirectUrlSetAndCopied: 'Redirect URL generated and copied to clipboard'
       },
+      qqConnect: {
+        title: 'QQ Connect',
+        description: 'Configure Tencent QQ Connect sign-in and account linking. New accounts require email verification; when registration is closed, users can only link an existing account.',
+        searchKeywords: 'QQ login Tencent QQ Connect AppID AppKey App ID App Key callback redirect URL',
+        enable: 'Enable QQ sign-in',
+        appId: 'App ID',
+        appKey: 'App Key',
+        appKeyConfigured: 'Configured',
+        appKeyHint: 'Leave blank to keep the existing App Key.',
+        redirectUrl: 'Redirect URL',
+        redirectUrlHint: 'Register this callback URL in QQ Connect: {url}',
+      },
       dingtalk: {
         title: 'DingTalk Login',
         description: 'Configure DingTalk OAuth for Sub2API end-user login',
@@ -603,8 +622,9 @@ export default {
         accountSchedulingThresholdsRangeHint: 'Integer 1–100 (percent). OpenAI/Anthropic/Grok only.'
       },
       upstreamBillingProbe: {
-        title: 'Upstream Rate Auto Detection',
-        description: 'Periodically retrieve rates declared by upstream Sub2API sites. Account rates change only when the separate sync switch is enabled.',
+        balanceRecoveryHint: 'API key channels blocked by a balance-related 403 recover after the next successful check confirms usable funds. Scheduled checks require both global and account detection switches; manual checks can also recover the account. Manual scheduling pauses, other errors and legacy disabled accounts are preserved.',
+        title: 'Upstream Declaration Auto Detection',
+        description: 'Periodically retrieve the rates and balances declared by upstream Sub2API sites. Account rates change only when the separate sync switch is enabled.',
         enabled: 'Enable global auto detection',
         enabledHint: 'When enabled, scheduled detection runs only for accounts that also enable automatic detection. Disabling stops all scheduled detection; manual detection remains available.',
         intervalMinutes: 'Detection interval (minutes)',
@@ -912,6 +932,7 @@ export default {
         moveDown: 'Move Down',
       },
       payment: {
+        ...collection,
         title: 'Payment Settings',
         description: 'Configure payment system options',
         configGuide: 'Configuration Guide',

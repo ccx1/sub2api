@@ -684,6 +684,169 @@ func TestAccountServiceUpdateStripsOllamaManagedExtra(t *testing.T) {
 	require.Contains(t, requestedExtra, OllamaCloudUsageSessionExtraKey)
 }
 
+func TestOllamaCloudUsageStateEligibleReason(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(account *Account)
+		// eligible 期望值；reason 为 "" 时断言合格且原因码为空。
+		reason string
+	}{
+		{
+			name:   "platform 不在白名单",
+			mutate: func(account *Account) { account.Platform = PlatformGemini },
+			reason: "platform_not_eligible",
+		},
+		{
+			name:   "oauth 类型",
+			mutate: func(account *Account) { account.Type = AccountTypeOAuth },
+			reason: "wrong_account_type",
+		},
+		{
+			name:   "反代 base_url",
+			mutate: func(account *Account) { account.Credentials["base_url"] = "https://ollama.example.test" },
+			reason: "unsupported_base_url",
+		},
+		{
+			name: "platform=ollama_cloud + 官方 host 合格",
+			mutate: func(account *Account) {
+				account.Platform = PlatformOllamaCloud
+				account.Extra[OllamaCloudUsageSessionExtraKey] = "cipher:wos-session=secret"
+			},
+			reason: "",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			account := ollamaUsageAccount(1)
+			account.Platform = PlatformOllamaCloud
+			test.mutate(account)
+
+			state := OllamaCloudUsageStateFromAccount(account)
+			require.Equal(t, state.EligibleReason == "", state.Eligible)
+			require.Equal(t, test.reason, state.EligibleReason)
+			require.Equal(t, test.reason == "", IsOllamaCloudUsageAccount(account))
+			if test.reason == "" {
+				require.True(t, state.Configured)
+			}
+		})
+	}
+
+	// nil 账号保持既有行为：空 state、不合格、无原因码。
+	state := OllamaCloudUsageStateFromAccount(nil)
+	require.False(t, state.Eligible)
+	require.Empty(t, state.EligibleReason)
+}
+
+func TestOllamaCloudUsageStateModeAndMonthlyCredit(t *testing.T) {
+	tests := []struct {
+		name              string
+		credentials       map[string]any
+		wantMode          string
+		wantMonthlyCredit *float64
+	}{
+		{
+			name:        "未设置 account_mode 默认 legacy，无月度信用池",
+			credentials: map[string]any{},
+			wantMode:    AccountModeOllamaLegacy,
+		},
+		{
+			name:        "显式 legacy",
+			credentials: map[string]any{"account_mode": AccountModeOllamaLegacy},
+			wantMode:    AccountModeOllamaLegacy,
+		},
+		{
+			name:              "credits + 月度信用池 60（JSONB 数字为 float64）",
+			credentials:       map[string]any{"account_mode": AccountModeOllamaCredits, "monthly_credit_usd": float64(60)},
+			wantMode:          AccountModeOllamaCredits,
+			wantMonthlyCredit: float64Ptr(60),
+		},
+		{
+			name:              "月度信用池手写字符串也可解析",
+			credentials:       map[string]any{"account_mode": AccountModeOllamaCredits, "monthly_credit_usd": "300"},
+			wantMode:          AccountModeOllamaCredits,
+			wantMonthlyCredit: float64Ptr(300),
+		},
+		{
+			name:        "credits 但信用池缺失 → 只透出 mode",
+			credentials: map[string]any{"account_mode": AccountModeOllamaCredits},
+			wantMode:    AccountModeOllamaCredits,
+		},
+		{
+			name:        "信用池为 0 / 负数 / 垃圾值 → 视为无该字段",
+			credentials: map[string]any{"account_mode": AccountModeOllamaCredits, "monthly_credit_usd": float64(0)},
+			wantMode:    AccountModeOllamaCredits,
+		},
+		{
+			// strconv.ParseFloat 接受 "Inf"/"NaN"：非有限值进 DTO 会让 JSON 序列化失败，
+			// 账号列表接口整页返回空响应体。
+			name:        "信用池为 Inf 字符串 → 视为无该字段",
+			credentials: map[string]any{"account_mode": AccountModeOllamaCredits, "monthly_credit_usd": "Inf"},
+			wantMode:    AccountModeOllamaCredits,
+		},
+		{
+			name:        "信用池为 NaN 字符串 → 视为无该字段",
+			credentials: map[string]any{"account_mode": AccountModeOllamaCredits, "monthly_credit_usd": "NaN"},
+			wantMode:    AccountModeOllamaCredits,
+		},
+		{
+			name:        "不认识的 mode 值保守回落 legacy",
+			credentials: map[string]any{"account_mode": "ollama_turbo"},
+			wantMode:    AccountModeOllamaLegacy,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			account := ollamaUsageAccount(1)
+			account.Platform = PlatformOllamaCloud
+			account.Credentials = map[string]any{"base_url": "https://ollama.com", "api_key": "key-1"}
+			for key, value := range test.credentials {
+				account.Credentials[key] = value
+			}
+
+			state := OllamaCloudUsageStateFromAccount(account)
+			require.True(t, state.Eligible)
+			require.Equal(t, test.wantMode, state.Mode)
+			if test.wantMonthlyCredit == nil {
+				require.Nil(t, state.MonthlyCreditUSD)
+			} else {
+				require.NotNil(t, state.MonthlyCreditUSD)
+				require.InDelta(t, *test.wantMonthlyCredit, *state.MonthlyCreditUSD, 1e-9)
+			}
+		})
+	}
+
+	// 非 ollama_cloud 平台（legacy 宿主平台）mode 留空，JSON 随 omitempty 缺省。
+	hostAccount := ollamaUsageAccount(2)
+	hostAccount.Credentials["account_mode"] = AccountModeOllamaCredits
+	hostState := OllamaCloudUsageStateFromAccount(hostAccount)
+	require.Empty(t, hostState.Mode)
+
+	payload, err := json.Marshal(hostState)
+	require.NoError(t, err)
+	require.NotContains(t, string(payload), `"mode"`)
+
+	// credits 账号的 JSON 形状：mode + monthly_credit_usd 均按 tag 透出。
+	creditsAccount := ollamaUsageAccount(3)
+	creditsAccount.Platform = PlatformOllamaCloud
+	creditsAccount.Credentials["account_mode"] = AccountModeOllamaCredits
+	creditsAccount.Credentials["monthly_credit_usd"] = float64(60)
+	creditsState := OllamaCloudUsageStateFromAccount(creditsAccount)
+	payload, err = json.Marshal(creditsState)
+	require.NoError(t, err)
+	require.Contains(t, string(payload), `"mode":"ollama_credits"`)
+	require.Contains(t, string(payload), `"monthly_credit_usd":60`)
+}
+
+func TestOllamaCloudUsageAccountInvalidMessageDerivedFromWhitelist(t *testing.T) {
+	message := ErrOllamaCloudUsageAccountInvalid.Error()
+	require.Contains(t, message, "OLLAMA_CLOUD_USAGE_ACCOUNT_INVALID")
+	require.Contains(t, message, "ollama_cloud")
+	for _, platform := range OllamaCloudUsagePlatforms {
+		require.Contains(t, message, platform)
+	}
+	require.NotContains(t, message, "OpenAI or Anthropic")
+}
+
 func TestOllamaCloudUsageSessionEncryptionFailClosedAndWriteOnlyState(t *testing.T) {
 	account := ollamaUsageAccount(7)
 	repo := &ollamaUsageTestRepo{upstreamBillingProbeAccountRepo: &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{7: account}}}

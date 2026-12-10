@@ -93,6 +93,9 @@ type grokCredentialConditionalStateRepository interface {
 // GetRequestCredential applies the request-path credential and failover contract
 // before any upstream transport is opened.
 func (s *OpenAIGatewayService) GetRequestCredential(ctx context.Context, c *gin.Context, account *Account) (string, string, error) {
+	if account != nil && account.IsOpenAI() {
+		return s.getOpenAIRequestCredentialForHealth(ctx, c, account)
+	}
 	return s.getRequestCredential(ctx, c, account)
 }
 

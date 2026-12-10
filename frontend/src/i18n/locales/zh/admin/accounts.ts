@@ -4,6 +4,51 @@ import codexTicketVault from '../codexTicketVault'
 
 export default {
     accounts: {
+      grokSkipServerErrorPause: {
+        title: 'Grok 上游 5xx 后保持调度',
+        hint: '默认关闭。开启后，Grok 上游偶发的 5xx 服务端错误（例如 Internal error during token generation）不再触发默认 2 分钟全账号暂停，本次请求照常切换其他账号重试。空输出、模型容量/过载、限流、计费/配额、凭据错误及管理员规则仍按原规则处理。'
+      },
+      costGuard: {
+        invalid: '请输入有效倍率、报价有效时间和恢复滞回',
+  "title": "上游声明倍率保护",
+  "hint": "仅比较同一 Sub2API 账号接口声明的有效倍率（含峰谷）与您明确设置的上限。默认关闭，不使用账号统计倍率兜底。",
+  "enabled": "启用倍率上限保护",
+  "threshold": "有效倍率上限（×）",
+  "age": "报价最长有效时间（秒）",
+  "hysteresis": "恢复滞回（%）",
+  "resume": "倍率降至上限扣除滞回后自动解除本策略暂停",
+  "applied": "当前保护记录",
+  "held": "保护暂停中",
+  "notHeld": "未持有暂停",
+  "rate": "当前有效倍率",
+  "source": "来源",
+  "observed": "报价更新时间",
+  "boundary": "这不是利润或统一单价保护。缺失、过期、未知供应商或无法归属的多分组报价均无法判定，不新增暂停，也不自动解除已有暂停。停用只解除本策略；人工、欠费、鉴权及质量限制保持生效。",
+  "save": "单独保存保护设置",
+  "reload": "重新读取",
+  "failed": "读取或保存失败；账号可能已被修改，请重新读取后重试。",
+  "states": {
+    "disabled": "已关闭",
+    "inconclusive": "无法判定",
+    "blocked": "超限或待恢复",
+    "clear": "倍率在上限内"
+  },
+  "reasons": {
+    "disabled": "未启用",
+    "invalid_config": "配置不完整",
+    "missing_quote": "无报价",
+    "unsupported_account": "账号类型不支持",
+    "probe_disabled": "报价探测未启用",
+    "unknown_provider": "非已识别 Sub2API 来源",
+    "probe_failed": "报价探测失败",
+    "stale_quote": "报价过期或时间无效",
+    "scope_unknown": "多分组或计费归属无法确认",
+    "unknown_rate": "倍率未知或为零",
+    "exceeded_threshold": "有效倍率超过上限",
+    "awaiting_recovery": "未达到恢复条件",
+    "within_threshold": "同口径倍率在上限内"
+  }
+},
       statsRead: {
         failed: '用量加载失败，请重试',
         missing: '部分账号用量未返回，请重试',
@@ -15,6 +60,8 @@ export default {
         lifetimeUnknown: '累计用量暂不可用'
       },
       modelCapabilities: {
+        chatSessionID: 'Chat Completions 隔离会话 ID',
+        chatSessionIDHint: '默认关闭。仅 OpenAI API Key 账号可用，按调用方 API Key 隔离出站会话 ID，避免用户间共用会话。',
         title: '模型输入与输出能力', imageModels: '修改图片输入模型',
         imageHint: '每行一个模型，或用逗号分隔；匹配发送给上游的模型名，忽略大小写。留空并保存会清空声明；未勾选保留原值。仅适用于 OpenAI、DeepSeek、OpenCode Go 和 Command Code。',
         reasoningContent: 'Chat Completions 返回 reasoning_content',
@@ -413,6 +460,16 @@ export default {
       usageWindowsHint: '“5h / 7d”是上游账号（如 OpenAI ChatGPT、Claude）官方的滚动用量窗口限制，由上游对账号设定，并非 sub2api 配置，也与你映射的模型无关。窗口滚动到期后用量会自动重置，无法在 sub2api 端解除该限制。',
       ollamaCloud: {
         title: 'Ollama Cloud 用量',
+        accountMode: {
+          title: '账号模式',
+          legacy: 'Legacy（滚动窗口）',
+          legacyDesc: '按官方 5h / 7d 滚动窗口配额计费与监控',
+          credits: 'Credits（月度信用池）',
+          creditsDesc: '按月度美元信用额度计费与监控',
+          monthlyCreditUsd: '月度信用额度（USD）',
+          monthlyCreditUsdPlaceholder: '例如 60',
+          monthlyCreditUsdInvalid: '月度信用额度须为正数'
+        },
         sessionSecurityHint: '浏览器会话会加密落库，且只发送到固定的 Ollama 官方设置页。',
         configured: '已配置',
         notConfigured: '未配置',
@@ -432,6 +489,7 @@ export default {
         sevenDay: '7 天',
         sevenDayShort: '7d',
         balance: '余额',
+        monthlyPoolShort: '月池',
         models: '模型',
         status: '状态',
         updatedAt: '更新时间',
@@ -439,6 +497,11 @@ export default {
         unauthorized: '会话已过期',
         failed: '刷新失败',
         windowWithReset: '已用 {percent}，{reset} 重置',
+        eligibleReason: {
+          platform_not_eligible: '平台不在 Ollama Cloud 用量白名单内',
+          wrong_account_type: '仅 API Key 账号支持用量查询',
+          unsupported_base_url: 'base_url 非官方 ollama.com，无法查询用量'
+        },
         loadFailed: '加载 Ollama Cloud 用量设置失败',
         sessionSaved: 'Ollama 浏览器会话已保存',
         sessionSaveFailed: '保存 Ollama 浏览器会话失败',
@@ -649,6 +712,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
       },
       cnProviders: {
         accountMode: {
@@ -687,6 +751,7 @@ export default {
             example: '示例：…/organization/org-0610bE2D…/projects/proj_0798F20…/api_keys → org-0610bE2D… 填「组织 ID」，proj_0798F20… 填「项目 ID」',
           },
         },
+        schedulingThresholdCreateHint: '可选：为该账号覆盖平台级自动停调阈值（按上游原生窗口百分比）。不勾选则跟随系统设置。',
         balance: '余额 --',
         window5h: '5h',
         windowWeekly: '7d',
@@ -762,6 +827,9 @@ export default {
       antigravityProjectIdHint:
         'standard-tier 且未自动返回 project_id 的 Antigravity 账号需要填写用户自带 GCP project。',
       accountSchedulingThresholdOverride: '账号自动停调阈值覆盖',
+      schedulingThresholdSystem: '跟随平台阈值',
+      schedulingThresholdCustom: '指定账号阈值',
+      schedulingThresholdDefaultsHint: '保留时不覆盖文件或账号已有设置；跟随平台会清除账号覆盖。仅对支持的平台生效。',
       accountSchedulingThresholdOverrideHint:
         '仅对当前账号覆盖平台级自动停调阈值；关闭后使用平台设置。',
       accountSchedulingThresholdOverrideValue: '账号阈值百分比',
@@ -983,6 +1051,8 @@ export default {
       copyLink: '复制链接',
       linkCopied: '链接已复制',
       needsReauth: '需要重新授权',
+      accessTokenExpired: '访问令牌已过期',
+      usageAuthenticationFailed: '额度查询认证失败',
       rateLimited: '限流中',
       usageError: '获取失败',
       randomProxy: '随机选择代理',
@@ -1288,6 +1358,8 @@ export default {
         codexCLIOnlyDesc: '仅对 OpenAI OAuth 生效。开启后仅允许 Codex 官方客户端家族访问；关闭后完全绕过并保持原逻辑。',
         codexCLIOnlyAppServer: '允许 Codex app-server 客户端',
         codexCLIOnlyAppServerDesc: '仅在上方开关开启时生效。开启后本账号额外放行内嵌 Codex 引擎、经 app-server 协议接入的第三方客户端（如 Claude Code 的 codex 插件），仍需通过全局引擎指纹门；与全局 app-server 开关取 OR（任一开即放行）。',
+        codexRequestCompression: '压缩 Codex 请求（zstd）',
+        codexRequestCompressionDesc: '对发往 ChatGPT Codex Responses 端点的 HTTP 请求体做 zstd 压缩，与官方 Codex 客户端使用 ChatGPT 登录时的行为一致，可大幅减少长对话的上行流量。WebSocket 流量与 /compact 不受影响。',
         codexFingerprintMode: 'Codex 指纹收敛',
         codexFingerprintModeDesc: '多人共享同一 OAuth 账号时，将各用户的设备/会话标识收敛为账号级恒定值，减少上游可见的设备数和会话数。默认关闭（原样透传客户端标识），需要时再显式开启；部分账号开启收敛后出现过额度缩水，请按自己的实测结果选择。',
         codexFingerprintOff: '关闭（透传，默认）',
@@ -1493,6 +1565,8 @@ export default {
         noResponseBody: '服务器未返回响应体'
       },
       anthropic: {
+        rawPayloadTitle: '原始 Anthropic 请求正文透传',
+        rawPayloadHint: '默认关闭。仅对已开启 API Key 透传的本地 Anthropic 账号生效。保留原始正文；模型映射、身份剥离、缓存 TTL 等正文改写冲突将被拒绝，失败不重试。仅修改此选项不会开启原透传开关。',
         apiKeyPassthrough: '自动透传（仅替换认证）',
         apiKeyPassthroughDesc:
           '仅对 Anthropic API Key 生效。开启后，messages/count_tokens 请求将透传上游并仅替换认证，保留计费/并发/审计及必要安全过滤；关闭即可回滚到现有兼容链路。',
@@ -1546,6 +1620,12 @@ export default {
       modelMappingConflict: '该模型已配置映射 {from} → {to}，请在模型映射中修改或删除后再添加白名单模型',
       modelCount: '{count} 个模型',
       poolMode: '池模式',
+      poolErrorGuard: {
+        title: '错误率阈值', threshold_percent: '达到错误率（%）', window_minutes: '统计窗口（分钟）', min_samples: '最小样本数',
+        hint: '达到阈值且样本足够时，自动将此账号标记为异常，停止所有分组的新调度。合并同站节点的上游 HTTP 结果，包含可识别的流内错误，排除客户取消和明确参数拒绝。保留在途请求，不重发透传内容；清除异常后重新统计。原生 WebSocket、Bedrock、压缩实体及绕过共用传输的插件未覆盖。',
+        preserveHint: '保留池模式时，仅对已启用池模式的账号生效；可选择启用或关闭池模式。关闭池模式会同时关闭错误率保护。',
+        invalid: '错误率须为 0.01–100（最多两位小数），窗口为 1–60 分钟，最小样本数为 2–10000 的整数。'
+      },
       poolModeHint: '上游为账号池时启用，错误不标记本地账号状态',
       poolModeInfo:
         '启用后，上游 429/403/401 错误将自动重试而不标记账号限流或错误，适用于上游指向另一个 sub2api 实例的场景。',
@@ -1767,6 +1847,9 @@ export default {
       autoResetCredit: {
 	    title: '自动使用重置卡',
 	    hint: '仅在实际用量达到阈值时使用最早到期的可用卡；默认关闭。无卡或失败时账号保持暂停。',
+	    condition5h: '5h 触发',
+	    condition7d: '7d 触发',
+	    conditionRequired: '请至少选择一个自动用卡触发条件。',
 	    threshold5h: '5h 自动用卡阈值(%)',
 	    threshold7d: '7d 自动用卡阈值(%)',
 	    thresholdHint: '填 0 表示忽略该窗口；启用的窗口任一达到自身阈值即触发。可填写 0 或 0.1–100，默认均为 100。例如 5h 填 0、7d 填 90，仅在 7d 用量达到 90% 时用卡。普通自动暂停规则不受影响。',

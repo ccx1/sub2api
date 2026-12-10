@@ -313,16 +313,14 @@ func TestBulkUpdateOpenCodeGoEligiblePredicateIncludesBaseURL(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, exec.execQueries)
 	query := normalizeSQLWhitespace(exec.execQueries[0])
-	// 第一个 WHEN 分支是 OpenCode 快照失效分支（代理变化），其 eligible 判定必须
-	// 包含 opencode base URL 正则，使 OpenAI+Ollama 行无法命中该分支。
-	caseStart := strings.Index(query, "CASE")
-	firstThen := strings.Index(query, "THEN")
-	require.NotEqual(t, -1, caseStart)
-	require.NotEqual(t, -1, firstThen)
-	require.Less(t, caseStart, firstThen)
-	firstWhen := query[caseStart:firstThen]
-	// 第一个 WHEN 分支是 OpenCode 快照失效分支（代理变化），其 eligible 判定必须
-	// 覆盖 opencode_go 平台与挂载白名单的 opencode 基址，使 Ollama 行无法命中。
+	// 按清理目标定位 OpenCode 分支，避免外层保护状态 CASE 影响谓词验证。
+	cleanup := strings.Index(query, "- 'opencode_go_usage_snapshot'")
+	require.NotEqual(t, -1, cleanup)
+	branchStart := strings.LastIndex(query[:cleanup], " WHEN ")
+	require.NotEqual(t, -1, branchStart)
+	branchThen := strings.Index(query[branchStart:cleanup], " THEN ")
+	require.NotEqual(t, -1, branchThen)
+	firstWhen := query[branchStart : branchStart+branchThen]
 	require.Contains(t, firstWhen, "platform = 'opencode_go'")
 	require.Contains(t, firstWhen, "[oO][pP][eE][nN][cC][oO][dD][eE]")
 	require.Contains(t, firstWhen, "credentials ->> 'base_url'")

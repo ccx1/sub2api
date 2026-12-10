@@ -1637,13 +1637,9 @@ func TestOpenAIGatewayService_OpenAIPassthrough_RetryableStatusesTriggerFailover
 				return fmt.Sprintf(`{"error":{"message":"The usage limit has been reached","type":"usage_limit_reached","resets_at":%d}}`, resetAt)
 			}(),
 			expectFailover: true,
-			assertRepo: func(t *testing.T, repo *openAIPassthroughFailoverRepo, start time.Time) {
-				require.Len(t, repo.rateLimitCalls, 1)
+			assertRepo: func(t *testing.T, repo *openAIPassthroughFailoverRepo, _ time.Time) {
+				require.Empty(t, repo.rateLimitCalls)
 				require.Empty(t, repo.overloadCalls)
-				// API Key 中转的ChatGPT窗口不属于该Key，遵循已有秒级兜底设置。
-				cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
-				require.False(t, repo.rateLimitCalls[0].Before(start.Add(cooldown)))
-				require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
 			},
 		},
 		{

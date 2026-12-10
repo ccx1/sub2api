@@ -102,6 +102,7 @@ func opsCNBalanceAccount(a *Account, now time.Time) (AccountOpsBalanceAccount, b
 		return item, true
 	}
 	if !opsFresh(&o.ObservedAt, &o.FreshUntil, now) {
+		item.LastKnownBalance = o.Balance
 		item.BalanceStatus = "stale"
 		return item, true
 	}

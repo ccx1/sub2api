@@ -12,6 +12,7 @@ const {
   showSuccess,
   getAllGroups,
   getBatchUsersUsage,
+  getLiveUsage,
   listEnabledDefinitions,
   getBatchUserAttributes
 } = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const {
   showSuccess: vi.fn(),
   getAllGroups: vi.fn(),
   getBatchUsersUsage: vi.fn(),
+  getLiveUsage: vi.fn(),
   listEnabledDefinitions: vi.fn(),
   getBatchUserAttributes: vi.fn()
 }))
@@ -30,6 +32,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {
       list: listUsers,
+      getLiveUsage,
       toggleStatus,
       delete: deleteUser
     },
@@ -86,13 +89,15 @@ const createAdminUser = (overrides: Partial<AdminUser> = {}): AdminUser => ({
 })
 
 const DataTableStub = {
-  props: ['columns', 'data', 'selectedKeys'],
+  props: ['columns', 'data', 'selectedKeys', 'loading'],
   emits: ['sort', 'update:selectedKeys'],
   template: `
     <div>
       <div data-test="columns">{{ columns.map(col => col.key).join(',') }}</div>
       <div data-test="row-order">{{ data.map(row => row.email).join(',') }}</div>
       <div data-test="row-state">{{ data.map(row => [row.id, row.status, row.current_concurrency].join(':')).join(',') }}</div>
+      <div data-test="row-balances">{{ data.map(row => [row.id, row.balance].join(':')).join(',') }}</div>
+      <div data-test="loading">{{ loading }}</div>
       <div data-test="selected-keys">{{ (selectedKeys || []).join(',') }}</div>
       <button data-test="sort-last-used" @click="$emit('sort', 'last_used_at', 'desc')">sort</button>
       <button
@@ -189,6 +194,7 @@ describe('admin UsersView', () => {
     showSuccess.mockReset()
     getAllGroups.mockReset()
     getBatchUsersUsage.mockReset()
+    getLiveUsage.mockReset().mockResolvedValue({ snapshots: {} })
     listEnabledDefinitions.mockReset()
     getBatchUserAttributes.mockReset()
 
@@ -207,6 +213,46 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('renders the list before slow attribute definitions arrive', async () => {
+    let finish!: (value: unknown[]) => void
+    listEnabledDefinitions.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountBulkDeleteView(); await flushPromises()
+    expect(listUsers).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('scoped@example.com')
+    expect(wrapper.get('[data-test="loading"]').text()).toBe('false')
+    finish([]); await flushPromises(); wrapper.unmount()
+  })
+
+  it('retains rows while refreshing and discards reordered list responses', async () => {
+    const wrapper = mountBulkDeleteView(); await flushPromises()
+    let finishOld!: (value: unknown) => void
+    listUsers.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    await wrapper.get('[data-test="sort-last-used"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('scoped@example.com')
+    listUsers.mockResolvedValueOnce({ items: [createAdminUser({ email: 'page-two@example.com' })], total: 2, page: 2, page_size: 20, pages: 2 })
+    await wrapper.get('[data-test="next-page"]').trigger('click'); await flushPromises()
+    finishOld({ items: [createAdminUser({ email: 'old-response@example.com' })], total: 1, page: 1, page_size: 20, pages: 1 })
+    await flushPromises(); expect(wrapper.get('[data-test="row-order"]').text()).toBe('page-two@example.com')
+    wrapper.unmount()
+  })
+
+  it('shows the server-confirmed balance immediately while reloading the list', async () => {
+    const wrapper = mountBulkDeleteView(); await flushPromises()
+    listUsers.mockImplementationOnce(() => new Promise(() => undefined))
+    wrapper.findComponent({ name: 'UserBalanceModal' }).vm.$emit('success', createAdminUser({ balance: 123.45 }))
+    await flushPromises(); expect(wrapper.get('[data-test="row-balances"]').text()).toBe('42:123.45')
+    wrapper.unmount()
+  })
+
+  it('applies an independent live sample without reloading the user list', async () => {
+    const now = new Date().toISOString()
+    getLiveUsage.mockResolvedValue({ snapshots: { 42: { concurrency: { value: 0, sampled_at: now, stale: false }, rpm: { value: 7, sampled_at: now, stale: false }, refreshing: false } } })
+    const wrapper = mountBulkDeleteView(); await flushPromises()
+    expect(getLiveUsage).toHaveBeenCalledWith([42], expect.any(AbortSignal))
+    expect(wrapper.findComponent(DataTableStub).props('data')[0]).toMatchObject({ current_concurrency: 0, concurrency_available: true, current_rpm: 7 })
+    expect(listUsers).toHaveBeenCalledTimes(1); wrapper.unmount()
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {
@@ -402,7 +448,7 @@ describe('admin UsersView', () => {
     )
   })
 
-  it('clears usage current-page sort when switching to last_used_at server sort', async () => {
+  it('requests global usage sorting and clears it when switching to last_used_at', async () => {
     vi.useFakeTimers()
     localStorage.setItem('user-column-settings-version', '3')
     localStorage.setItem(
@@ -478,7 +524,11 @@ describe('admin UsersView', () => {
     await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-test="row-order"]').text()).toBe('usage-first@example.com,last-used-first@example.com')
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'desc' }), expect.any(Object))
+    // Keep server order even when the asynchronously loaded page costs disagree.
+    await vi.advanceTimersByTimeAsync(50)
+    await flushPromises()
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('last-used-first@example.com,usage-first@example.com')
     expect(localStorage.getItem('admin-users-usage-sort')).toContain('"key":"usage"')
 
     await wrapper.get('[data-test="sort-last-used"]').trigger('click')
@@ -495,6 +545,33 @@ describe('admin UsersView', () => {
       }),
       expect.any(Object)
     )
+  })
+
+  it('retains restored platform usage sorting across pages and resets the page on sort changes', async () => {
+    localStorage.setItem('user-column-settings-version', '3')
+    localStorage.setItem('user-hidden-columns', JSON.stringify(['balance_platform_quota', 'usage_anthropic', 'usage_openai', 'usage_gemini', 'usage_antigravity']))
+    localStorage.setItem('admin-users-usage-sort', JSON.stringify({ key: 'usage_openai', metric: 'total', order: 'asc' }))
+    listUsers.mockResolvedValue({ items: [createAdminUser()], total: 45, page: 1, page_size: 20, pages: 3 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_openai_total', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="next-page"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(2, 20, expect.objectContaining({ sort_by: 'usage_openai_total', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'desc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'created_at', sort_order: 'desc' }), expect.any(Object))
+    expect(localStorage.getItem('admin-users-usage-sort')).toBeNull()
+    wrapper.unmount()
   })
 
   it('keeps selected user IDs across pages and clears them after a successful bulk update', async () => {

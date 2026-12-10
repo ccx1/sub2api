@@ -31,6 +31,7 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 	if !settings.Enabled {
 		return &prepared, applyAccountImportExecutionDefaults(&prepared, &AccountImportSettings{})
 	}
+	applyAccountImportSchedulingThreshold(&prepared, settings)
 	if prepared.Extra == nil {
 		prepared.Extra = make(map[string]any)
 	}
@@ -84,6 +85,13 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 		return nil, err
 	}
 	copyAccountImportExtraFamily(prepared.Extra, settings.Extra, accountImportRegionKeys)
+	copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{UpstreamCostGuardExtraKey})
+	if prepared.Platform == PlatformOpenAI && (prepared.Type == AccountTypeOAuth || prepared.Type == AccountTypeSetupToken) {
+		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{"codex_request_compression"})
+	}
+	if prepared.Platform == PlatformGrok {
+		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{grokSkipServerErrorPauseExtraKey})
+	}
 	if prepared.Type == AccountTypeServiceAccount {
 		// 逐字段继承；文件中显式 0/null 优先，配额用量不属于可导入默认值。
 		for _, key := range accountQuotaConfigKeys {
@@ -91,6 +99,7 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 		}
 	}
 	if prepared.Platform == PlatformAnthropic && prepared.Type == AccountTypeAPIKey {
+		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{"anthropic_passthrough", "anthropic_payload_passthrough"})
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{anthropicStripClaudeCodeIdentityExtraKey})
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{"cache_ttl_billing_from_request"})
 	}

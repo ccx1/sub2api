@@ -13,7 +13,7 @@ import { listPlatformIds } from "@/constants/platformCatalog";
 /** 与后端 AllowedQuotaPlatforms 一致的全部具体平台（平台清单）。 */
 const quotaPlatforms = [
   "anthropic", "openai", "gemini", "antigravity", "grok",
-  "kimi", "zhipu", "deepseek", "minimax", "opencode_go", "typesafe", "command_code", "cline", "mistral", "qwen",
+  "kimi", "zhipu", "deepseek", "minimax", "opencode_go", "typesafe", "command_code", "cline", "mistral", "qwen", "mimo", "doubao", "hunyuan", "ollama_cloud",
 ];
 
 /** 全部平台全 null 的 map，用于断言归一化默认值 */
@@ -263,6 +263,15 @@ describe("normalizePlatformQuotasMap", () => {
 });
 
 describe("sanitizePlatformQuotasMap", () => {
+  it("保留后端新增平台并清洗非法数值，避免整体替换时静默清除限额", () => {
+    const input = {
+      some_future_platform: { daily: 7, weekly: -3, monthly: "x" as unknown as number },
+    } as DefaultPlatformQuotasMap;
+    expect(normalizePlatformQuotasMap(input).some_future_platform).toEqual({ daily: 7, weekly: -3, monthly: null });
+    expect(sanitizePlatformQuotasMap(input).some_future_platform).toEqual({ daily: 7, weekly: null, monthly: null });
+    expect(Object.keys(sanitizePlatformQuotasMap(input))).toEqual([...quotaPlatforms, "some_future_platform"]);
+  });
+
   it("保留合法的正数和零值", () => {
     const result = sanitizePlatformQuotasMap({
       anthropic: { daily: 10.5, weekly: 0, monthly: null },

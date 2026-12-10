@@ -45,7 +45,7 @@ const pages = computed(() => Array.from({ length: Math.ceil(props.prizes.length 
   (_, index) => props.prizes.slice(index * pageSize.value, (index + 1) * pageSize.value)))
 const gridStyle = computed(() => ({ gridTemplateColumns: `repeat(${columns.value}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${props.rows}, minmax(0, 1fr))` }))
 const canRun = computed(() => mounted.value && pages.value.length > 1 && !props.suspended && !paused.value && !hovered.value && !focused.value && !hidden.value && !reduced.value)
-const marks = computed(() => ({ balance: creditSymbol(), subscription: '◈', fragment: '✦', custom: '◇', none: '✧' }))
+const marks = computed(() => ({ balance: creditSymbol(), subscription: '◈', coupon: '▤', fragment: '✦', custom: '◇', none: '✧' }))
 let timer = 0, viewportQuery: MediaQueryList | null = null, motionQuery: MediaQueryList | null = null
 function stop() { window.clearInterval(timer); timer = 0 }
 function schedule() { stop(); if (canRun.value) timer = window.setInterval(() => move(1), 6000) }
@@ -61,6 +61,7 @@ function motionChanged() { reduced.value = Boolean(motionQuery?.matches) }
 function description(prize: PublicPrize) {
   if (prize.type === 'balance') return t('lottery.user.balancePrize', { amount: prize.amount })
   if (prize.type === 'subscription') return t('lottery.user.subscriptionPrize', { group: prize.group_name, days: prize.days })
+  if (prize.type === 'coupon') return t('lottery.user.couponPrize', { name: prize.coupon_name || prize.name })
   if (prize.type === 'fragment') return fragmentPrizeText(prize, t)
   return prize.type === 'custom' ? prize.description : t('lottery.status.none')
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -26,7 +27,18 @@ func nextWithAPIKeyAdmissionOwner(c *gin.Context, apiKeyService *service.APIKeyS
 		if isResponsesWebSocketRoute(c) && apiKeyService != nil {
 			// WS sessions must observe revocation even when an auth-cache
 			// invalidation is delayed or lost on this instance.
-			revalidate = newAPIKeyAuthRevalidator(apiKeyService.GetByKeyUncached, credential, trustedClientIP, key)
+			revalidate = newAPIKeyAuthRevalidator(pinnedAPIKeyLookup(apiKeyService, apiKeyService.GetByKeyUncached, key), credential, trustedClientIP, key)
+		}
+		previous := revalidate
+		revalidate = func(ctx context.Context) (int, error) {
+			limit, err := previous(ctx)
+			if err != nil {
+				return 0, err
+			}
+			if _, err := apiKeyService.CheckGroupUsagePolicy(ctx, key.UserID, key.Group); err != nil {
+				return 0, service.NewAPIKeyQueueAuthRejected(err)
+			}
+			return limit, nil
 		}
 		base := service.WithAPIKeyQueueAuthRevalidator(
 			c.Request.Context(),
@@ -61,9 +73,30 @@ func nextWithAPIKeyAdmissionOwner(c *gin.Context, apiKeyService *service.APIKeyS
 func newAPIKeyQueueAuthRevalidator(apiKeyService *service.APIKeyService, credential string, trustedClientIP string, initial *service.APIKey) service.APIKeyQueueAuthRevalidator {
 	var lookup func(context.Context, string) (*service.APIKey, error)
 	if apiKeyService != nil {
-		lookup = apiKeyService.GetByKey
+		lookup = pinnedAPIKeyLookup(apiKeyService, apiKeyService.GetByKey, initial)
 	}
 	return newAPIKeyAuthRevalidator(lookup, credential, trustedClientIP, initial)
+}
+
+func pinnedAPIKeyLookup(keys *service.APIKeyService, lookup func(context.Context, string) (*service.APIKey, error), initial *service.APIKey) func(context.Context, string) (*service.APIKey, error) {
+	if initial == nil || initial.GroupID == nil {
+		return lookup
+	}
+	id := *initial.GroupID
+	wasMulti := len(initial.ConfiguredGroupIDs()) > 1
+	return func(ctx context.Context, credential string) (*service.APIKey, error) {
+		latest, err := lookup(ctx, credential)
+		if err != nil || latest == nil {
+			return latest, err
+		}
+		if wasMulti || len(latest.ConfiguredGroupIDs()) > 1 {
+			if !slices.Contains(latest.ConfiguredGroupIDs(), id) {
+				return nil, infraerrors.Forbidden("API_KEY_GROUP_CHANGED", "API key groups changed; retry")
+			}
+			return keys.PinAPIKeyGroup(ctx, latest, id)
+		}
+		return latest, nil
+	}
 }
 
 // Share all identity, permission and expiry gates between cached HTTP queue

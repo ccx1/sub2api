@@ -21,6 +21,10 @@ const messages: Record<string, string> = {
   'admin.settings.payment.stripeWebhookHint': 'Configure Stripe webhook.',
   'admin.settings.payment.stripeWebhookApiVersionHint': 'Use Stripe API version {version}.',
   'admin.settings.payment.airwallexWebhookHint': 'Select payment_intent.succeeded and use the latest stable API version.',
+  'uidPayment.chainRateMode': 'On-chain rate mode',
+  'uidPayment.chainRateGateway': 'Use gateway rates',
+  'uidPayment.chainRateLocal': 'Use local rates',
+  'uidPayment.chainRateModeHint': 'Local rates require a verifiable exchange_rate from the gateway.',
 }
 
 vi.mock('vue-i18n', () => ({
@@ -97,6 +101,18 @@ function mountDialog(options: { editing?: ProviderInstance | null } = {}) {
 }
 
 describe('PaymentProviderDialog callback URLs', () => {
+  it('saves embedded mode without external gateway credentials', async () => {
+    const provider = providerFactory({ provider_key: 'bepusdt', name: 'Built-in', supported_types: ['usdt.bep20'], config: { mode: 'embedded', currency: 'USD' } })
+    const wrapper = mountDialog({ editing: provider })
+    ;(wrapper.vm as unknown as { loadProvider: (provider: ProviderInstance) => void }).loadProvider(provider)
+    await nextTick()
+    expect(wrapper.findAll('label').some(label => label.text().includes('API Token'))).toBe(false)
+    await wrapper.find('form').trigger('submit.prevent')
+    const payload = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, string> } | undefined
+    expect(payload?.config).toMatchObject({ mode: 'embedded', currency: 'USD' })
+    expect(payload?.config.apiBase).toBeUndefined()
+    wrapper.unmount()
+  })
   it.each([
     ['https://notify.example.com/', 'https://return.example.com///', 'https://notify.example.com', 'https://return.example.com'],
     [' https://notify.example.com/sub/ ', ' https://return.example.com/site/ ', 'https://notify.example.com/sub', 'https://return.example.com/site'],
@@ -219,6 +235,57 @@ describe('PaymentProviderDialog payment guide', () => {
 
     const payload = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, string> }
     expect(payload.config.accountId).toBe('')
+  })
+
+  it('preserves blank Binance secrets and explicitly clears its saved proxy', async () => {
+    const provider = providerFactory({
+      provider_key: 'binance_pay', name: 'Binance UID', supported_types: ['binance_pay'],
+      config: { receiverId: '123456', currency: 'CNY', orderTimeoutMinutes: '5', receiveLink: '' },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    const vm = wrapper.vm as unknown as { loadProvider: (provider: ProviderInstance) => void }
+    vm.loadProvider(provider)
+    await nextTick()
+
+    expect(wrapper.findAll('textarea')).toHaveLength(2)
+    expect(wrapper.findAll('textarea').every(input => (input.element as HTMLTextAreaElement).value === '')).toBe(true)
+    expect((wrapper.get('input[placeholder="admin.accounts.leaveEmptyToKeep"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.get('[data-testid="clear-proxyUrl"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="clear-proxyUrl"]').setValue(true)
+    await wrapper.find('form').trigger('submit.prevent')
+
+    const payload = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, string>; refund_enabled: boolean; allow_user_refund: boolean }
+    expect(payload.config.apiKey).toBeUndefined()
+    expect(payload.config.secretKey).toBeUndefined()
+    expect(payload.config.proxyUrl).toBe('')
+    expect(payload.refund_enabled).toBe(false)
+    expect(payload.allow_user_refund).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([undefined, 'local'])('loads BEpusdt mode %s and saves an explicit mode with localized labels', async storedMode => {
+    const provider = providerFactory({
+      provider_key: 'bepusdt', name: 'External gateway', supported_types: ['usdt.bep20'],
+      config: { apiBase: 'https://gateway.example', currency: 'CNY', ...(storedMode ? { rateMode: storedMode } : {}) },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    ;(wrapper.vm as unknown as { loadProvider: (provider: ProviderInstance) => void }).loadProvider(provider)
+    await nextTick()
+    const selector = wrapper.findAllComponents({ name: 'Select' }).find(select =>
+      select.props('options').some((option: { value: string }) => option.value === 'gateway'),
+    )
+    expect(selector).toBeDefined()
+    expect(selector!.props('modelValue')).toBe(storedMode ?? 'gateway')
+    expect(selector!.props('options')).toEqual([
+      { value: 'gateway', label: 'Use gateway rates' },
+      { value: 'local', label: 'Use local rates' },
+    ])
+    expect(wrapper.text()).toContain('On-chain rate mode')
+    expect(wrapper.text()).toContain('Local rates require a verifiable exchange_rate from the gateway.')
+    selector!.vm.$emit('update:modelValue', 'local')
+    await wrapper.find('form').trigger('submit.prevent')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ config: { rateMode: 'local' } })
+    wrapper.unmount()
   })
 
   it.each(['epay', 'usdt.trc20'])('serializes EasyPay upstream type %s and adds the local type to supported_types', async (upstreamType) => {

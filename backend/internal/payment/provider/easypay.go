@@ -524,9 +524,10 @@ func (e *EasyPay) Refund(ctx context.Context, req payment.RefundRequest) (*payme
 	}
 	var firstErr error
 	for i, attempt := range attempts {
-		body, status, err := e.postRaw(ctx, e.apiBase()+"/api.php?act=refund", attempt.params)
+		refundCtx, classify := payment.ObserveRefundRequest(ctx)
+		body, status, err := e.postRaw(refundCtx, e.apiBase()+"/api.php?act=refund", attempt.params)
 		if err != nil {
-			return nil, fmt.Errorf("easypay refund request: %w", err)
+			return nil, classify(fmt.Errorf("easypay refund request: %w", err))
 		}
 		if err := parseEasyPayRefundResponse(status, body, successCode); err != nil {
 			if firstErr == nil {
@@ -588,18 +589,22 @@ func isEasyPayRefundOrderNotFound(err error) bool {
 func parseEasyPayRefundResponse(status int, body []byte, successCode int) error {
 	summary := summarizeEasyPayResponse(body)
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return fmt.Errorf("easypay refund HTTP %d: %s", status, summary)
+		err := fmt.Errorf("easypay refund HTTP %d: %s", status, summary)
+		if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusConflict {
+			return err
+		}
+		return payment.MarkRefundOutcomeUnknown(err)
 	}
 
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
-		return fmt.Errorf("easypay refund empty response (HTTP %d): %s", status, summary)
+		return payment.MarkRefundOutcomeUnknown(fmt.Errorf("easypay refund empty response (HTTP %d): %s", status, summary))
 	}
 
 	lower := strings.ToLower(trimmed)
 	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") ||
 		(strings.HasPrefix(lower, "<") && strings.Contains(lower, "html")) {
-		return fmt.Errorf("easypay refund non-JSON response (HTTP %d): %s", status, summary)
+		return payment.MarkRefundOutcomeUnknown(fmt.Errorf("easypay refund non-JSON response (HTTP %d): %s", status, summary))
 	}
 
 	var resp struct {
@@ -607,7 +612,18 @@ func parseEasyPayRefundResponse(status int, body []byte, successCode int) error 
 		Msg  string `json:"msg"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return fmt.Errorf("easypay refund non-JSON response (HTTP %d): %s", status, summary)
+		return payment.MarkRefundOutcomeUnknown(fmt.Errorf("easypay refund non-JSON response (HTTP %d): %s", status, summary))
+	}
+	validCode := false
+	switch code := resp.Code.(type) {
+	case float64:
+		validCode = !math.IsInf(code, 0) && math.Trunc(code) == code
+	case string:
+		_, err := strconv.Atoi(strings.TrimSpace(code))
+		validCode = err == nil
+	}
+	if !validCode {
+		return payment.MarkRefundOutcomeUnknown(fmt.Errorf("easypay refund missing valid response code (HTTP %d): %s", status, summary))
 	}
 	if !easyPayResponseCodeIsSuccess(resp.Code, successCode) {
 		msg := strings.TrimSpace(resp.Msg)

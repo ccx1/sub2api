@@ -1,3 +1,4 @@
+import { cryptoCheckout } from './bepusdt'
 export default {
   // Subscription Progress (Header component)
   subscriptionProgress: {
@@ -333,6 +334,7 @@ export default {
 
   // Payment System
   payment: {
+    ...cryptoCheckout,
     renewalMode: {
       title: '续费方式', currentExpiry: '当前订阅到期时间：{date}',
       restart: '重开周期', extend: '延长周期（默认）',
@@ -602,6 +604,7 @@ export default {
       orderCancelled: '订单已取消',
       retry: '重试',
       retrySuccess: '重试成功',
+      paymentReviewConfirm: '订单创建或处理失败后已收到付款。请先核对上游支付记录，再明确批准到账。确认继续？本次决定将保留审计记录。',
       approveRefund: '批准退款',
       retryRefund: '重试退款',
       refundRequestInfo: '退款申请信息',

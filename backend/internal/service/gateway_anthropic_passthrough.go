@@ -44,16 +44,20 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthrough(
 	reqStream bool,
 	startTime time.Time,
 ) (*ForwardResult, error) {
-	return s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
+	input := anthropicPassthroughForwardInput{
 		Body:          body,
 		RequestModel:  reqModel,
 		OriginalModel: originalModel,
 		RequestStream: reqStream,
 		StartTime:     startTime,
-	})
+	}
+	if account.IsAnthropicPayloadPassthroughEnabled() {
+		return s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, input)
+	}
+	return s.forwardAnthropicAPIKeyCompatibilityWithInput(ctx, c, account, input)
 }
 
-func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
+func (s *GatewayService) forwardAnthropicAPIKeyCompatibilityWithInput(
 	ctx context.Context,
 	c *gin.Context,
 	account *Account,
@@ -93,10 +97,12 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	}
 
 	var resp *http.Response
+	var recoveryRequest *http.Request
+	var recoveryWire []byte
 	retryStart := time.Now()
 	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
 		upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, input.RequestStream)
-		upstreamReq, wireBody, err := s.buildUpstreamRequestAnthropicAPIKeyPassthrough(upstreamCtx, c, account, input.Body, token)
+		upstreamReq, wireBody, err := s.buildUpstreamRequestAnthropicAPIKeyCompatibility(upstreamCtx, c, account, input.Body, token)
 		releaseUpstreamCtx()
 		if err != nil {
 			return nil, err
@@ -110,6 +116,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		}
 
 		resp, err = s.httpUpstream.DoWithTLS(withAccountRegionalEgress(upstreamReq, account), proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+		recoveryRequest, recoveryWire = upstreamReq, wireBody
 		if resp != nil {
 			RecordRandomProxyUsage(ctx, account, s.accountRepo)
 		} else if proxyURL != "" {
@@ -265,11 +272,21 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if input.RequestStream {
+		var recoveryResult *streamingResult
+		var recoveryErr error
+		resp, recoveryResult, recoveryErr = prepareClaudeToolRecovery(ctx, c, account, recoveryWire, resp, s.resendClaudeRecovery(c, recoveryRequest, account, proxyURL), anthropicNativeStreamInterval(s.cfg))
+		if recoveryErr != nil {
+			partial := partialStreamUsageResult(c, resp, recoveryResult, input.OriginalModel, input.RequestModel, input.StartTime, recoveryErr)
+			attachClaudeRecoveryAttempts(c, partial)
+			return partial, recoveryErr
+		}
 		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.StartTime, input.RequestModel)
+		recordClaudeRecoveryFinal(c, account, streamResult)
 		if err != nil {
 			// 流中断时保留已观测到的 usage 与错误一起返回，避免上游已计量的请求
 			// 完全漏记漏计费（issue #5148）。
 			if partial := partialStreamUsageResult(c, resp, streamResult, input.OriginalModel, input.RequestModel, input.StartTime, err); partial != nil {
+				attachClaudeRecoveryAttempts(c, partial)
 				return partial, err
 			}
 			return nil, err
@@ -287,7 +304,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		usage = &ClaudeUsage{}
 	}
 
-	return &ForwardResult{
+	result := &ForwardResult{
 		RequestID:                     resp.Header.Get("x-request-id"),
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
@@ -300,10 +317,12 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		Duration:                      time.Since(input.StartTime),
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
-	}, nil
+	}
+	attachClaudeRecoveryAttempts(c, result)
+	return result, nil
 }
 
-func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
+func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyCompatibility(
 	ctx context.Context,
 	c *gin.Context,
 	account *Account,
@@ -313,12 +332,14 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	body = stripDeferredToolCacheControl(body)
 	targetURL := claudeAPIURL
 	baseURL := getAnthropicGatewayBaseURL(account)
-	if baseURL != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+	if account.Type == AccountTypeAPIKey {
+		protocolURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
 		if err != nil {
 			return nil, nil, err
 		}
-		targetURL = buildAnthropicMessagesURL(validatedURL)
+		if protocolURL != "" {
+			targetURL = protocolURL
+		}
 	}
 
 	stripClaudeCodeIdentity := account != nil && account.IsAnthropicStripClaudeCodeIdentityEnabled()
@@ -347,6 +368,7 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	// Ollama Cloud DeepSeek 出站 max_tokens clamp：判定与上方 targetURL 的
 	// base 取值同源，详见 helper 注释。
 	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, baseURL, body)
+	setAnthropicToolMarkupScope(c, account, gjson.GetBytes(body, "model").String(), body)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -393,6 +415,9 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	if err := checkAPIKeyLongContextBeforeForward(ctx, c, s.billingService, body, gjson.GetBytes(body, "model").String()); err != nil {
 		return nil, nil, err
 	}
+	if err := s.verifyAnthropicDeepseekFiles(ctx, c, account, req.URL, body); err != nil {
+		return nil, nil, err
+	}
 	return req, body, nil
 }
 
@@ -435,6 +460,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
+	defer func() { _ = resp.Body.Close() }()
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
@@ -528,14 +554,40 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 	inPartialEvent := false
 	clientModel := compositeClientModel(ctx, "")
+	toolMarkupGuard := newAnthropicTextToolMarkupGuard(c)
+	var toolMarkupLines []string
+	toolMarkupLineBytes := 0
+	var guardedContextDone, guardedClientDone <-chan struct{}
+	if toolMarkupGuard != nil {
+		guardedContextDone, guardedClientDone = ctx.Done(), c.Request.Context().Done()
+	}
 
 	for {
+		if toolMarkupGuard != nil && (ctx.Err() != nil || c.Request.Context().Err() != nil) {
+			cause := ctx.Err()
+			if cause == nil {
+				cause = c.Request.Context().Err()
+			}
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, cause
+		}
 		select {
+		case <-guardedContextDone:
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, ctx.Err()
+		case <-guardedClientDone:
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, c.Request.Context().Err()
 		case ev, ok := <-events:
 			if ok {
 				queueBudget.release(len(ev.line))
 			}
 			if !ok {
+				if toolMarkupGuard != nil && !sawTerminalEvent {
+					if deliveryErr := writeClaudeRecoveryEvent(w, map[string]any{"type": "error", "error": map[string]string{"type": "stream_incomplete", "message": "upstream stream ended without a terminal event"}}); deliveryErr != nil {
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, deliveryErr
+					}
+					if deliveryErr := FlushGatewayResponse(w); deliveryErr != nil {
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, deliveryErr
+					}
+				}
 				if !clientDisconnected {
 					// 兜底补刷，确保最后一个未以空行结尾的事件也能及时送达客户端。
 					flusher.Flush()
@@ -594,6 +646,75 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 
 			if !clientDisconnected {
+				if toolMarkupGuard != nil {
+					if line != "" {
+						if len(line)+1 > maxLineSize-toolMarkupLineBytes {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, errClaudeRecoveryFrameTooLarge
+						}
+						toolMarkupLineBytes += len(line) + 1
+						toolMarkupLines = append(toolMarkupLines, line)
+						continue
+					}
+					var frame claudeRecoveryFrameAssembler
+					for _, item := range toolMarkupLines {
+						if _, _, _, err := frame.line(item, maxLineSize); err != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, err
+						}
+					}
+					name, payload, ready, _ := frame.line("", maxLineSize)
+					var event map[string]any
+					if ready {
+						_ = json.Unmarshal([]byte(payload), &event)
+					}
+					if payload == "[DONE]" && toolMarkupGuard.rejected {
+						event = map[string]any{"type": "message_stop"}
+					}
+					if kind, _ := event["type"].(string); name != "" && name != "message" && name != kind {
+						if deliveryErr := writeClaudeRecoveryEvent(w, map[string]any{"type": "error", "error": map[string]string{"type": "stream_protocol_error", "message": "upstream stream protocol failure"}}); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(errClaudeRecoveryProtocol, deliveryErr)
+						}
+						if deliveryErr := FlushGatewayResponse(w); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(errClaudeRecoveryProtocol, deliveryErr)
+						}
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, errClaudeRecoveryProtocol
+					}
+					if event["type"] == "error" {
+						kind := firstNonEmpty(gjson.Get(payload, "error.type").String(), "api_error")
+						message := sanitizeUpstreamErrorMessage(gjson.Get(payload, "error.message").String())
+						semantic := &sseStreamErrorEventError{RawData: payload}
+						if deliveryErr := writeClaudeRecoveryEvent(w, map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": message}}); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(semantic, deliveryErr)
+						}
+						if deliveryErr := FlushGatewayResponse(w); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(semantic, deliveryErr)
+						}
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, semantic
+					}
+					frames, guardErr := toolMarkupGuard.filter(event, []string{strings.Join(toolMarkupLines, "\n") + "\n\n"})
+					toolMarkupLines = toolMarkupLines[:0]
+					toolMarkupLineBytes = 0
+					if guardErr != nil {
+						MarkOpsStreamFailure(c, anthropicToolMarkupErrorType, anthropicToolMarkupErrorType, anthropicToolMarkupErrorMessage, http.StatusBadGateway)
+						if deliveryErr := writeClaudeRecoveryEvent(w, map[string]any{"type": "error", "error": map[string]string{"type": anthropicToolMarkupErrorType, "message": anthropicToolMarkupErrorMessage}}); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(guardErr, deliveryErr)
+						}
+						if deliveryErr := FlushGatewayResponse(w); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(guardErr, deliveryErr)
+						}
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, guardErr
+					}
+					for _, output := range frames {
+						if _, err := io.WriteString(w, reverseToolNamesIfPresentString(c, output)); err != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, err
+						}
+					}
+					if len(frames) > 0 {
+						if err := FlushGatewayResponse(w); err != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, err
+						}
+					}
+					continue
+				}
 				restored := reverseToolNamesIfPresentString(c, line)
 				if _, err := io.WriteString(w, restored); err != nil {
 					clientDisconnected = true
@@ -624,6 +745,14 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			if s.rateLimitService != nil {
 				s.rateLimitService.HandleStreamTimeout(ctx, account, model)
 			}
+			if toolMarkupGuard != nil {
+				if deliveryErr := writeClaudeRecoveryEvent(w, map[string]any{"type": "error", "error": map[string]string{"type": "stream_timeout", "message": "upstream stream idle"}}); deliveryErr != nil {
+					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, deliveryErr
+				}
+				if deliveryErr := FlushGatewayResponse(w); deliveryErr != nil {
+					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, deliveryErr
+				}
+			}
 			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("stream data interval timeout")
 
 		case <-keepaliveCh:
@@ -639,11 +768,20 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				continue
 			}
 			if _, err := fmt.Fprint(w, "event: ping\ndata: {\"type\": \"ping\"}\n\n"); err != nil {
+				if toolMarkupGuard != nil {
+					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, err
+				}
 				clientDisconnected = true
 				logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected during keepalive ping, continue draining upstream for usage: account=%d", account.ID)
 				continue
 			}
-			flusher.Flush()
+			if toolMarkupGuard != nil {
+				if err := FlushGatewayResponse(w); err != nil {
+					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, err
+				}
+			} else {
+				flusher.Flush()
+			}
 			lastDataAt = time.Now()
 			resetKeepaliveTimer()
 		}

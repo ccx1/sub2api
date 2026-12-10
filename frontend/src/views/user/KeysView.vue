@@ -164,10 +164,11 @@
             <div class="group/dropdown relative">
               <button
                 :ref="(el) => setGroupButtonRef(row.id, el)"
-                @click="openGroupSelector(row)"
+                @click="configuredKeyGroupIDs(row).length > 1 ? editKey(row) : openGroupSelector(row)"
                 class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
-                :title="t('keys.clickToChangeGroup')"
+                :title="t('keys.primaryGroupHint')"
               >
+                <span v-if="configuredKeyGroupIDs(row).length > 1" class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.primaryGroup') }}</span>
                 <span v-if="row.group?.exclusive_owner_user_id" class="text-xs font-medium text-cyan-700 dark:text-cyan-300">{{ t('sharedPool.exclusive.groupLabel', { platform: row.group.platform }) }} · {{ t('sharedPool.exclusive.ownerAccess') }}</span>
                 <GroupBadge
                   v-else-if="row.group"
@@ -184,7 +185,10 @@
                 <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
                   t('keys.noGroup')
                 }}</span>
-                <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
+                <span v-if="configuredKeyGroupIDs(row).length > 1" class="text-xs text-primary-600 dark:text-primary-400" data-testid="key-additional-count">
+                  {{ t(multiGroupEnabled ? 'keys.multiGroupCount' : 'keys.savedAdditionalGroupCount', { count: configuredKeyGroupIDs(row).length - 1 }) }}
+                </span>
+                <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.primaryGroup') }}</span>
                 <svg
                   class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
                   fill="none"
@@ -253,23 +257,25 @@
               <div class="flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.today') }}:</span>
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   data-test="usage-pending"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
+                <span v-else-if="usageStats[row.id] && !usageFailed" class="font-medium text-gray-900 dark:text-white">
                   {{ formatUsageCost(row.id, 'today_actual_cost') }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <div class="mt-0.5 flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t(usagePreset === '30days' ? 'keys.total' : 'keys.selectedPeriod') }}:</span>
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
+                <span v-else-if="usageStats[row.id] && !usageFailed" class="font-medium text-gray-900 dark:text-white">
                   {{ formatUsageCost(row.id, 'total_actual_cost') }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
@@ -604,11 +610,11 @@
         </fieldset>
 
         <div>
-          <label class="input-label" for="key-form-group">{{ t('keys.groupLabel') }}</label>
+          <label class="input-label" for="key-form-group">{{ t('keys.primaryGroup') }}</label>
           <Select
             :key="showEditModal ? 'edit' : createProvider"
             id="key-form-group"
-            :aria-label="t('keys.groupLabel')"
+            :aria-label="t('keys.primaryGroup')"
             v-model="formData.group_id"
             :options="formGroupOptions"
             :placeholder="t('keys.selectGroup')"
@@ -652,6 +658,17 @@
               />
             </template>
           </Select>
+          <p class="input-hint">{{ t('keys.primaryGroupHint') }}</p>
+          <KeyAdditionalGroups
+            v-if="!publicSettingsLoading && multiGroupEnabled"
+            :model-value="formData.group_ids"
+            :groups="groups"
+            :primary-group-id="formData.group_id"
+            :user-rates="userGroupRates"
+            :disabled="submitting || groupPricingLoading"
+            @update:model-value="updateAdditionalGroups"
+          />
+          <p v-else-if="!publicSettingsLoading" class="input-hint" data-testid="key-single-group-hint">{{ t('keys.singleGroupHint') }}</p>
         </div>
 
         <!-- Custom Key Section (only for create) -->
@@ -1191,44 +1208,35 @@
       @close="closeCodexQuickConfigModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
+    <!-- CC Switch import options -->
     <BaseDialog
-      :show="showCcsClientSelect"
-      :title="t('keys.ccsClientSelect.title')"
+      :show="pendingCcsRow !== null"
+      :title="t(selectingCodexTransport ? 'keys.ccsClientSelect.transportTitle' : 'keys.ccsClientSelect.title')"
       width="narrow"
       @close="closeCcsClientSelect"
     >
       <div class="space-y-4">
-        <p class="text-sm text-gray-600 dark:text-gray-400">
+        <p v-if="!selectingCodexTransport" class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.ccsClientSelect.description') }}
-	        </p>
-	        <div class="grid grid-cols-2 gap-3">
-	          <button
-	            @click="handleCcsClientSelect('claude')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.claudeCode')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.claudeCodeDesc')
-	            }}</span>
-	          </button>
-	          <button
-	            @click="handleCcsClientSelect('gemini')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="sparkles" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.geminiCli')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.geminiCliDesc')
-	            }}</span>
-	          </button>
-	        </div>
-	      </div>
+        </p>
+        <div class="grid grid-cols-2 gap-3">
+          <button
+            v-for="option in ccsClientOptions"
+            :key="option.clientType"
+            type="button"
+            @click="handleCcsClientSelect(option.clientType)"
+            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
+          >
+            <Icon :name="option.icon" size="xl" class="text-gray-600 dark:text-gray-400" />
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              t(`keys.ccsClientSelect.${option.label}`)
+            }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{
+              t(`keys.ccsClientSelect.${option.label}Desc`)
+            }}</span>
+          </button>
+        </div>
+      </div>
       <template #footer>
         <div class="flex justify-end">
           <button @click="closeCcsClientSelect" class="btn btn-secondary">
@@ -1331,6 +1339,7 @@ import ApiKeyPolicySummary from '@/components/keys/ApiKeyPolicySummary.vue'
 import UserKeyRiskNotices from '@/features/ip-audit/UserKeyRiskNotices.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
+import KeyAdditionalGroups from '@/components/keys/KeyAdditionalGroups.vue'
 	import DataTable from '@/components/common/DataTable.vue'
 	import Pagination from '@/components/common/Pagination.vue'
 	import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -1351,7 +1360,7 @@ import { formatDateTime, formatDateLocalInput, getBrowserTimeZone } from '@/util
 import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
-import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
+import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, configuredKeyGroupIDs, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
 import {
   CC_SWITCH_USAGE_SCRIPT,
   buildCcSwitchImportDeeplink,
@@ -1638,9 +1647,18 @@ const showResetQuotaDialog = ref(false)
 const showResetRateLimitDialog = ref(false)
 const showUseKeyModal = ref(false)
 const showCodexQuickConfigModal = ref(false)
-const showCcsClientSelect = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
+const selectingCodexTransport = computed(() => pendingCcsRow.value?.group?.platform === 'openai')
+const ccsClientOptions = computed(() => selectingCodexTransport.value
+  ? [
+      { clientType: 'codex-http', icon: 'terminal', label: 'codexHttp' },
+      { clientType: 'codex-websocket', icon: 'terminal', label: 'codexWebSocket' }
+    ] as const
+  : [
+      { clientType: 'claude', icon: 'terminal', label: 'claudeCode' },
+      { clientType: 'gemini', icon: 'sparkles', label: 'geminiCli' }
+    ] as const)
 const selectedKey = ref<ApiKey | null>(null)
 const selectedCodexQuickConfigPlatform = computed(() => {
   const platform = selectedKey.value?.group?.platform
@@ -1650,6 +1668,8 @@ const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
 const publicSettings = ref<PublicSettings | null>(null)
 const publicSettingsLoading = ref(true)
+const multiGroupEnabled = computed(() => publicSettings.value?.api_key_multi_group_enabled === true)
+const additionalGroupsEdited = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
 const columnDropdownRef = ref<HTMLElement | null>(null)
 const dropdownPosition = ref<{ top?: number; bottom?: number; left: number } | null>(null)
@@ -1674,6 +1694,7 @@ const formData = ref({
   name: '',
   concurrency_limit: 0 as number | string,
   group_id: null as number | null,
+  group_ids: [] as number[],
   status: 'active' as 'active' | 'inactive',
   use_custom_key: false,
   custom_key: '',
@@ -1697,6 +1718,16 @@ const concurrencyLimitError = computed(() => {
   const limit = Number(formData.value.concurrency_limit)
   return Number.isSafeInteger(limit) && limit >= 0 ? '' : t('keys.concurrencyLimitInvalid')
 })
+
+const selectedFormGroupIDs = (): number[] => [...new Set([
+  ...(formData.value.group_id === null ? [] : [formData.value.group_id]),
+  ...formData.value.group_ids.filter(id => id !== formData.value.group_id)
+])]
+
+const updateAdditionalGroups = (ids: number[]) => {
+  formData.value.group_ids = ids
+  additionalGroupsEdited.value = true
+}
 
 const queuePolicyDescription = computed(() => {
   if (Number(formData.value.concurrency_limit) === 0) return t('keys.queueNotApplicable')
@@ -1846,9 +1877,9 @@ const loadApiKeys = async () => {
   abortController = controller
   const { signal } = controller
   loading.value = true
+  usageStats.value = {}
   usageLoading.value = false
   usageFailed.value = false
-  usageStats.value = {}
   const range = { start_date: usageStartDate.value, end_date: usageEndDate.value, timezone: getBrowserTimeZone() }
   try {
     // Build filters
@@ -2003,12 +2034,14 @@ const handleSort = (key: string, order: 'asc' | 'desc') => {
 
 const editKey = (key: ApiKey) => {
   selectedKey.value = key
+  additionalGroupsEdited.value = false
   const hasIPRestriction = (key.ip_whitelist?.length > 0) || (key.ip_blacklist?.length > 0)
   const hasExpiration = !!key.expires_at
   formData.value = {
     name: key.name,
     concurrency_limit: key.concurrency_limit ?? 0,
     group_id: key.group_id,
+    group_ids: configuredKeyGroupIDs(key).filter(id => id !== key.group_id),
     status: key.status === 'quota_exhausted' || key.status === 'expired' ? 'inactive' : key.status,
     use_custom_key: false,
     custom_key: '',
@@ -2114,6 +2147,11 @@ const handleSubmit = async () => {
   }
   const concurrencyLimit = Number(formData.value.concurrency_limit)
 
+  if (multiGroupEnabled.value && selectedFormGroupIDs().length > 20) {
+    appStore.showError(t('keys.groupLimitExceeded'))
+    return
+  }
+
   // Validate group_id is required
   if (formData.value.group_id === null) {
     appStore.showError(t('keys.groupRequired'))
@@ -2182,6 +2220,10 @@ const handleSubmit = async () => {
         rate_limit_1d: rateLimitData.rate_limit_1d,
         rate_limit_7d: rateLimitData.rate_limit_7d,
       }
+      // A primary-only edit stays compatible with concurrent additional-group changes.
+      if (multiGroupEnabled.value && additionalGroupsEdited.value) {
+        updates.group_ids = selectedFormGroupIDs()
+      }
       if (shouldSubmitEditStatus(selectedKey.value, formData.value.status)) {
         updates.status = formData.value.status
       }
@@ -2198,7 +2240,8 @@ const handleSubmit = async () => {
         quota,
         expiresInDays,
         rateLimitData,
-        concurrencyLimit
+        concurrencyLimit,
+        multiGroupEnabled.value ? selectedFormGroupIDs() : undefined
       )
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
@@ -2241,10 +2284,12 @@ const closeModals = () => {
   showCreateModal.value = false
   showEditModal.value = false
   selectedKey.value = null
+  additionalGroupsEdited.value = false
   formData.value = {
     name: '',
     concurrency_limit: 0,
     group_id: null,
+    group_ids: [],
     status: 'active',
     use_custom_key: false,
     custom_key: '',
@@ -2358,14 +2403,11 @@ const importToMagpie = (row: ApiKey) => {
 const importToCcswitch = (row: ApiKey) => {
   const platform = row.group?.platform || 'anthropic'
 
-  // For antigravity platform, show client selection dialog
-  if (platform === 'antigravity') {
+  if (platform === 'antigravity' || platform === 'openai') {
     pendingCcsRow.value = row
-    showCcsClientSelect.value = true
     return
   }
 
-  // For other platforms, execute directly
   executeCcsImport(row, platform === 'gemini' ? 'gemini' : 'claude')
 }
 
@@ -2400,15 +2442,12 @@ const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
 }
 
 const handleCcsClientSelect = (clientType: CcSwitchClientType) => {
-  if (pendingCcsRow.value) {
-    executeCcsImport(pendingCcsRow.value, clientType)
-  }
-  showCcsClientSelect.value = false
-  pendingCcsRow.value = null
+  const row = pendingCcsRow.value
+  closeCcsClientSelect()
+  if (row) executeCcsImport(row, clientType)
 }
 
 const closeCcsClientSelect = () => {
-  showCcsClientSelect.value = false
   pendingCcsRow.value = null
 }
 

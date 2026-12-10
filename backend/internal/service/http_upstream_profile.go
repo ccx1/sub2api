@@ -50,6 +50,16 @@ const (
 
 type httpUpstreamProfileContextKey struct{}
 type httpUpstreamDisableRedirectsContextKey struct{}
+type httpUpstreamPreservePayloadContextKey struct{}
+
+func WithHTTPUpstreamPayloadPreserved(ctx context.Context) context.Context {
+	return context.WithValue(ctx, httpUpstreamPreservePayloadContextKey{}, true)
+}
+
+func HTTPUpstreamPayloadPreserved(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(httpUpstreamPreservePayloadContextKey{}) == true
+}
+
 type httpUpstreamPublicHostsOnlyContextKey struct{}
 
 // WithHTTPUpstreamProfile injects an upstream transport profile into ctx.

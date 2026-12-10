@@ -1,4 +1,9 @@
 export default {
+  videoCreatePath: '视频创建上游路径',
+  videoCreatePathHint: '仅影响当前 OpenAI API Key 账号的视频创建请求；查询和下载沿用原任务路径。按供应商支持选择，默认 /v1/videos。',
+  videoCreatePathInvalid: '视频创建路径只能选择 /v1/videos 或 /v1/videos/generations。',
+	claudeRecovery: 'Claude 工具文本恢复',
+	claudeRecoveryHint: '默认关闭。缓冲完整响应，识别工具调用误输出为文本后，同账号最多重试一次；丢弃尝试费用由平台承担。与原始正文透传互斥。',
   imageMinimum: '每张图片最低收费',
   imageMinimumHint: '仅 OpenAI 分组按 Token 生图适用；留空关闭，最多八位小数。不会修改原始用量或上游成本。',
   importScheduling: 'OAuth 新账号调度',

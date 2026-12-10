@@ -184,9 +184,10 @@ func TestGatewayOpenAICompatibleHandlersClaudeCodeOnlyFallback(t *testing.T) {
 
 				primaryGroupIDRef := primaryGroupID
 				apiKey := &service.APIKey{
-					ID: 9320, UserID: 9330, GroupID: &primaryGroupIDRef, Group: primary, Status: service.StatusActive,
-					User: &service.User{ID: 9330, Concurrency: 10, Balance: 100},
+					ID: 9320, UserID: 9330, Key: "sk-fallback-fixture", GroupID: &primaryGroupIDRef, Group: primary, Status: service.StatusActive,
+					User: &service.User{ID: 9330, Status: service.StatusActive, Concurrency: 10, Balance: 100},
 				}
+				h.apiKeyService = newGatewaySelectionAuthService(cfg, apiKey)
 				recorder := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(recorder)
 				ctx := context.WithValue(context.Background(), ctxkey.Group, primary)

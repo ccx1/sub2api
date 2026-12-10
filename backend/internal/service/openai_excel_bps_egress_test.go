@@ -175,10 +175,10 @@ func TestExcelBPSStreamDisconnectQuarantinesAndCompletionHeals(t *testing.T) {
 	rec, _, err := forwardExcelBPSEgress(t, s, account)
 	require.Error(t, err)
 	require.Contains(t, rec.Body.String(), "basispoints_stream_incomplete")
-	require.True(t, s.getOpenAIProxyStreamCircuit().isBlocked(91, time.Now()))
+	require.True(t, s.getOpenAIProxyStreamCircuit().isBlocked(circuitTestKey(account.ID, 91), time.Now()))
 
 	wire = excelBPSEgressCompletedWire
 	_, _, err = forwardExcelBPSEgress(t, s, account)
 	require.NoError(t, err)
-	require.False(t, s.getOpenAIProxyStreamCircuit().isBlocked(91, time.Now()))
+	require.False(t, s.getOpenAIProxyStreamCircuit().isBlocked(circuitTestKey(account.ID, 91), time.Now()))
 }

@@ -878,8 +878,9 @@ func ProvideOpsIngressRejectAggregator(opsRepo OpsRepository, opsService *OpsSer
 }
 
 // ProvideSettingService wires SettingService with group reader and proxy repo.
-func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config, vm2api *VM2APIService) *SettingService {
+func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config, vm2api *VM2APIService, usagePolicy *GroupUsagePolicyService) *SettingService {
 	svc := NewSettingService(settingRepo, cfg)
+	svc.groupUsagePolicy = usagePolicy
 	svc.SetVM2APIService(vm2api)
 	svc.scopedAdminKeyRepo = scopedKeys
 	svc.SetDefaultSubscriptionGroupReader(groupRepo)
@@ -939,6 +940,8 @@ func ProvideAPIKeyService(
 	billingCacheService *BillingCacheService,
 	concurrencyService *ConcurrencyService,
 	groupProtection *GroupAntiDistillationService,
+	usagePolicy *GroupUsagePolicyService,
+	groupPolicy *SettingService,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
@@ -947,6 +950,8 @@ func ProvideAPIKeyService(
 	}
 	svc.SetConcurrencyService(concurrencyService)
 	svc.SetGroupAntiDistillationService(groupProtection)
+	svc.SetGroupUsagePolicy(usagePolicy)
+	svc.SetGroupPolicy(groupPolicy)
 	return svc
 }
 
@@ -991,10 +996,11 @@ var ProviderSet = wire.NewSet(
 	NewOpenAIGatewayService,
 	ProvideOpenAIGatewayOptions,
 	NewGroupAntiDistillationService,
+	NewGroupUsagePolicyService,
 	ProvideImageStorageSettingService,
 	ProvideImageTaskService,
 	ProvideBatchImageModelPricingResolver,
-	NewBatchImagePublicService,
+	ProvideBatchImagePublicService,
 	NewBatchImageDownloadService,
 	ProvideBatchImageCleanupService,
 	ProvideBatchImageWorkerRuntime,
@@ -1017,7 +1023,7 @@ var ProviderSet = wire.NewSet(
 	NewAntigravityOAuthService,
 	ProvideOAuthRefreshAPI,
 	ProvideGeminiTokenProvider,
-	NewGeminiMessagesCompatService,
+	ProvideGeminiMessagesCompatService,
 	ProvideAntigravityTokenProvider,
 	ProvideGrokTokenProvider,
 	ProvideOpenAITokenProvider,
@@ -1130,8 +1136,8 @@ func ProvideAntiDegradeService(admin AdminService, cfg *config.Config, plugins *
 	return svc
 }
 
-func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService, rpm RPMCache, groupProtection *GroupAntiDistillationService) []OpenAIGatewayOption {
-	return []OpenAIGatewayOption{func(s *OpenAIGatewayService) {
+func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService, rpm RPMCache, groupProtection *GroupAntiDistillationService, tlsProfiles *TLSFingerprintProfileService) []OpenAIGatewayOption {
+	return []OpenAIGatewayOption{WithOpenAIGatewayTLSProfiles(tlsProfiles), func(s *OpenAIGatewayService) {
 		s.excelGrant = excel
 		s.rpmCache = rpm
 		s.SetGroupAntiDistillationService(groupProtection)
@@ -1180,7 +1186,8 @@ func ProvideBalanceNotifyService(emailService *EmailService, settingRepo Setting
 }
 
 // ProvidePaymentService creates PaymentService and attaches notification email delivery.
-func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService) *PaymentService {
+func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, cfg *config.Config, encryptor SecretEncryptor) *PaymentService {
+	configureBEpusdtRuntime(cfg, encryptor)
 	svc := NewPaymentService(entClient, registry, loadBalancer, redeemService, subscriptionSvc, configService, userRepo, groupRepo, affiliateService)
 	svc.SetNotificationEmailService(notificationEmailService)
 	return svc

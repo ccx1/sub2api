@@ -73,7 +73,7 @@ func TestCheckErrorPolicy_GeminiAccounts(t *testing.T) {
 			},
 			statusCode: 429,
 			body:       []byte(`{"error":"rate limited"}`),
-			expected:   ErrorPolicyMatched,
+			expected:   ErrorPolicyNone,
 		},
 		{
 			name: "gemini_apikey_custom_codes_miss",
@@ -537,7 +537,7 @@ func TestHandleGeminiUpstreamError_PoolMode429(t *testing.T) {
 			expectRateLimited: false,
 		},
 		{
-			name: "custom_error_codes_hit_overrides_pool_mode",
+			name: "custom_error_codes_hit_keeps_apikey_schedulable",
 			account: &Account{
 				ID:       601,
 				Platform: PlatformGemini,
@@ -548,7 +548,7 @@ func TestHandleGeminiUpstreamError_PoolMode429(t *testing.T) {
 					"custom_error_codes":         []any{float64(429)},
 				},
 			},
-			expectRateLimited: true,
+			expectRateLimited: false,
 		},
 		{
 			name: "custom_error_codes_miss_skips",
@@ -565,13 +565,13 @@ func TestHandleGeminiUpstreamError_PoolMode429(t *testing.T) {
 			expectRateLimited: false,
 		},
 		{
-			name: "non_pool_apikey_still_rate_limited",
+			name: "non_pool_apikey_stays_schedulable",
 			account: &Account{
 				ID:       603,
 				Platform: PlatformGemini,
 				Type:     AccountTypeAPIKey,
 			},
-			expectRateLimited: true,
+			expectRateLimited: false,
 		},
 		{
 			name: "oauth_account_ignores_pool_mode_flag",
@@ -732,9 +732,8 @@ func TestHandleGeminiUpstreamError_VertexAccountScoped429UsesShortCooldown(t *te
 	}
 }
 
-// Vertex 共享容量形态的 429 只对 Vertex 账号豁免冷却：AI Studio 官方 API Key 与 Code Assist OAuth
-// 收到同样的响应体仍按各自语义冷却。
-func TestHandleGeminiUpstreamError_SharedCapacityBodyStillCoolsNonVertexAccounts(t *testing.T) {
+// 同一容量错误下 API Key 不冷却，Code Assist OAuth 仍按原有语义处理。
+func TestHandleGeminiUpstreamError_SharedCapacityBodyRespectsAccountType(t *testing.T) {
 	body := []byte(`{"error":{"code":429,"message":"Resource exhausted. Please try again later. Please refer to https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429 for more details.","status":"RESOURCE_EXHAUSTED"}}`)
 	tests := []struct {
 		name    string
@@ -758,6 +757,10 @@ func TestHandleGeminiUpstreamError_SharedCapacityBodyStillCoolsNonVertexAccounts
 
 			svc.handleGeminiUpstreamError(context.Background(), tt.account, http.StatusTooManyRequests, http.Header{}, body)
 
+			if tt.account.Type == AccountTypeAPIKey {
+				require.Zero(t, repo.rateLimitCalls)
+				return
+			}
 			require.Equal(t, 1, repo.rateLimitCalls)
 			require.Equal(t, tt.account.ID, repo.lastRateLimitID)
 		})
@@ -786,8 +789,7 @@ func TestHandleGeminiUpstreamError_VertexMessageRetryHintUsesParsedDelay(t *test
 	require.WithinDuration(t, before.Add(5*time.Second), repo.lastRateLimitReset, 2*time.Second)
 }
 
-// API Key（AI Studio）无法解析重置时间时仍冷却到 PST 午夜，行为保持不变。
-func TestHandleGeminiUpstreamError_APIKeyFallbackStillPSTMidnight(t *testing.T) {
+func TestHandleGeminiUpstreamError_APIKeySkipsPSTMidnightCooldown(t *testing.T) {
 	repo := &rateLimit429AccountRepoStub{}
 	svc := &GeminiMessagesCompatService{accountRepo: repo}
 
@@ -800,58 +802,48 @@ func TestHandleGeminiUpstreamError_APIKeyFallbackStillPSTMidnight(t *testing.T) 
 
 	svc.handleGeminiUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{}, body)
 
-	require.Equal(t, 1, repo.rateLimitCalls)
-	require.Equal(t, int64(603), repo.lastRateLimitID)
-	expected := time.Unix(*nextGeminiDailyResetUnix(), 0)
-	require.WithinDuration(t, expected, repo.lastRateLimitReset, 5*time.Second)
+	require.Zero(t, repo.rateLimitCalls)
+	require.Zero(t, repo.lastRateLimitID)
+	require.True(t, repo.lastRateLimitReset.IsZero())
 }
 
-// 第三方上游 API Key 的 429 不套用 AI Studio 每日配额语义：只认显式重试时长，
-// 否则走全局 429 兜底冷却（未配置时默认 5 秒）。
+// 官方和第三方 API Key 的 429 均不写入限流状态，包括携带显式重试时间的响应。
 func TestHandleGeminiUpstreamError_ThirdPartyAPIKey429(t *testing.T) {
 	const relayBaseURL = "https://relay.example.com"
 	tests := []struct {
-		name       string
-		baseURL    string
-		body       string
-		expectWait time.Duration
-		pstNight   bool
+		name    string
+		baseURL string
+		body    string
 	}{
 		{
-			name:       "no_reset_time_uses_global_fallback",
-			baseURL:    relayBaseURL,
-			body:       `{"error":{"code":429,"message":"You have exhausted your capacity on this model. Your quota will reset after 6h53m10s."}}`,
-			expectWait: defaultRateLimit429CooldownSeconds * time.Second,
+			name:    "no_reset_time",
+			baseURL: relayBaseURL,
+			body:    `{"error":{"code":429,"message":"You have exhausted your capacity on this model. Your quota will reset after 6h53m10s."}}`,
 		},
 		{
-			name:       "daily_quota_message_not_treated_as_pst_midnight",
-			baseURL:    relayBaseURL,
-			body:       `{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 50 per day"}}`,
-			expectWait: defaultRateLimit429CooldownSeconds * time.Second,
+			name:    "daily_quota_message_not_treated_as_pst_midnight",
+			baseURL: relayBaseURL,
+			body:    `{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 50 per day"}}`,
 		},
 		{
-			name:       "explicit_quota_reset_delay_respected",
-			baseURL:    relayBaseURL,
-			body:       `{"error":{"code":429,"message":"rate limit","details":[{"metadata":{"quotaResetDelay":"42s"}}]}}`,
-			expectWait: 42 * time.Second,
+			name:    "explicit_quota_reset_delay",
+			baseURL: relayBaseURL,
+			body:    `{"error":{"code":429,"message":"rate limit","details":[{"metadata":{"quotaResetDelay":"42s"}}]}}`,
 		},
 		{
-			name:       "explicit_retry_delay_wins_over_daily_quota_message",
-			baseURL:    relayBaseURL,
-			body:       `{"error":{"code":429,"message":"Quota exceeded: 50 per day","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]}}`,
-			expectWait: 39 * time.Second,
+			name:    "explicit_retry_delay_with_daily_quota_message",
+			baseURL: relayBaseURL,
+			body:    `{"error":{"code":429,"message":"Quota exceeded: 50 per day","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"39s"}]}}`,
 		},
 		{
-			name:       "invalid_retry_delay_uses_global_fallback",
-			baseURL:    relayBaseURL,
-			body:       `{"error":{"code":429,"message":"rate limit","details":[{"metadata":{"quotaResetDelay":"invalid"}}]}}`,
-			expectWait: defaultRateLimit429CooldownSeconds * time.Second,
+			name:    "invalid_retry_delay",
+			baseURL: relayBaseURL,
+			body:    `{"error":{"code":429,"message":"rate limit","details":[{"metadata":{"quotaResetDelay":"invalid"}}]}}`,
 		},
 		{
-			name:     "official_base_url_keeps_pst_midnight",
-			baseURL:  "https://generativelanguage.googleapis.com/",
-			body:     `{"error":{"code":429,"message":"rate limit"}}`,
-			pstNight: true,
+			name:    "official_base_url",
+			baseURL: "https://generativelanguage.googleapis.com/",
+			body:    `{"error":{"code":429,"message":"rate limit"}}`,
 		},
 	}
 
@@ -869,17 +861,11 @@ func TestHandleGeminiUpstreamError_ThirdPartyAPIKey429(t *testing.T) {
 				Credentials: map[string]any{"base_url": tt.baseURL},
 			}
 
-			before := time.Now()
 			svc.handleGeminiUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{}, []byte(tt.body))
 
-			require.Equal(t, 1, repo.rateLimitCalls)
-			require.Equal(t, int64(700), repo.lastRateLimitID)
-			if tt.pstNight {
-				expected := time.Unix(*nextGeminiDailyResetUnix(), 0)
-				require.WithinDuration(t, expected, repo.lastRateLimitReset, 5*time.Second)
-				return
-			}
-			require.WithinDuration(t, before.Add(tt.expectWait), repo.lastRateLimitReset, 2*time.Second)
+			require.Zero(t, repo.rateLimitCalls)
+			require.Zero(t, repo.lastRateLimitID)
+			require.True(t, repo.lastRateLimitReset.IsZero())
 		})
 	}
 }
@@ -891,12 +877,11 @@ func TestHandleGeminiUpstreamError_ThirdPartyWithoutRateLimitService(t *testing.
 		ID: 701, Platform: PlatformGemini, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{"base_url": "https://relay.example.com"},
 	}
-	before := time.Now()
 	svc.handleGeminiUpstreamError(context.Background(), account, http.StatusTooManyRequests,
 		http.Header{}, []byte(`{"error":{"message":"Quota exceeded: 50 per day"}}`))
-	require.Equal(t, 1, repo.rateLimitCalls)
-	require.Equal(t, account.ID, repo.lastRateLimitID)
-	require.WithinDuration(t, before.Add(defaultRateLimit429CooldownSeconds*time.Second), repo.lastRateLimitReset, 2*time.Second)
+	require.Zero(t, repo.rateLimitCalls)
+	require.Zero(t, repo.lastRateLimitID)
+	require.True(t, repo.lastRateLimitReset.IsZero())
 }
 
 type geminiErrorPolicyRepo struct {

@@ -759,6 +759,8 @@ const purchaseNavLabel = computed(() => {
   }
 })
 const flagAffiliate = makeSidebarFlag(FeatureFlags.affiliate)
+const flagAgentReseller = makeSidebarFlag(FeatureFlags.agentReseller)
+const flagAffiliateOrAgent = () => flagAffiliate() || flagAgentReseller()
 const flagRiskControl = makeSidebarFlag(FeatureFlags.riskControl)
 const flagPluginManagement = makeSidebarFlag(FeatureFlags.pluginManagement)
 const flagMCP = makeSidebarFlag(FeatureFlags.mcp)
@@ -789,7 +791,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagPayment },
     { path: '/redeem', label: t('nav.redeem'), icon: GiftIcon, hideInSimpleMode: true },
     { path: '/lottery', label: t('lottery.title'), icon: GiftIcon, hideInSimpleMode: true },
-    { path: '/affiliate', label: t('nav.affiliate'), icon: UsersIcon, hideInSimpleMode: true, featureFlag: flagAffiliate },
+    { path: '/affiliate', label: t('nav.affiliate'), icon: UsersIcon, hideInSimpleMode: true, featureFlag: flagAffiliateOrAgent },
     { path: '/profile', label: t('nav.profile'), icon: UserIcon },
     { path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon, featureFlag: flagMCP },
     ...customMenuItemsForUser.value.map((item): NavItem => ({
@@ -852,9 +854,11 @@ const adminNavItems = computed((): NavItem[] => {
     // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
+    { path: '/admin/media-generation', label: t('mediaGeneration.title'), icon: BatchImageIcon },
     { path: '/admin/vm-management', label: t('vm2api.managementTitle'), icon: ServerIcon, featureFlag: () => vm2apiFeatureStore.enabled },
     { path: '/admin/strategy', label: t('nav.strategyManagement'), icon: ShieldIcon, expandOnly: true, children: [
       { path: '/admin/account-protection', label: t('accountProtection.title'), icon: ShieldIcon },
+      { path: '/admin/oauth-address-policy', label: t('oauthAddressPolicy.title'), icon: GlobeIcon },
       { path: '/admin/codex-ticket-settings', label: t('codexTicketSettings.title'), icon: TicketIcon },
       { path: '/admin/borrowing-policy', label: t('admin.astraGateway.policyTitle'), icon: TicketIcon },
       { path: '/admin/codex-request-strategy', label: t('codexRequestStrategy.title'), icon: ShieldIcon },
@@ -895,8 +899,9 @@ const adminNavItems = computed((): NavItem[] => {
       icon: UsersIcon,
       hideInSimpleMode: true,
       expandOnly: true,
-      featureFlag: flagAffiliate,
+      featureFlag: flagAffiliateOrAgent,
       children: [
+        { path: '/admin/affiliates/agents', label: t('nav.agentReseller'), icon: UsersIcon, featureFlag: flagAgentReseller },
         { path: '/admin/affiliates/invites', label: t('nav.affiliateInviteRecords'), icon: UsersIcon },
         { path: '/admin/affiliates/rebates', label: t('nav.affiliateRebateRecords'), icon: OrderIcon },
         { path: '/admin/affiliates/transfers', label: t('nav.affiliateTransferRecords'), icon: CreditCardIcon },

@@ -87,6 +87,7 @@ type Config struct {
 	LinuxDo                 LinuxDoConnectConfig          `mapstructure:"linuxdo_connect"`
 	WeChat                  WeChatConnectConfig           `mapstructure:"wechat_connect"`
 	OIDC                    OIDCConnectConfig             `mapstructure:"oidc_connect"`
+	QQ                      QQConnectConfig               `mapstructure:"qq_connect"`
 	DingTalk                DingTalkConnectConfig         `mapstructure:"dingtalk_connect"`
 	GitHubOAuth             EmailOAuthProviderConfig      `mapstructure:"github_oauth"`
 	GoogleOAuth             EmailOAuthProviderConfig      `mapstructure:"google_oauth"`
@@ -117,9 +118,19 @@ type Config struct {
 	SimpleModeKeyRateLimitEnabled bool `mapstructure:"simple_mode_key_rate_limit_enabled" yaml:"simple_mode_key_rate_limit_enabled"`
 }
 
-// SimpleModeConfig controls startup behavior in simple mode.
+// SimpleModeConfig controls optional behavior in simple mode.
 type SimpleModeConfig struct {
 	AutoCreateDefaultGroups bool `mapstructure:"auto_create_default_groups" yaml:"auto_create_default_groups"`
+	GroupIsolation          bool `mapstructure:"group_isolation" yaml:"group_isolation"`
+}
+
+// UsesSharedSimpleModePool reports whether scheduling may ignore account group bindings.
+func (c *Config) UsesSharedSimpleModePool() bool {
+	return c != nil && c.RunMode == RunModeSimple && !c.SimpleMode.GroupIsolation
+}
+
+func (c *Config) SimpleModeGroupIsolationEnabled() bool {
+	return c != nil && c.RunMode == RunModeSimple && c.SimpleMode.GroupIsolation
 }
 
 // MCPConfig fixes the public resource URL used by OAuth discovery and tokens.
@@ -421,6 +432,32 @@ type OIDCConnectConfig struct {
 	UserInfoEmailPath    string `mapstructure:"userinfo_email_path"`
 	UserInfoIDPath       string `mapstructure:"userinfo_id_path"`
 	UserInfoUsernamePath string `mapstructure:"userinfo_username_path"`
+}
+
+const QQConnectDefaultFrontendRedirectURL = "/auth/qq/callback"
+
+type QQConnectConfig struct {
+	Enabled             bool   `mapstructure:"enabled"`
+	AppID               string `mapstructure:"app_id"`
+	AppKey              string `mapstructure:"app_key"`
+	RedirectURL         string `mapstructure:"redirect_url"`
+	FrontendRedirectURL string `mapstructure:"frontend_redirect_url"`
+}
+
+func (c QQConnectConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.AppID) == "" || strings.TrimSpace(c.AppKey) == "" {
+		return fmt.Errorf("qq_connect.app_id and qq_connect.app_key are required")
+	}
+	if err := ValidateAbsoluteHTTPURL(c.RedirectURL); err != nil {
+		return fmt.Errorf("qq_connect.redirect_url: %w", err)
+	}
+	if err := ValidateFrontendRedirectURL(c.FrontendRedirectURL); err != nil {
+		return fmt.Errorf("qq_connect.frontend_redirect_url: %w", err)
+	}
+	return nil
 }
 
 type DingTalkConnectConfig struct {
@@ -1004,6 +1041,8 @@ type BillingConfig struct {
 // 估算失败或 Redis 不可用时 fail-open，退回旧的仅余额 > 阈值检查。
 type InflightReservationConfig struct {
 	Enabled bool `mapstructure:"enabled"`
+	// 所有共享Redis写进程升级后才可统一启用；回滚后重新启用需使用新标记。
+	AggregationEpoch string `mapstructure:"aggregation_epoch"`
 	// TTLSeconds 单条预留的最长存活时间；进程崩溃等泄漏的预留到期自动失效。
 	TTLSeconds int `mapstructure:"ttl_seconds"`
 	// DefaultMaxTokens 请求未携带 max_tokens 时用于估算的输出 token 数。
@@ -1056,8 +1095,11 @@ type UpstreamRequestCompressionRule struct {
 
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
-	OpenAI400OmitEncryptedHistoryEnabled bool `mapstructure:"openai_400_omit_encrypted_history_enabled"`
-	OpenAI409OmitEncryptedHistoryEnabled bool `mapstructure:"openai_409_omit_encrypted_history_enabled"`
+	DeepseekFileMaxCount                 int   `mapstructure:"deepseek_file_max_count"`
+	DeepseekFileMaxBytes                 int64 `mapstructure:"deepseek_file_max_bytes"`
+	AllowUnbilledDeepseekDocumentParsing bool  `mapstructure:"allow_unbilled_deepseek_document_parsing"`
+	OpenAI400OmitEncryptedHistoryEnabled bool  `mapstructure:"openai_400_omit_encrypted_history_enabled"`
+	OpenAI409OmitEncryptedHistoryEnabled bool  `mapstructure:"openai_409_omit_encrypted_history_enabled"`
 	// 保持加密历史的原始账号归属；仅兼容部署可显式关闭。
 	DisableEncryptedAgentOwnerBinding bool                      `mapstructure:"disable_encrypted_agent_owner_binding"`
 	ExcelBPSStateRedisEnabled         bool                      `mapstructure:"excel_bps_state_redis_enabled"`
@@ -1100,6 +1142,7 @@ type GatewayConfig struct {
 	// TextMaxBodySize limits endpoints that cannot carry inline image/video payloads.
 	TextMaxBodySize               int64                            `mapstructure:"text_max_body_size"`
 	OpenAICodexRequestCompression string                           `mapstructure:"openai_codex_request_compression"`
+	UpstreamGzipRequestHosts      []string                         `mapstructure:"upstream_gzip_request_hosts"`
 	UpstreamRequestCompression    []UpstreamRequestCompressionRule `mapstructure:"upstream_request_compression"`
 	// 非流式上游响应体读取上限（字节），用于防止无界读取导致内存放大
 	UpstreamResponseReadMaxBytes int64 `mapstructure:"upstream_response_read_max_bytes"`
@@ -1207,6 +1250,9 @@ type GatewayConfig struct {
 	LogUpstreamErrorBody bool `mapstructure:"log_upstream_error_body"`
 	// 上游错误响应体记录最大字节数（超过会截断）
 	LogUpstreamErrorBodyMaxBytes int `mapstructure:"log_upstream_error_body_max_bytes"`
+	// RetryAfterMaxSeconds 限制下发给客户端的 Retry-After 秒数（默认 300）：
+	// 上游或账号池给出的恢复时间可能长达数小时，客户端按原值冷却会长时间挂起。
+	RetryAfterMaxSeconds int `mapstructure:"retry_after_max_seconds"`
 
 	// API-key 账号在客户端未提供 anthropic-beta 时，是否按需自动补齐（默认关闭以保持兼容）
 	InjectBetaForAPIKey bool `mapstructure:"inject_beta_for_apikey"`
@@ -1321,15 +1367,15 @@ type GatewayOpenAIHTTP2Config struct {
 }
 
 // GatewayOpenAIProxyStreamCircuitConfig controls the bounded, in-process
-// proxy-ID circuit used for incomplete OpenAI Responses SSE streams.
+// account+proxy circuit used for incomplete OpenAI Responses SSE streams.
 type GatewayOpenAIProxyStreamCircuitConfig struct {
-	// Disabled: 完全关闭代理断流熔断（默认开启）。
+	// Disabled: 完全关闭账号+代理断流熔断（默认开启）。
 	Disabled bool `mapstructure:"disabled"`
-	// FailureThreshold: 统计窗口内多少次断流后隔离代理。
+	// FailureThreshold: 统计窗口内多少次断流后隔离当前账号与代理组合。
 	FailureThreshold int `mapstructure:"failure_threshold"`
 	// WindowSeconds: 断流统计窗口（秒）。
 	WindowSeconds int `mapstructure:"window_seconds"`
-	// TTLSeconds: 代理隔离持续时间（秒）。
+	// TTLSeconds: 当前账号与代理组合的隔离持续时间（秒）。
 	TTLSeconds int `mapstructure:"ttl_seconds"`
 }
 
@@ -1496,7 +1542,7 @@ type GatewayOpenAIWSConfig struct {
 	ClientReadLimitBytes int64 `mapstructure:"client_read_limit_bytes"`
 	// HTTPBridgeEnabled: 首包过大时，保持客户端 WS，改用 HTTP Responses 上游。
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
-	// HTTPBridgeThresholdBytes: 触发 HTTP bridge 的入站 WS payload 阈值。
+	// HTTPBridgeThresholdBytes 为 0 时跟随上游握手通告的消息上限，未知时使用 15 MiB。
 	HTTPBridgeThresholdBytes int64 `mapstructure:"http_bridge_threshold_bytes"`
 	// SSEAccelerationMaxPayloadBytes bounds the encoded HTTP-to-WS request.
 	SSEAccelerationMaxPayloadBytes int64 `mapstructure:"sse_acceleration_max_payload_bytes"`
@@ -2257,6 +2303,7 @@ func setDefaults() {
 	viper.SetDefault("run_mode", RunModeStandard)
 	viper.SetDefault("gateway.min_output_tokens", 128)
 	viper.SetDefault("simple_mode.auto_create_default_groups", true)
+	viper.SetDefault("simple_mode.group_isolation", false)
 	viper.SetDefault("simple_mode_key_rate_limit_enabled", false)
 
 	// Server
@@ -2322,6 +2369,9 @@ func setDefaults() {
 		"api.minimax.io",   // MiniMax intl; frozen allowlists must add this host to use the intl site
 		"opencode.ai",
 		"api.mistral.ai",
+		"api.xiaomimimo.com",
+		"ark.cn-beijing.volces.com",
+		"api.hunyuan.cloud.tencent.com",
 		"generativelanguage.googleapis.com",
 		"cloudcode-pa.googleapis.com",
 		"*.openai.azure.com",
@@ -2352,6 +2402,7 @@ func setDefaults() {
 	viper.SetDefault("billing.user_platform_quota_cache_ttl_seconds", 86400)
 	viper.SetDefault("billing.user_platform_quota_sentinel_ttl_seconds", 3600)
 	viper.SetDefault("billing.inflight_reservation.enabled", false)
+	viper.SetDefault("billing.inflight_reservation.aggregation_epoch", "")
 	viper.SetDefault("billing.inflight_reservation.ttl_seconds", 900)
 	viper.SetDefault("billing.inflight_reservation.default_max_tokens", 8192)
 	viper.SetDefault("billing.inflight_reservation.max_output_tokens", 128000)
@@ -2420,6 +2471,11 @@ func setDefaults() {
 	viper.SetDefault("oidc_connect.userinfo_id_path", "")
 	viper.SetDefault("oidc_connect.userinfo_username_path", "")
 
+	viper.SetDefault("qq_connect.enabled", false)
+	viper.SetDefault("qq_connect.app_id", "")
+	viper.SetDefault("qq_connect.app_key", "")
+	viper.SetDefault("qq_connect.redirect_url", "")
+	viper.SetDefault("qq_connect.frontend_redirect_url", QQConnectDefaultFrontendRedirectURL)
 	// DingTalk Connect OAuth 登录
 	viper.SetDefault("dingtalk_connect.enabled", false)
 	viper.SetDefault("dingtalk_connect.authorize_url", "https://login.dingtalk.com/oauth2/auth")
@@ -2654,6 +2710,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
+	viper.SetDefault("gateway.retry_after_max_seconds", 300)
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)
 	viper.SetDefault("gateway.failover_on_400", false)
 	viper.SetDefault("gateway.max_account_switches", 10)
@@ -2738,7 +2795,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.prewarm_generate_enabled", false)
 	viper.SetDefault("gateway.openai_ws.client_read_limit_bytes", 64*1024*1024)
 	viper.SetDefault("gateway.openai_ws.http_bridge_enabled", true)
-	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 15*1024*1024)
+	viper.SetDefault("gateway.openai_ws.http_bridge_threshold_bytes", 0)
 	viper.SetDefault("gateway.openai_ws.sse_acceleration_max_payload_bytes", 15*1024*1024)
 	viper.SetDefault("gateway.openai_ws.responses_websockets", false)
 	viper.SetDefault("gateway.openai_ws.responses_websockets_v2", true)
@@ -2818,6 +2875,8 @@ func setDefaults() {
 	viper.SetDefault("gateway.downstream_write_timeout_seconds", 120)
 	viper.SetDefault("gateway.text_max_body_size", int64(32*1024*1024))
 	viper.SetDefault("gateway.openai_codex_request_compression", "zstd")
+	viper.SetDefault("gateway.upstream_gzip_request_hosts", []string{})
+	_ = viper.BindEnv("gateway.upstream_gzip_request_hosts", "GATEWAY_UPSTREAM_GZIP_REQUEST_HOSTS")
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.models_list_read_max_bytes", DefaultModelsListReadMaxBytes)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))
@@ -2939,6 +2998,9 @@ func setDefaults() {
 // environment. Any subsystem that wants a richer default still applies it after
 // unmarshal, exactly as before.
 func setEnvReachableDefaults() {
+	viper.SetDefault("gateway.deepseek_file_max_count", 0)
+	viper.SetDefault("gateway.deepseek_file_max_bytes", int64(0))
+	viper.SetDefault("gateway.allow_unbilled_deepseek_document_parsing", false)
 	viper.SetDefault("gateway.forced_codex_instructions_template_file", "")
 	viper.SetDefault("gateway.session_idle_timeout_minutes", 0)
 	viper.SetDefault("gateway.user_message_queue.mode", "")
@@ -3470,6 +3532,11 @@ func (c *Config) Validate() error {
 	if c.Billing.MinimumBalanceReserve < 0 {
 		return fmt.Errorf("billing.minimum_balance_reserve must be non-negative")
 	}
+	if epoch := c.Billing.InflightReservation.AggregationEpoch; len(epoch) > 64 || strings.IndexFunc(epoch, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", r)
+	}) >= 0 {
+		return fmt.Errorf("billing.inflight_reservation.aggregation_epoch must contain at most 64 ASCII letters, digits, hyphens or underscores")
+	}
 	if c.Billing.InflightReservation.TTLSeconds < 0 || c.Billing.InflightReservation.DefaultMaxTokens < 0 ||
 		c.Billing.InflightReservation.MaxOutputTokens < 0 || c.Billing.InflightReservation.MaxInputTokens < 0 ||
 		c.Billing.InflightReservation.MaxReservationUSD < 0 {
@@ -3700,6 +3767,9 @@ func (c *Config) Validate() error {
 	if c.Gateway.MaxBodySize <= 0 {
 		return fmt.Errorf("gateway.max_body_size must be positive")
 	}
+	if _, _, err := c.Gateway.DeepseekFileQuota(); err != nil {
+		return err
+	}
 	if c.Gateway.RequestBodyMemoryBudgetBytes < 0 {
 		return fmt.Errorf("gateway.request_body_memory_budget_bytes must be non-negative")
 	}
@@ -3904,9 +3974,6 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.OpenAIWS.HTTPBridgeThresholdBytes < 0 {
 		return fmt.Errorf("gateway.openai_ws.http_bridge_threshold_bytes must be non-negative")
-	}
-	if c.Gateway.OpenAIWS.HTTPBridgeEnabled && c.Gateway.OpenAIWS.HTTPBridgeThresholdBytes == 0 {
-		return fmt.Errorf("gateway.openai_ws.http_bridge_threshold_bytes must be positive when http_bridge_enabled is true")
 	}
 	if c.Gateway.OpenAIWS.FallbackCooldownSeconds < 0 {
 		return fmt.Errorf("gateway.openai_ws.fallback_cooldown_seconds must be non-negative")
@@ -4159,6 +4226,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Grok.FreeQuotaStatsCacheSeconds < 0 {
 		return fmt.Errorf("gateway.grok.free_quota_stats_cache_seconds must be non-negative")
+	}
+	if err := c.QQ.Validate(); err != nil {
+		return err
 	}
 	if err := ValidateDingTalkConfig(c.DingTalk); err != nil {
 		return fmt.Errorf("dingtalk_connect: %w", err)

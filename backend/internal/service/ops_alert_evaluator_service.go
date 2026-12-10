@@ -292,7 +292,7 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 
 			eventsCreated++
 			if created != nil && created.ID > 0 {
-				if s.maybeSendAlertEmail(ctx, runtimeCfg, rule, created) {
+				if s.maybeSendAlertEmail(ctx, runtimeCfg, rule, created, OpsDashboardFilter{StartTime: windowStart, EndTime: windowEnd, Platform: scopePlatform, GroupID: scopeGroupID}) {
 					emailsSent++
 				}
 			}
@@ -675,7 +675,7 @@ func buildOpsAlertDescription(rule *OpsAlertRule, value float64, windowMinutes i
 	)
 }
 
-func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runtimeCfg *OpsAlertRuntimeSettings, rule *OpsAlertRule, event *OpsAlertEvent) bool {
+func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runtimeCfg *OpsAlertRuntimeSettings, rule *OpsAlertRule, event *OpsAlertEvent, windows ...OpsDashboardFilter) bool {
 	if s == nil || s.emailService == nil || s.opsService == nil || event == nil || rule == nil {
 		return false
 	}
@@ -708,7 +708,30 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 	s.emailLimiter.SetLimit(emailCfg.Alert.RateLimitPerHour)
 
 	subject := fmt.Sprintf("[Ops Alert][%s] %s", strings.TrimSpace(rule.Severity), strings.TrimSpace(rule.Name))
-	body := buildOpsAlertEmailBody(rule, event)
+	baseBody := buildOpsAlertEmailBody(rule, event)
+	window := OpsDashboardFilter{StartTime: event.CreatedAt.Add(-time.Duration(rule.WindowMinutes) * time.Minute), EndTime: event.CreatedAt}
+	if len(windows) > 0 {
+		window = windows[0]
+	}
+	if window.EndTime.IsZero() {
+		window.EndTime = time.Now().UTC()
+	}
+	if !window.StartTime.Before(window.EndTime) {
+		window.StartTime = window.EndTime.Add(-5 * time.Minute)
+	}
+	loadInsights := newOpsAlertErrorInsightsLoader(ctx, s.opsService, window)
+	loadPlatforms := sync.OnceValue(func() opsAlertPlatformResult {
+		reader, ok := s.opsRepo.(interface {
+			GetAlertPlatformStats(context.Context, OpsDashboardFilter) ([]OpsAlertPlatformStats, error)
+		})
+		if !ok {
+			return opsAlertPlatformResult{}
+		}
+		query, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		rows, err := reader.GetAlertPlatformStats(query, window)
+		return opsAlertPlatformResult{rows: rows, available: err == nil}
+	})
 
 	anySent := false
 	for _, to := range emailCfg.Alert.Recipients {
@@ -719,14 +742,24 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 		if !s.emailLimiter.Allow(time.Now().UTC()) {
 			continue
 		}
+		locale := notificationEmailDefaultLocale
+		if s.emailService.notificationEmailService != nil {
+			locale = s.emailService.notificationEmailService.ResolveRecipientLocale(ctx, 0, addr)
+		}
+		headline, platformSummary := loadPlatforms().summary(rule, window, locale)
+		summary := platformSummary + opsAlertErrorInsightsHTML(loadInsights(), window, locale)
+		body := summary + baseBody
+		variables := opsAlertEmailVariables(rule, event)
+		variables["platform_headline"] = headline
 		if s.emailService.notificationEmailService != nil {
 			if err := s.emailService.notificationEmailService.Send(ctx, NotificationEmailSendInput{
-				Event:          NotificationEmailEventOpsAlert,
-				RecipientEmail: addr,
-				RecipientName:  emailRecipientName(addr),
-				SourceType:     "ops_alert",
-				SourceID:       fmt.Sprintf("%d", event.ID),
-				Variables:      opsAlertEmailVariables(rule, event),
+				Event:            NotificationEmailEventOpsAlert,
+				RecipientEmail:   addr,
+				RecipientName:    emailRecipientName(addr),
+				SourceType:       "ops_alert",
+				SourceID:         fmt.Sprintf("%d", event.ID),
+				Variables:        variables,
+				RawHTMLVariables: map[string]string{"platform_summary": summary},
 			}); err == nil {
 				anySent = true
 				continue
@@ -734,7 +767,7 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 				continue
 			}
 		}
-		if err := s.emailService.SendEmail(ctx, addr, subject, body); err != nil {
+		if err := s.emailService.SendEmailAlternative(ctx, addr, subject, body, notificationEmailPlainText(body)); err != nil {
 			// Ignore per-recipient failures; continue best-effort.
 			continue
 		}

@@ -204,6 +204,14 @@ func (r *InflightReservation) startRenewal(renewer InflightBalanceReservationRen
 
 type inflightReservationCtxKey struct{}
 
+// WithoutInflightReservation 清除旧分组的预留引用，调用方仍负责幂等释放原句柄。
+func WithoutInflightReservation(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	return context.WithValue(ctx, inflightReservationCtxKey{}, (*InflightReservation)(nil))
+}
+
 // WithInflightReservation 把预留句柄挂到 context 上，供计费任务提交时交接。
 func WithInflightReservation(ctx context.Context, r *InflightReservation) context.Context {
 	if r == nil {
@@ -385,10 +393,11 @@ const (
 
 // InflightEstimateRequest 单请求估算输入。
 type InflightEstimateRequest struct {
-	Model     string
-	BodyBytes int
-	MaxTokens int
-	Kind      InflightEstimateKind
+	DeepseekTool *DeepseekToolsUsage
+	Model        string
+	BodyBytes    int
+	MaxTokens    int
+	Kind         InflightEstimateKind
 	// Units 按次/按张数量（<=0 视为 1）。
 	Units int
 	// SearchCalls 叠加的搜索次数（按分组 search_price_per_1k 计）。
@@ -403,6 +412,8 @@ type InflightEstimateRequest struct {
 
 // inflightEstimateDeps 两种网关 service 共用的估算依赖。
 type inflightEstimateDeps struct {
+	resolveRoute   func(context.Context, *int64, *Group, string) (context.Context, string, bool, error)
+	listPool       func(context.Context, *int64, []string) ([]Account, error)
 	cfg            *config.Config
 	billing        *BillingService
 	resolver       *ModelPricingResolver
@@ -652,8 +663,27 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 
 // estimate 返回保守的单请求费用（USD，已乘倍率）；无法定价返回 (0,false)。
 func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest) (float64, bool) {
+	cost, known := d.estimateBase(ctx, apiKey, req)
+	if known {
+		cost = agentQuotedCost(apiKey, cost)
+	}
+	return cost, known
+}
+
+func (d inflightEstimateDeps) estimateBase(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest) (float64, bool) {
 	if apiKey == nil || apiKey.User == nil {
 		return 0, false
+	}
+	if req.DeepseekTool != nil {
+		if d.billing == nil {
+			return 0, false
+		}
+		rate, _ := d.rates(ctx, apiKey)
+		cost, err := d.billing.calculateDeepseekToolCost(ctx, d.resolver, apiKey, *req.DeepseekTool, rate)
+		if err != nil || cost == nil {
+			return 0, false
+		}
+		return cost.ActualCost, cost.ActualCost == 0 || validCost(cost.ActualCost)
 	}
 	if req.Model == "" || (req.Kind == InflightEstimateAudio && req.AudioUnits <= 0) {
 		// 非计量请求（媒体状态查询、custom-voices 等）：无需预留，也不算「无法定价」。
@@ -663,6 +693,18 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	if textRate <= 0 && imageRate <= 0 {
 		// 免费分组：不计费，也无需预留。
 		return 0, true
+	}
+	if apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite && d.listPool != nil {
+		if _, fixed := ResolvedTargetPlatformFromContext(ctx); !fixed && len(CompositeCandidatePlatformsFromContext(ctx)) == 0 && d.resolveRoute != nil {
+			resolved, _, _, err := d.resolveRoute(ctx, apiKey.GroupID, apiKey.Group, req.Model)
+			if err != nil {
+				return 0, false
+			}
+			ctx = resolved
+		}
+		if platforms := CompositeCandidatePlatformsFromContext(ctx); openAICompositePoolActive(ctx) {
+			return d.estimatePool(ctx, apiKey, req, platforms, textRate, imageRate)
+		}
 	}
 	primary, fallbacks, upstreamInput := inflightBillingModelCandidates(ctx, d, apiKey, req.Model)
 	bestOf := func(models []string) float64 {
@@ -697,6 +739,33 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	return best, true
 }
 
+func (d inflightEstimateDeps) estimatePool(ctx context.Context, key *APIKey, req InflightEstimateRequest, platforms []string, textRate, imageRate float64) (float64, bool) {
+	accounts, err := d.listPool(ctx, key.GroupID, platforms)
+	if err != nil {
+		return 0, false
+	}
+	best := 0.0
+	for i := range accounts {
+		account := &accounts[i]
+		if compositePoolPlatformDenied(ctx, account.Platform) || !CompositeAccountMeetsClaimTier(ctx, account, req.Model) {
+			continue
+		}
+		target := WithResolvedTargetPlatform(ctx, account.Platform)
+		primary, fallbacks, upstreamModel := inflightBillingModelCandidates(target, d, key, req.Model)
+		models := append(primary, fallbacks...)
+		models = append(models, account.GetMappedModel(upstreamModel))
+		candidate := 0.0
+		for _, model := range models {
+			candidate = math.Max(candidate, d.estimateOne(target, key, model, req, textRate, imageRate))
+		}
+		if candidate <= 0 {
+			return 0, false
+		}
+		best = math.Max(best, candidate)
+	}
+	return best, best > 0
+}
+
 // EstimateInflightReservationCost 仅用基础定价的简化估算（保留给无 resolver 的调用方/测试）。
 //
 //	input_tokens  = min(bodyBytes / 4, max_input_tokens)
@@ -729,10 +798,14 @@ func inflightReservationCfg(cfg *config.Config) config.InflightReservationConfig
 
 func (s *GatewayService) inflightEstimateDeps() inflightEstimateDeps {
 	d := inflightEstimateDeps{cfg: s.cfg, billing: s.billingService, resolver: s.resolver}
+	d.resolveRoute = s.resolvePlatform
+	if s.accountRepo != nil || s.schedulerSnapshot != nil {
+		d.listPool = s.listSchedulableAccountsForCompositePool
+	}
 	if s.channelService != nil {
 		d.resolveMapping = s.channelService.ResolveChannelMapping
 	}
-	d.userGroupRate = s.getUserGroupRateMultiplier
+	d.userGroupRate = s.ResolveUserGroupRateMultiplier
 	if s.schedulerSnapshot != nil {
 		snap := s.schedulerSnapshot
 		d.accountMappedModels = inflightAccountMappedModelsFromSnapshot(
@@ -741,7 +814,7 @@ func (s *GatewayService) inflightEstimateDeps() inflightEstimateDeps {
 				return accounts, err
 			},
 			func(ctx context.Context, apiKey *APIKey, model string) (string, bool, bool) {
-				platform, forced, err := s.resolvePlatform(ctx, apiKey.GroupID, apiKey.Group, model)
+				_, platform, forced, err := s.resolvePlatform(ctx, apiKey.GroupID, apiKey.Group, model)
 				return platform, forced, err == nil
 			},
 		)
@@ -760,6 +833,9 @@ func (s *GatewayService) EstimateInflightReservation(ctx context.Context, apiKey
 
 func (s *OpenAIGatewayService) inflightEstimateDeps() inflightEstimateDeps {
 	d := inflightEstimateDeps{cfg: s.cfg, billing: s.billingService, resolver: s.resolver}
+	if s.accountRepo != nil || s.schedulerSnapshot != nil {
+		d.listPool = s.listSchedulableAccountsForCompositePool
+	}
 	if s.channelService != nil {
 		d.resolveMapping = s.channelService.ResolveChannelMapping
 	}
@@ -773,8 +849,14 @@ func (s *OpenAIGatewayService) inflightEstimateDeps() inflightEstimateDeps {
 			},
 			func(ctx context.Context, apiKey *APIKey, model string) (string, bool, bool) {
 				platform := PlatformOpenAI
-				if apiKey.Group != nil && apiKey.Group.Platform != "" && apiKey.Group.Platform != PlatformComposite {
-					platform = apiKey.Group.Platform
+				if apiKey.Group != nil && apiKey.Group.Platform != "" {
+					if apiKey.Group.Platform == PlatformComposite {
+						if resolved, ok := ResolvedTargetPlatformFromContext(ctx); ok {
+							platform = resolved
+						}
+					} else {
+						platform = apiKey.Group.Platform
+					}
 				}
 				return NormalizeOpenAICompatiblePlatform(platform), false, true
 			},

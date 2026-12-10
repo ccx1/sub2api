@@ -18,7 +18,7 @@ const (
 	// ollamaCloudUsagePlatformsSQL 是 service.isOllamaCloudUsagePlatform 的 SQL
 	// 镜像：Ollama Cloud key 允许挂在 openai/anthropic 与国产 OpenAI 兼容平台
 	// 下复用。所有平台白名单 SQL 只允许引用本常量，不得各处重写字面量，防止漂移。
-	ollamaCloudUsagePlatformsSQL = "'openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax'"
+	ollamaCloudUsagePlatformsSQL = "'openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax', 'ollama_cloud'"
 	ollamaCloudUsageEligibleSQL  = `
 	platform IN (` + ollamaCloudUsagePlatformsSQL + `)
 	AND type = 'apikey'
@@ -186,6 +186,7 @@ func (r *accountRepository) updateOllamaCloudUsageGroup(
 	if !ok || apiKey == "" {
 		return service.ErrOllamaCloudUsageAccountInvalid
 	}
+	var syncedMemberIDs []int64
 	apply := func(txCtx context.Context, client *dbent.Client) error {
 		matchesProxy, err := lockAndMatchProbeProxyIdentity(txCtx, client, account)
 		if err != nil {
@@ -261,14 +262,31 @@ func (r *accountRepository) updateOllamaCloudUsageGroup(
 		if affected != int64(len(members)) {
 			return service.ErrOllamaCloudUsageIdentityChanged
 		}
+		for _, memberID := range memberIDs {
+			id := memberID
+			if err := enqueueSchedulerOutbox(txCtx, client, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
+				return err
+			}
+		}
+		syncedMemberIDs = memberIDs
 		return nil
 	}
 	if dbent.TxFromContext(ctx) != nil {
-		return apply(ctx, clientFromContext(ctx, r.client))
+		if err := apply(ctx, clientFromContext(ctx, r.client)); err != nil {
+			return err
+		}
+		service.AfterAccountCommit(ctx, func(commitCtx context.Context) {
+			r.syncSchedulerAccountSnapshots(commitCtx, syncedMemberIDs)
+		})
+		return nil
 	}
 	tx, err := r.client.Tx(ctx)
 	if errors.Is(err, dbent.ErrTxStarted) {
-		return apply(ctx, r.client)
+		if err := apply(ctx, r.client); err != nil {
+			return err
+		}
+		r.syncSchedulerAccountSnapshots(ctx, syncedMemberIDs)
+		return nil
 	}
 	if err != nil {
 		return err
@@ -278,7 +296,11 @@ func (r *accountRepository) updateOllamaCloudUsageGroup(
 	if err := apply(txCtx, tx.Client()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.syncSchedulerAccountSnapshots(ctx, syncedMemberIDs)
+	return nil
 }
 
 func lockOllamaCloudUsageGroup(

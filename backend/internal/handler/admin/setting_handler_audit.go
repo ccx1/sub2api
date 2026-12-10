@@ -181,6 +181,18 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.LinuxDoConnectRedirectURL != after.LinuxDoConnectRedirectURL {
 		changed = append(changed, "linuxdo_connect_redirect_url")
 	}
+	if before.QQConnectEnabled != after.QQConnectEnabled {
+		changed = append(changed, "qq_connect_enabled")
+	}
+	if before.QQConnectAppID != after.QQConnectAppID {
+		changed = append(changed, "qq_connect_app_id")
+	}
+	if before.QQConnectRedirectURL != after.QQConnectRedirectURL {
+		changed = append(changed, "qq_connect_redirect_url")
+	}
+	if before.QQConnectAppKey != after.QQConnectAppKey {
+		changed = append(changed, "qq_connect_app_key")
+	}
 	if before.DingTalkConnectEnabled != after.DingTalkConnectEnabled {
 		changed = append(changed, "dingtalk_connect_enabled")
 	}
@@ -649,6 +661,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.CreditDisplay != after.CreditDisplay {
 		changed = append(changed, "credit_display")
+	}
+	if before.AgentResellerEnabled != after.AgentResellerEnabled {
+		changed = append(changed, "agent_reseller_enabled")
+	}
+	if before.APIKeyMultiGroupEnabled != after.APIKeyMultiGroupEnabled {
+		changed = append(changed, "api_key_multi_group_enabled")
 	}
 	if before.AffiliateEnabled != after.AffiliateEnabled {
 		changed = append(changed, "affiliate_enabled")

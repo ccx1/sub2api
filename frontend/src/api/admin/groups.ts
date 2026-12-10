@@ -553,7 +553,63 @@ export async function saveAntiDistillation(id: number, config: GroupAntiDistilla
   return data
 }
 
+export interface GroupUsagePolicy {
+  enabled: boolean
+  window_days: number
+  threshold_m: number
+  qualified_rate: number
+  idle_days: number
+  assessment_days: number
+  enabled_at?: string
+}
+
+export interface GroupUsagePolicyUser {
+  tokens: number
+  qualified: boolean
+  hidden: boolean
+  last_used_at: string | null
+  restored_at: string | null
+  grace_started_at: string
+  rate_multiplier: number
+  assessment_days: number
+  assessment_override_days: number | null
+  assessment_deadline: string | null
+  assessment_passed: boolean | null
+  in_assessment: boolean
+  hidden_reason: '' | 'assessment_failed' | 'inactive'
+}
+
+export async function getUsagePolicy(id: number): Promise<GroupUsagePolicy> {
+  const { data } = await apiClient.get<GroupUsagePolicy>(`/admin/groups/${id}/usage-policy`)
+  return data
+}
+
+export async function saveUsagePolicy(id: number, config: Omit<GroupUsagePolicy, 'enabled_at'>): Promise<GroupUsagePolicy> {
+  const { data } = await apiClient.put<GroupUsagePolicy>(`/admin/groups/${id}/usage-policy`, config)
+  return data
+}
+
+export async function getUsagePolicyUser(id: number, userId: number): Promise<GroupUsagePolicyUser> {
+  const { data } = await apiClient.get<GroupUsagePolicyUser>(`/admin/groups/${id}/usage-policy/users/${userId}`)
+  return data
+}
+
+export async function restoreUsagePolicyUser(id: number, userId: number): Promise<{ restored: true }> {
+  const { data } = await apiClient.post<{ restored: true }>(`/admin/groups/${id}/usage-policy/restore`, { user_id: userId })
+  return data
+}
+
+export async function setUsagePolicyUserAssessment(id: number, userId: number, days: number | null): Promise<GroupUsagePolicyUser> {
+  const { data } = await apiClient.put<GroupUsagePolicyUser>(`/admin/groups/${id}/usage-policy/users/${userId}`, { assessment_days: days })
+  return data
+}
+
 export const groupsAPI = {
+  getUsagePolicy,
+  saveUsagePolicy,
+  getUsagePolicyUser,
+  restoreUsagePolicyUser,
+  setUsagePolicyUserAssessment,
   getAntiDistillation,
   saveAntiDistillation,
   list,

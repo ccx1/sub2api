@@ -358,7 +358,8 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryAccount(ctx context.Conte
 	}
 	// Provider-side response state is never made portable by the agent policy,
 	// even on a pointer-only request with no known opaque item owner.
-	if request.previousResponseID != "" && (!s.openAIRecoverySpecialAdapter(account, request.model) || request.owner != nil || request.preservesHistory()) {
+	poolPointer := request.httpResponsePointer && request.previousResponseID != "" && len(CompositeCandidatePlatformsFromContext(ctx)) > 0
+	if poolPointer || (request.previousResponseID != "" && (!s.openAIRecoverySpecialAdapter(account, request.model) || request.owner != nil || request.preservesHistory())) {
 		owner, err := s.getOpenAIWSStateStore().GetResponseAccount(ctx, request.groupID, request.previousResponseID)
 		if err != nil {
 			return openAIAgentRecoveryError("store_unavailable")
@@ -366,7 +367,15 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryAccount(ctx context.Conte
 		if owner <= 0 || account == nil || owner != account.ID {
 			return openAIAgentRecoveryError("owner_unavailable")
 		}
-		if request.httpResponsePointer && !account.IsOpenAIApiKey() {
+		if poolPointer {
+			owned, err := s.ValidateOpenAIHTTPResponseOwner(ctx, request.groupID, request.previousResponseID, request.userID, request.keyID)
+			if err != nil || !owned {
+				return openAIAgentRecoveryError("owner_unavailable")
+			}
+			if !s.compositeHTTPResponseOwnerCanForward(ctx, account, request.model) {
+				return openAIAgentRecoveryError("http_previous_response_unsupported")
+			}
+		} else if request.httpResponsePointer && !account.IsOpenAIApiKey() {
 			return openAIAgentRecoveryError("http_previous_response_unsupported")
 		}
 	}
@@ -382,9 +391,27 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryAccount(ctx context.Conte
 	return nil
 }
 
+func (s *OpenAIGatewayService) compositeHTTPResponseOwnerCanForward(ctx context.Context, account *Account, model string) bool {
+	if account == nil || account.Type != AccountTypeAPIKey || !openAICompositePoolAllowsAccount(ctx, account) ||
+		s.openAIRecoverySpecialAdapter(account, model) || !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses) {
+		return false
+	}
+	if selected, ok := ResolvedTargetPlatformFromContext(ctx); ok && selected != account.Platform {
+		return false
+	}
+	return (account.IsOpenAIApiKey() || account.UsesNativeCNResponses()) &&
+		s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, model) == APIProtocolResponses
+}
+
 func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryDispatch(ctx context.Context, c *gin.Context, account *Account, body []byte) error {
 	if err := s.checkOpenAIAgentRecoveryAccount(ctx, account); err != nil {
 		return err
+	}
+	if r := openAIAgentRecoveryFromContext(ctx); r != nil && r.httpResponsePointer && r.previousResponseID != "" && len(CompositeCandidatePlatformsFromContext(ctx)) > 0 {
+		if !s.compositeHTTPResponseOwnerCanForward(ctx, account, upstreamRoutingModel(account, body, "")) ||
+			shouldForwardOpenAIResponsesViaChatCompletions(account, body) || isOpenAIResponsesCompactPath(c) || isOpenAINativeCompactionV2(c) {
+			return openAIAgentRecoveryError("http_previous_response_unsupported")
+		}
 	}
 	if request := openAIAgentRecoveryFromContext(ctx); request != nil && request.owner == nil && !request.preservesHistory() && s.openAIRecoverySpecialAdapter(account, request.model) {
 		return nil
@@ -397,7 +424,7 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryDispatch(ctx context.Cont
 	// rechecked against the owner's exact wire at send time. The legacy
 	// /responses/compact bridge rewrites the body and endpoint, so it remains
 	// outside this contract.
-	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
+	if (!account.IsOpenAI() && !isPlainCompositeHTTPPointer(ctx)) || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
 		(account.IsOpenAIPassthroughEnabled() && !openAI409UsesNativeAPIKey(ctx, account)) || account.IsCopilotSDKEnabled() || account.IsSIWCEnabled() ||
 		account.IsExcelBPSEnabledForModel(model) || account.IsPrismBrowserEnabledForModel(model) ||
 		isOpenAIResponsesCompactPath(c) ||
@@ -407,6 +434,14 @@ func (s *OpenAIGatewayService) checkOpenAIAgentRecoveryDispatch(ctx context.Cont
 		return openAIAgentRecoveryError("route_changed")
 	}
 	return nil
+}
+
+// 普通原生续链仅依赖响应与账号、租户的绑定，不能借此迁移加密历史或工具恢复证明。
+func isPlainCompositeHTTPPointer(ctx context.Context) bool {
+	r := openAIAgentRecoveryFromContext(ctx)
+	return r != nil && r.httpResponsePointer && r.previousResponseID != "" && len(CompositeCandidatePlatformsFromContext(ctx)) > 0 &&
+		r.owner == nil && len(r.items) == 0 && len(r.toolProofs) == 0 && r.omittedSource == nil && !r.preservesHistory() &&
+		!r.conflict && !r.mixedOwners && r.lookupErr == nil && !r.disallowLearning
 }
 
 // This gate is called only at the real native HTTP send, after routing,
@@ -456,7 +491,8 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 		}
 	}
 	// Managed credentials and adapters need their own route ownership contract.
-	if !account.IsOpenAI() || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
+	nativePoolPointer := !account.IsOpenAI() && isPlainCompositeHTTPPointer(ctx)
+	if (!account.IsOpenAI() && !nativePoolPointer) || s.openAIRecoveryUsesPlugin(account) || account.IsVM2APIExecution() || account.IsShadow() ||
 		(account.IsOpenAIPassthroughEnabled() && !openAI409UsesNativeAPIKey(ctx, account)) || account.IsCopilotSDKEnabled() || account.IsSIWCEnabled() {
 		if request.owner != nil || request.preservesHistory() {
 			return noop, openAIAgentRecoveryRefusal(ctx, "unsupported_adapter")
@@ -524,6 +560,14 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 	}
 	if request.previousResponseID != "" && gjson.GetBytes(body, "previous_response_id").String() != request.previousResponseID {
 		return noop, openAIAgentRecoveryError("owner_unavailable")
+	}
+	if nativePoolPointer {
+		if req.URL == nil || !strings.HasSuffix(req.URL.Path, "/responses") || len(openAIAgentRecoveryItemDigests(body)) != 0 ||
+			!s.compositeHTTPResponseOwnerCanForward(ctx, account, upstreamRoutingModel(account, body, "")) {
+			return noop, openAIAgentRecoveryError("route_changed")
+		}
+		// 此平台只支持普通 Responses 指针，不参与 OpenAI 加密项归属记录。
+		return noop, nil
 	}
 	items := openAIAgentRecoveryItemDigests(body)
 	if len(items) != len(request.items) {

@@ -132,7 +132,7 @@ func TestForwardSystemOneAppliesAccountModelMapping(t *testing.T) {
 	require.Equal(t, []byte(responseBody), result.Body)
 	apiKey := &APIKey{Group: &Group{Platform: PlatformTypeSafe}}
 	usageFields := ChannelUsageFields{OriginalModel: result.Model, BillingModelSource: BillingModelSourceUpstream}
-	require.Equal(t, typesafe.JevLatestModel, svc.recordUsageBillingModel(context.Background(), apiKey, &result.ForwardResult, usageFields))
+	require.Equal(t, typesafe.JevLatestModel, svc.recordUsageBillingModel(context.Background(), apiKey, nil, &result.ForwardResult, usageFields))
 }
 
 func TestForwardSystemOneAllowsSuccessfulResponseWithoutModel(t *testing.T) {
@@ -234,7 +234,7 @@ func TestForwardSystemOneAppliesExistingAccountStatePolicy(t *testing.T) {
 		wantError       int
 	}{
 		{name: "unauthorized", status: http.StatusUnauthorized, wantError: 1},
-		{name: "rate limited", status: http.StatusTooManyRequests, wantRateLimited: 1},
+		{name: "apikey rate limit stays request scoped", status: http.StatusTooManyRequests},
 		{name: "overloaded", status: 529, wantOverloaded: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

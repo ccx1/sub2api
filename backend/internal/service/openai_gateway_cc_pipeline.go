@@ -199,6 +199,9 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 func (s *OpenAIGatewayService) openAIChatCompletionsTargetURL(account *Account) (string, error) {
 	baseURL := account.GetOpenAIBaseURL()
 	if baseURL == "" {
+		if account.IsMultiProtocolAPIKey() {
+			return "", fmt.Errorf("account %d has no openai base url", account.ID)
+		}
 		baseURL = "https://api.openai.com"
 	}
 	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
@@ -239,6 +242,9 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	userAgent string,
 	grokCacheIdentity string,
 ) (*http.Response, error) {
+	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
+		return nil, err
+	}
 	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
 		return nil, err
 	}
@@ -293,11 +299,16 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// 官方 OpenCode / Command Code 上游收敛为规范客户端 UA：客户端透传的编程库
 	// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
 	applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
+	applyOpenAIChatSessionIDHeader(c, account, upstreamReq.Header, body)
 
 	// 账号级请求头覆写：放在所有内置默认头（含 Grok CLI 身份头）之后应用，
 	// 使配置值获得除共享传输层强制头之外的最高优先级。
 	account.ApplyHeaderOverrides(upstreamReq.Context(), upstreamReq.Header)
 	applyOpenCodeSessionHeader(c, account, targetURL, upstreamReq.Header, body)
+	upstreamReq = withDeepseekWireFiles(upstreamReq, account, APIProtocolChatCompletions, body)
+	if err := verifyDeepseekFileDestination(upstreamReq.Context(), s.cache, account, upstreamReq.URL); err != nil {
+		return nil, writeDeepseekReferenceError(c, err)
+	}
 
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
@@ -333,6 +344,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 	c *gin.Context,
 	resp *http.Response,
 	account *Account,
+	upstreamModel string,
 	logPrefix string,
 	requestID string,
 	startTime time.Time,
@@ -343,6 +355,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 	for scanner.Scan() {
 		line := scanner.Text()
+		line = applyRawChatCompletionsReasoningCompatSSELine(account, upstreamModel, line)
 		payload, ok := extractOpenAISSEDataLine(line)
 		if !ok {
 			continue
@@ -415,6 +428,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	c *gin.Context,
 	resp *http.Response,
 	account *Account,
+	upstreamModel string,
 	writeError compatErrorWriter,
 ) (*apicompat.ChatCompletionsResponse, OpenAIUsage, error) {
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
@@ -425,6 +439,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 		return nil, OpenAIUsage{}, fmt.Errorf("read upstream body: %w", err)
 	}
 
+	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 	respBody, err = normalizeMistralChatResponse(account, respBody, true)
 	if err != nil {
 		writeError(c, http.StatusBadGateway, "api_error", "Failed to parse upstream response")

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -180,6 +181,14 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
 			return
 		}
+		apiKey, err = selectAPIKeyRequestGroup(c, apiKeyService, subscriptionService, cfg, apiKey, false)
+		if c.IsAborted() {
+			return
+		}
+		if err != nil {
+			AbortWithError(c, infraerrors.Code(err), infraerrors.Reason(err), infraerrors.Message(err))
+			return
+		}
 		if abortIfAPIKeyGroupUnavailable(c, apiKey) {
 			return
 		}
@@ -198,6 +207,27 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		// authenticated key and must remain available after the completed
 		// generation consumes the key's remaining balance.
 		skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path)
+		if err := apiKeyService.PrepareGroupUsagePolicy(c.Request.Context(), apiKey); err != nil {
+			if !skipBilling || !errors.Is(err, service.ErrGroupUsageInactive) {
+				AbortWithError(c, infraerrors.Code(err), infraerrors.Reason(err), infraerrors.Message(err))
+				return
+			}
+		}
+		if cfg.RunMode != config.RunModeSimple && !skipBilling && apiKey.GroupID != nil && apiKey.Group != nil && !apiKey.Group.IsSubscriptionType() {
+			terms := apiKey.AgentPricing
+			var termsErr error
+			if len(apiKey.ConfiguredGroupIDs()) < 2 {
+				terms, termsErr = apiKeyService.CaptureAgentBillingTerms(c.Request.Context(), apiKey.User.ID, *apiKey.GroupID)
+			}
+			if termsErr != nil {
+				AbortWithError(c, http.StatusServiceUnavailable, "AGENT_PRICING_UNAVAILABLE", "Could not confirm the request price")
+				return
+			}
+			requestKey := *apiKey
+			requestKey.AgentPricing = terms
+			apiKey = &requestKey
+			c.Request = c.Request.WithContext(service.WithAgentBillingTerms(c.Request.Context(), terms))
+		}
 
 		// ── 4. SimpleMode → early return ─────────────────────────────
 

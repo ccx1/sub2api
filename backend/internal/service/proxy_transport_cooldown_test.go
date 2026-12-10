@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"testing"
 
@@ -56,6 +57,32 @@ func TestProxyTransportCooldownIgnoresBusinessAndCancellation(t *testing.T) {
 		require.False(t, ReportRandomProxyTransportFailure(context.Background(), account, source, cause))
 		require.Nil(t, source.failed)
 	}
+}
+
+func TestSelectedProxyDialTimeoutHealthAttribution(t *testing.T) {
+	proxy := &Proxy{ID: 70, Host: "127.0.0.1", Port: 1333}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"proxy socket", &net.OpError{Op: "proxyconnect", Err: context.DeadlineExceeded}, true},
+		{"selected dial", &net.OpError{Op: "dial", Addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 1333}, Err: context.DeadlineExceeded}, true},
+		{"foreign socket", &net.OpError{Op: "dial", Addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2"), Port: 443}, Err: context.DeadlineExceeded}, false},
+		{"foreign IO timeout", &net.OpError{Op: "dial", Addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2"), Port: 443}, Err: &net.DNSError{IsTimeout: true}}, false},
+		{"target TLS", &net.OpError{Op: "remote error", Err: context.DeadlineExceeded}, false},
+		{"request deadline", context.DeadlineExceeded, false},
+		{"client cancel", &net.OpError{Op: "proxyconnect", Err: context.Canceled}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &proxyTransportSourceStub{}
+			require.Equal(t, tc.want, reportProxyConnectionFailure(t.Context(), 663, proxy, source, tc.err))
+			require.Equal(t, tc.want, source.failed != nil)
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.False(t, reportProxyConnectionFailure(ctx, 663, proxy, &proxyTransportSourceStub{}, &net.OpError{Op: "proxyconnect", Err: context.DeadlineExceeded}))
 }
 
 func TestProxyTransportFixedFallbackAndReuse(t *testing.T) {

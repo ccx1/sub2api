@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -17,20 +18,23 @@ type sharedAccountHostingSettings interface {
 
 // 只公开共享池允许继承的配置，代理和分组仍由共享池自己的规则决定。
 type sharedAccountImportDefaults struct {
-	OpenAIRPMLimit        *int                    `json:"openai_rpm_limit,omitempty"`
-	WebSearchEmulation    *string                 `json:"web_search_emulation,omitempty"`
-	OpenAIImageSizeTiers  []string                `json:"openai_image_size_tiers,omitempty"`
-	ImageInputModels      []string                `json:"image_input_models,omitempty"`
-	ExecutionMode         string                  `json:"execution_mode"`
-	VM2APIConnectionID    string                  `json:"vm2api_connection_id,omitempty"`
-	VM2APIProvider        string                  `json:"vm2api_provider,omitempty"`
-	OpenAIRequestTimezone string                  `json:"openai_request_timezone,omitempty"`
-	ProtectionEnabled     bool                    `json:"protection_enabled"`
-	CodexTicketEnabled    bool                    `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled       bool                    `json:"excel_bps_enabled"`
-	ExcelBPSOptions       service.ExcelBPSOptions `json:"excel_bps_options"`
-	PrismBrowserEnabled   bool                    `json:"prism_browser_enabled"`
-	PrismBrowserModels    []string                `json:"prism_browser_models"`
+	CodexRequestCompression    *bool                   `json:"codex_request_compression,omitempty"`
+	AccountSchedulingThreshold json.RawMessage         `json:"account_scheduling_threshold,omitempty"`
+	OpenAIChatSessionID        *bool                   `json:"openai_chat_session_id,omitempty"`
+	OpenAIRPMLimit             *int                    `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation         *string                 `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers       []string                `json:"openai_image_size_tiers,omitempty"`
+	ImageInputModels           []string                `json:"image_input_models,omitempty"`
+	ExecutionMode              string                  `json:"execution_mode"`
+	VM2APIConnectionID         string                  `json:"vm2api_connection_id,omitempty"`
+	VM2APIProvider             string                  `json:"vm2api_provider,omitempty"`
+	OpenAIRequestTimezone      string                  `json:"openai_request_timezone,omitempty"`
+	ProtectionEnabled          bool                    `json:"protection_enabled"`
+	CodexTicketEnabled         bool                    `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled            bool                    `json:"excel_bps_enabled"`
+	ExcelBPSOptions            service.ExcelBPSOptions `json:"excel_bps_options"`
+	PrismBrowserEnabled        bool                    `json:"prism_browser_enabled"`
+	PrismBrowserModels         []string                `json:"prism_browser_models"`
 }
 
 type sharedAccountCreateRequest struct {
@@ -59,11 +63,14 @@ func (h *SharedPoolHandler) accountImportDefaults(ctx context.Context) (*sharedA
 		}
 	}
 	return &sharedAccountImportDefaults{
-		OpenAIRPMLimit:       settings.OpenAIRPMLimit,
-		WebSearchEmulation:   sharedImportSearchMode(settings.Extra),
-		OpenAIImageSizeTiers: (&service.Account{Extra: settings.Extra}).OpenAIImageSizeTiers(),
-		ImageInputModels:     service.AccountDeclaredImageInputModels(&service.Account{Extra: settings.Extra}),
-		ExecutionMode:        settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID, VM2APIProvider: provider,
+		AccountSchedulingThreshold: sharedImportDefaultSchedulingThreshold(settings.Credentials),
+		OpenAIChatSessionID:        sharedImportDefaultChatSessionID(settings.Extra),
+		CodexRequestCompression:    sharedImportCodexRequestCompression(settings.Extra),
+		OpenAIRPMLimit:             settings.OpenAIRPMLimit,
+		WebSearchEmulation:         sharedImportSearchMode(settings.Extra),
+		OpenAIImageSizeTiers:       (&service.Account{Extra: settings.Extra}).OpenAIImageSizeTiers(),
+		ImageInputModels:           service.AccountDeclaredImageInputModels(&service.Account{Extra: settings.Extra}),
+		ExecutionMode:              settings.ExecutionMode, VM2APIConnectionID: settings.VM2APIConnectionID, VM2APIProvider: provider,
 		ProtectionEnabled: settings.ProtectionEnabled, CodexTicketEnabled: settings.CodexTicketEnabled,
 		ExcelBPSEnabled: settings.ExcelBPSEnabled, ExcelBPSOptions: sharedImportExcelBPSOptions(settings.ExcelBPSOptions),
 		PrismBrowserEnabled:   settings.Extra["openai_prism_browser"] == true,
@@ -79,6 +86,14 @@ func sharedImportExcelBPSOptions(options service.ExcelBPSOptions) service.ExcelB
 }
 
 func applySharedAccountImportDefaults(input *service.SharedPoolAccountInput, defaults *sharedAccountImportDefaults, choices sharedImportDefaults) {
+	if input.Platform == service.PlatformOpenAI && input.Type == service.AccountTypeOAuth && input.CodexRequestCompression == nil {
+		if choices.CodexRequestCompression != nil {
+			input.CodexRequestCompression = new(*choices.CodexRequestCompression)
+		} else if defaults != nil && defaults.CodexRequestCompression != nil {
+			input.CodexRequestCompression = new(*defaults.CodexRequestCompression)
+		}
+	}
+	applySharedImportGatewayDefaults(input, defaults, choices)
 	if input.Platform == service.PlatformOpenAI && input.ImageInputModels == nil {
 		if choices.ImageInputModels != nil {
 			input.ImageInputModels = new(slices.Clone(*choices.ImageInputModels))

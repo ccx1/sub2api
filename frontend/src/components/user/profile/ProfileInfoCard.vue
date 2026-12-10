@@ -269,6 +269,7 @@ const providerLabels = computed<Record<UserAuthProvider, string>>(() => ({
   dingtalk: t('profile.authBindings.providers.dingtalk'),
   oidc: t('profile.authBindings.providers.oidc', { providerName: props.oidcProviderName }),
   wechat: t('profile.authBindings.providers.wechat'),
+  qq: t('profile.authBindings.providers.qq'),
   github: 'GitHub',
   google: 'Google'
 }))
@@ -284,6 +285,7 @@ function normalizeProvider(value: string): UserAuthProvider | null {
     normalized === 'linuxdo' ||
     normalized === 'dingtalk' ||
     normalized === 'wechat' ||
+    normalized === 'qq' ||
     normalized === 'github' ||
     normalized === 'google'
   ) {

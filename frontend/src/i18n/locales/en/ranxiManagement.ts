@@ -1,4 +1,9 @@
 export default {
+  videoCreatePath: 'Video creation upstream path',
+  videoCreatePathHint: 'Only affects video creation on this OpenAI API key account. Status and download use the existing task paths. Select the provider-supported path; defaults to /v1/videos.',
+  videoCreatePathInvalid: 'Video creation path must be /v1/videos or /v1/videos/generations.',
+	claudeRecovery: 'Claude tool text recovery',
+	claudeRecoveryHint: 'Off by default. Buffers the complete response and retries once on the same account when a tool call is emitted as text. The platform pays for discarded attempts. Incompatible with original payload passthrough.',
   imageMinimum: 'Minimum charge per image',
   imageMinimumHint: 'OpenAI group token-priced images only. Leave empty to disable, at most eight decimals. Does not alter observed usage or provider cost.',
   importScheduling: 'OAuth import scheduling',

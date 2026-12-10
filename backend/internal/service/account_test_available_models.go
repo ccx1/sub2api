@@ -15,6 +15,12 @@ import (
 // GetAvailableModels 让管理员和账号所有者的测试弹窗共用模型目录。
 // 上游发现失败时保留本地回退，仅返回模型信息，不返回账号凭证。
 func (s *AccountTestService) GetAvailableModels(ctx context.Context, account *Account) any {
+	if account.Platform == PlatformMiMo || account.Platform == PlatformDoubao || account.Platform == PlatformHunyuan {
+		return mappedAvailableTestModels(account.GetModelMapping(), []claude.Model{}, testModelAdapter[claude.Model]{
+			id:       func(m claude.Model) string { return m.ID },
+			fallback: func(id string) claude.Model { return claude.Model{ID: id, Type: "model", DisplayName: id} },
+		})
+	}
 	if account.IsTypeSafe() {
 		return []claude.Model{{ID: typesafe.JevLatestModel, Type: "model", DisplayName: typesafe.JevLatestModel}}
 	}

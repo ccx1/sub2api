@@ -44,7 +44,7 @@ func TestGroupAntiDistillationIndependentSettingsAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	settings := &groupProtectionSettings{values: map[string]string{}}
 	protection := service.NewGroupAntiDistillationService(settings, groupProtectionGroups{}, nil, nil, nil)
-	h := ProvideGroupHandlerWithProtection(newStubAdminService(), nil, nil, &config.Config{}, protection)
+	h := ProvideGroupHandlerWithProtection(newStubAdminService(), nil, nil, &config.Config{}, protection, nil)
 	r := gin.New()
 	r.GET("/groups/:id/anti-distillation", h.GetAntiDistillation)
 	r.PUT("/groups/:id/anti-distillation", h.SaveAntiDistillation)

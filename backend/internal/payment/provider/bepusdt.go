@@ -58,6 +58,9 @@ func NewBEpusdt(_ string, config map[string]string) (*BEpusdt, error) {
 	default:
 		return nil, fmt.Errorf("bepusdt fiat currency must be CNY, USD, EUR, GBP or JPY")
 	}
+	if cfg["rateMode"] != "" && cfg["rateMode"] != "gateway" && cfg["rateMode"] != "local" {
+		return nil, fmt.Errorf("bepusdt unsupported rate mode")
+	}
 	return &BEpusdt{config: cfg, httpClient: &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -152,6 +155,9 @@ func (b *BEpusdt) CreatePayment(ctx context.Context, req payment.CreatePaymentRe
 		"trade_type": req.PaymentType, "name": req.Subject,
 		"notify_url": notifyURL, "redirect_url": returnURL,
 	}
+	if err := b.addFrozenRate(data, req.ExchangeRate); err != nil {
+		return nil, err
+	}
 	if !req.ExpiresAt.IsZero() {
 		timeout := int64(math.Ceil(time.Until(req.ExpiresAt).Seconds()))
 		if timeout <= 0 {
@@ -180,6 +186,9 @@ func (b *BEpusdt) CreatePayment(ctx context.Context, req payment.CreatePaymentRe
 	}
 	if err := bepusdtValidateURL(payURL); err != nil {
 		return nil, fmt.Errorf("bepusdt returned invalid checkout URL")
+	}
+	if err := validateBEpusdtFrozenRate(fields, req.ExchangeRate); err != nil {
+		return nil, err
 	}
 	return &payment.CreatePaymentResponse{TradeNo: tradeID, PayURL: payURL, Currency: b.config["currency"]}, nil
 }

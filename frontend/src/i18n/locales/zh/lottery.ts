@@ -1,11 +1,14 @@
 export default {
   title: '幸运抽奖',
-  prizeTypes: { balance: '余额奖励', subscription: '订阅天数', fragment: '碎片奖励', custom: '自定义奖品', none: '谢谢参与' },
+  prizeTypes: { balance: '余额奖励', subscription: '订阅天数', coupon: '充值优惠券', fragment: '碎片奖励', custom: '自定义奖品', none: '谢谢参与' },
   status: { fulfilled: '已发放', pending: '待发放', none: '未中奖' },
   common: { save: '保存全部配置', saving: '保存中…', cancel: '取消', confirm: '确认', edit: '编辑', remove: '移除',
     reload: '重新加载配置', retry: '重试', refresh: '刷新', search: '搜索', loading: '加载中…', failed: '操作失败，请重试',
     status: '状态', actions: '操作', all: '全部', id: '编号', time: '时间', unlimited: '不限' },
   admin: {
+    couponTemplate: '优惠券模板', chooseCoupon: '选择优惠券模板', couponUnavailable: '不可继续发放',
+    couponsFailed: '优惠券模板加载失败', noCouponTemplates: '暂无券模板，请先在充值优惠券中创建',
+    couponHint: '每次中奖发放 1 张券，有效期从发放时开始。遵守模板总量和每人累计上限；停发或达到上限时整次抽奖回滚，不扣次数，十连抽也不会部分发放。',
     guaranteeTitle: '抽奖保底', guaranteeEnabled: '启用保底', guaranteeMode: '保底模式', guaranteeThreshold: '保底抽数 N',
     guaranteeInterval: '每满 N 抽保底一次', guaranteeMiss: '连续 N 抽未中保底', guaranteePrizes: '指定保底奖品（可多选）',
     guaranteeHint: '保底替代当次普通抽奖，只消耗当次次数。保底时从指定且仍有库存的奖品中等概率抽取，不使用普通中奖概率。',
@@ -64,6 +67,7 @@ export default {
     manualConfirmHint: '请先完成该自定义奖品的实际交付，再确认此记录已发放。',
     retryHint: '重试同一条中奖记录，不会重新抽奖，也不会重复扣除次数。', fulfillSuccess: '奖品发放状态已更新',
     errors: {
+      couponInvalid: '请选择可继续发放的优惠券模板',
       guaranteeInvalid: '请选择有效保底模式，并填写 1–1000000 的整数抽数',
       guaranteePrizesInvalid: '请选择 1–100 个不重复、已启用且参与抽取的保底奖品，不能选择“谢谢参与”',
       invitationInvalid: '邀请人数与奖励次数须为 1–10000 的整数，最低充值须为正数且不超过一万亿，最多两位小数；关闭时可设为 0',
@@ -83,6 +87,7 @@ export default {
     }
   },
   user: {
+    couponPrize: '{name} · 1 张', couponDelivered: '优惠券已存入账户，可在充值时使用', myCoupons: '查看我的优惠券',
     guaranteed: '保底中奖',
     prizePool: '奖池', viewPrizePool: '查看奖池', prizePoolEmpty: '暂无可展示的奖品', previousPrizes: '上一页奖品', nextPrizes: '下一页奖品',
     prizePage: '第 {page} / {pages} 页', pausePrizes: '暂停奖池轮播', resumePrizes: '继续奖池轮播', invitationEarnedCount: '已获 {count} 次',

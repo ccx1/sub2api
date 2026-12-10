@@ -59,6 +59,7 @@ export async function getById(id: number): Promise<ApiKey> {
  * @param expiresInDays - Optional days until expiry (undefined = never expires)
  * @param rateLimitData - Optional rate limit fields
  * @param concurrencyLimit - Concurrent request limit (0 = no additional key limit)
+ * @param groupIds - Optional complete group binding, with the primary group first
  * @returns Created API key
  */
 export async function create(
@@ -70,9 +71,11 @@ export async function create(
   quota?: number,
   expiresInDays?: number,
   rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
-  concurrencyLimit: number = 0
+  concurrencyLimit: number = 0,
+  groupIds?: number[]
 ): Promise<ApiKey> {
   const payload: CreateApiKeyRequest = { name, concurrency_limit: concurrencyLimit }
+  if (groupIds !== undefined) payload.group_ids = groupIds
   if (groupId !== undefined) {
     payload.group_id = groupId
   }

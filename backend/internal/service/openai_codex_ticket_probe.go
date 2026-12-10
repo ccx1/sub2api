@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -201,6 +202,14 @@ func (s *OpenAIGatewayService) buildOpenAICodexTicketProbeRequest(ctx context.Co
 			}
 		}
 	}
+	var addressErr error
+	targetURL, addressErr = resolveOpenAIOAuthAddress(ctx, s.settingService, in.Account, targetURL)
+	if addressErr != nil {
+		return nil, addressErr
+	}
+	if parsedTarget, parseErr := url.Parse(targetURL); parseErr == nil {
+		targetHost = parsedTarget.Host
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.New("codex ticket probe request construction failed")
@@ -232,6 +241,9 @@ func (s *OpenAIGatewayService) buildOpenAICodexTicketProbeRequest(ctx context.Co
 		req.Header.Set(openAICodexTurnStateHeader, in.State)
 	}
 	if cookies := codexTicketBusinessCookieSnapshotForProbe(in); cookies != nil {
+		if len(cookies.rawCookiesForURL(req.URL)) == 0 {
+			return nil, errors.New("OAuth address is outside the ticket cookie scope")
+		}
 		historicalQuality := in.BackgroundQuality && in.FreezeCredentials &&
 			in.Config.HistoricalQualityEnabled && config.CodexTicketUsageAgedEnabled(*in.Config) &&
 			cookies.historicalUsable(time.Now(), in.Account, *in.Config) &&

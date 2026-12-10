@@ -26,6 +26,21 @@ describe('API key concurrency payloads', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/keys', { name: 'test-key', concurrency_limit: 0 })
   })
 
+  it('preserves a primary-first collection without shifting the existing concurrency argument', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { group_id: 7, group_ids: [7, 8] } })
+    const result = await create('multi', 7, undefined, undefined, undefined, undefined, undefined, undefined, 4, [7, 8])
+    expect(apiClient.post).toHaveBeenCalledWith('/keys', { name: 'multi', concurrency_limit: 4, group_id: 7, group_ids: [7, 8] })
+    expect(result.group_ids).toEqual([7, 8])
+  })
+
+  it('preserves an explicit empty collection on update and leaves omitted groups out', async () => {
+    vi.mocked(apiClient.put).mockResolvedValue({ data: {} })
+    await update(1, { group_ids: [] })
+    expect(apiClient.put).toHaveBeenLastCalledWith('/keys/1', { group_ids: [] })
+    await update(1, { group_id: 8 })
+    expect(apiClient.put).toHaveBeenLastCalledWith('/keys/1', { group_id: 8 })
+  })
+
   it('preserves server validation errors', async () => {
     const error = { response: { data: { detail: 'Concurrency limit rejected' } } }
     vi.mocked(apiClient.put).mockRejectedValue(error)

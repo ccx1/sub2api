@@ -79,7 +79,11 @@ func buildGrokResponsesURL(account *Account, cfg *config.Config, settings ...*Se
 	if len(settings) > 0 && settings[0] != nil {
 		baseURL = settings[0].ResolveGrokBaseURL(context.Background(), account)
 	}
-	return xai.BuildResponsesURLWithValidator(baseURL, validator)
+	target, err := xai.BuildResponsesURLWithValidator(baseURL, validator)
+	if err != nil || account.Type != AccountTypeOAuth || strings.TrimSpace(account.GetCredential("base_url")) != "" || len(settings) == 0 {
+		return target, err
+	}
+	return settings[0].ResolveOAuthAddress(context.Background(), "grok.responses", target)
 }
 
 func buildGrokChatCompletionsURL(account *Account, cfg *config.Config, settings ...*SettingService) (string, error) {
@@ -91,7 +95,11 @@ func buildGrokChatCompletionsURL(account *Account, cfg *config.Config, settings 
 	if len(settings) > 0 && settings[0] != nil {
 		baseURL = settings[0].ResolveGrokBaseURL(context.Background(), account)
 	}
-	return xai.BuildChatCompletionsURLWithValidator(baseURL, validator)
+	target, err := xai.BuildChatCompletionsURLWithValidator(baseURL, validator)
+	if err != nil || account.Type != AccountTypeOAuth || strings.TrimSpace(account.GetCredential("base_url")) != "" || len(settings) == 0 {
+		return target, err
+	}
+	return settings[0].ResolveOAuthAddress(context.Background(), "grok.chat_completions", target)
 }
 
 // buildGrokBillingURL 解析 billing 探测端点：跟随账号的转发 base_url，

@@ -65,7 +65,7 @@ func TestEncryptedFunctionOutputWSHTTPBridgeLaterTurn(t *testing.T) {
 			payload := []byte(`{"type":"response.create","model":"gpt-5.1","stream":true,"input":"continue"}`)
 			writes := 0
 			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "synthetic-key",
-				payload, len(payload), "gpt-5.1", "", "", "", "", 2, func([]byte) error { writes++; return nil })
+				payload, len(payload), "gpt-5.1", "", "", "", "", 2, nil, func([]byte) error { writes++; return nil })
 			var failure *UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.True(t, failure.IsOpenAIEncryptedFunctionOutput())

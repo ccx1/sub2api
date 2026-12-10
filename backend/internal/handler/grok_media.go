@@ -411,6 +411,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		if failoverClientGone(c) {
 			return
 		}
+		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
+			return
+		}
 		sessionHash = ensureOpenAIPoolModeSessionHash(sessionHash, account)
 		setOpsSelectedAccount(c, account.ID, account.Platform)
 
@@ -583,6 +586,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			// Retry once: missing pending causes silent underpricing (status omits resolution).
 			pending := service.GrokVideoPendingBilling{
 				Platform:             account.Platform,
+				AgentPricing:         apiKey.AgentPricing,
 				WanUnitPrice:         wanUnitPrice,
 				VideoTariff:          videoTariff,
 				Model:                requestModel,
@@ -796,6 +800,7 @@ func prepareGrokVideoCompletionBilling(
 		merged.VideoRateMultiplier = &rate
 	}
 	if pending != nil {
+		merged.AgentPricing, merged.AgentPricingCaptured = pending.AgentPricing, true
 		if strings.TrimSpace(merged.Model) == "" {
 			merged.Model = firstNonEmptyString(pending.BillingModel, pending.Model, pending.OriginalModel)
 		}
@@ -833,8 +838,8 @@ func prepareGrokVideoCompletionBilling(
 	merged.VideoCount = 1
 	// Pure video: do not keep legacy ImageCount (avoids image-path heuristics).
 	merged.ImageCount = 0
-	// Official default resolution is 480p when the create request omitted it.
-	merged.VideoResolution = service.NormalizeVideoBillingResolutionOrDefault(merged.VideoResolution)
+	// 兼容任务保留提交时的 4K 档位，原生 xAI 沿用原分辨率默认值。
+	merged.VideoResolution = merged.VideoBillingResolution()
 	// Official default duration is 8s when neither status nor create provided it.
 	merged.VideoDurationSeconds = merged.VideoBillingDuration()
 	// E2E latency for async video: create accept → this discovery of done+url.
@@ -870,6 +875,11 @@ func recordGrokMediaUsage(
 	body []byte,
 	requestID string,
 ) {
+	if result != nil && result.AgentPricingCaptured {
+		copyKey := *apiKey
+		copyKey.AgentPricing = result.AgentPricing
+		apiKey = &copyKey
+	}
 	userAgent := c.GetHeader("User-Agent")
 	clientIP := ip.GetClientIP(c)
 	sessionID := service.ExtractClientSessionID(c)

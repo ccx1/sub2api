@@ -43,6 +43,34 @@ func newOpenAITransportErrTestContext() (*gin.Context, *httptest.ResponseRecorde
 	return c, rec
 }
 
+func TestOpenAIPoolTransportCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		pool, disable, wantCooldown bool
+		err                         error
+	}{
+		{"pool reachability", true, false, false, syscall.ECONNREFUSED},
+		{"ordinary reachability", false, false, true, syscall.ECONNREFUSED},
+		{"pool proxy credentials", true, false, true, errors.New("proxy authentication required")},
+		{"cooldown explicitly disabled", true, true, false, errors.New("proxy authentication required")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &openaiTransportAccountRepoStub{}
+			cfg := &config.Config{Gateway: config.GatewayConfig{DisableOpenAITransportErrorCooldown: tc.disable}}
+			svc := &OpenAIGatewayService{accountRepo: repo, cfg: cfg}
+			account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"pool_mode": tc.pool}}
+			c, _ := newOpenAITransportErrTestContext()
+			err := svc.handleOpenAIUpstreamTransportError(context.Background(), c, account, tc.err, false)
+			var failover *UpstreamFailoverError
+			require.ErrorAs(t, err, &failover)
+			require.Equal(t, http.StatusBadGateway, failover.StatusCode)
+			require.Equal(t, tc.wantCooldown, len(repo.tempUnschedCalls) == 1)
+			_, blocked := svc.openaiAccountRuntimeBlockUntil.Load(account.ID)
+			require.Equal(t, tc.wantCooldown, blocked)
+		})
+	}
+}
+
 func TestHandleOpenAIUpstreamTransportError_DNSCooldownConfig(t *testing.T) {
 	transportErr := &url.Error{
 		Op:  "Post",

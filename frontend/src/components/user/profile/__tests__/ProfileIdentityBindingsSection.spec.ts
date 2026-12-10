@@ -128,6 +128,18 @@ describe('ProfileIdentityBindingsSection', () => {
     vi.unstubAllGlobals()
   })
 
+  it('enables QQ binding only from saved public settings and preserves the current destination', async () => {
+    const wrapper = mount(ProfileIdentityBindingsSection, { global: { plugins: [pinia] }, props: { user: createUser() } })
+    expect(wrapper.find('[data-testid="profile-binding-qq-action"]').exists()).toBe(false)
+    useAppStore().cachedPublicSettings = { qq_connect_enabled: true } as any
+    await flushPromises()
+    await wrapper.get('[data-testid="profile-binding-qq-action"]').trigger('click')
+    expect(locationState.current.href).toContain('/api/v1/auth/oauth/qq/bind/start?')
+    expect(locationState.current.href).toContain('intent=bind_current_user')
+    expect(locationState.current.href).toContain('redirect=%2Fprofile')
+    wrapper.unmount()
+  })
+
   it('renders provider binding states and provider-specific bind actions', () => {
     const wrapper = mount(ProfileIdentityBindingsSection, {
       global: {

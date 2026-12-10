@@ -122,11 +122,33 @@
     <p v-else class="text-xs text-gray-500 dark:text-gray-400">
       {{ t("admin.groups.codexModelsManifest.disabledHint") }}
     </p>
+
+    <!-- Independent of pinned accounts: also applies to scheduler discovery. -->
+    <div class="mt-3 flex items-start justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <label class="text-sm text-gray-700 dark:text-gray-300">
+          {{ t("admin.groups.codexModelsManifest.keepHiddenAutoModes") }}
+          <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.codexHiddenAutoModes" :user-id="authStore.user?.id" />
+        </label>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          {{ t("admin.groups.codexModelsManifest.keepHiddenAutoModesHint") }}
+        </p>
+      </div>
+      <Toggle
+        data-testid="codex-manifest-keep-hidden-auto-modes-toggle"
+        :aria-label="t('admin.groups.codexModelsManifest.keepHiddenAutoModes')"
+        :model-value="config.keep_hidden_auto_modes ?? false"
+        @update:model-value="emitUpdate({ keep_hidden_auto_modes: $event })"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import NewFeatureBadge from "@/components/common/NewFeatureBadge.vue";
+import { NEW_FEATURE_NOTICES } from "@/constants/newFeatureNotices";
+import { useAuthStore } from "@/stores/auth";
 import { useI18n } from "vue-i18n";
 import Icon from "@/components/icons/Icon.vue";
 import Toggle from "@/components/common/Toggle.vue";
@@ -151,6 +173,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const authStore = useAuthStore();
 
 // 本次会话内新选账号的名称缓存：props.accountNames 只覆盖打开对话框时已存的
 // ID，搜索新选的账号名称由组件自己记住，避免标签闪现 #<id>。

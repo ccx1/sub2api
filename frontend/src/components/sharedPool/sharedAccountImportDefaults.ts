@@ -12,6 +12,15 @@ export function resolveSharedAccountImportDefaults(
   const hasPrismOverride = overrides.prism_browser_enabled !== undefined || overrides.prism_browser_models !== undefined
   const prism = hasPrismOverride ? overrides : globalDefaults
   return {
+    ...((overrides.upstream_cost_guard ?? globalDefaults?.upstream_cost_guard) !== undefined
+      ? { upstream_cost_guard: { ...(overrides.upstream_cost_guard ?? globalDefaults?.upstream_cost_guard)! } } : {}),
+    ...((overrides.codex_request_compression ?? globalDefaults?.codex_request_compression) !== undefined
+      ? { codex_request_compression: overrides.codex_request_compression ?? globalDefaults?.codex_request_compression } : {}),
+    ...((overrides.openai_chat_session_id ?? globalDefaults?.openai_chat_session_id) !== undefined
+      ? { openai_chat_session_id: overrides.openai_chat_session_id ?? globalDefaults?.openai_chat_session_id } : {}),
+    ...((overrides.account_scheduling_threshold !== undefined || globalDefaults?.account_scheduling_threshold !== undefined)
+      ? { account_scheduling_threshold: overrides.account_scheduling_threshold !== undefined
+          ? overrides.account_scheduling_threshold : globalDefaults?.account_scheduling_threshold } : {}),
     ...((overrides.image_input_models ?? globalDefaults?.image_input_models) !== undefined
       ? { image_input_models: overrides.image_input_models ?? globalDefaults?.image_input_models } : {}),
     openai_rpm_limit: overrides.openai_rpm_limit ?? globalDefaults?.openai_rpm_limit,

@@ -52,3 +52,15 @@ func TestModelCapacityConservativeFallbacksAndCommittedStream(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyModelCapacityRetryAfterRemainsCapped(t *testing.T) {
+	reset := time.Now().Add(2 * time.Hour)
+	diag := &fakeDiagnoser{resp: service.ModelAvailabilityDiagnosis{Complete: true, HasAccountsInPool: true,
+		HasModelSupport: true, ModelSupportedAccounts: 1, ModelRateLimitedAccounts: 1, EarliestRateLimitResetAt: &reset}}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	cls := classifyNoAccountErrorFromGin(c, diag, &service.APIKey{GroupID: ptrInt64(24)}, "model", "model", service.PlatformOpenAI)
+	require.Equal(t, "model_capacity_exhausted", cls.Code)
+	require.Equal(t, "300", recorder.Header().Get("Retry-After"))
+}

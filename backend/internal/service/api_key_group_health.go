@@ -12,6 +12,9 @@ func (s *APIKeyService) BillingGroups(ctx context.Context, key *APIKey) ([]*APIK
 	if s == nil || s.groupRepo == nil || key == nil || key.User == nil {
 		return nil, infraerrors.ServiceUnavailable("GROUP_HEALTH_UNAVAILABLE", "Group authorization unavailable")
 	}
+	if len(key.ConfiguredGroupIDs()) > 1 {
+		return s.ModelListingGroups(ctx, key, nil)
+	}
 	if key.GroupID == nil {
 		return nil, nil
 	}

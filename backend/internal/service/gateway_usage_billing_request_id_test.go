@@ -28,11 +28,18 @@ func TestResolveUsageBillingRequestID_ClientWinsOverPlainUpstream(t *testing.T) 
 func TestIsForcedUsageBillingRequestID(t *testing.T) {
 	t.Parallel()
 	require.True(t, isForcedUsageBillingRequestID("web_search:x"))
+	require.True(t, isForcedUsageBillingRequestID("deepseek_tools:x"))
 	require.True(t, isForcedUsageBillingRequestID("grok-video:task-1"))
 	require.True(t, isForcedUsageBillingRequestID("grok_audio:up-1"))
 	require.True(t, isForcedUsageBillingRequestID("grok_realtime:sess-1"))
 	require.True(t, isForcedUsageBillingRequestID(GeminiCachedContentCreateUsageRequestID("abc")))
 	require.False(t, isForcedUsageBillingRequestID("resp_abc"))
+}
+
+func TestResolveUsageBillingRequestID_DeepseekInvocationsRemainIndependent(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxkey.ClientRequestID, "reused-client-id")
+	require.Equal(t, "deepseek_tools:first", resolveUsageBillingRequestID(ctx, "deepseek_tools:first"))
+	require.Equal(t, "deepseek_tools:second", resolveUsageBillingRequestID(ctx, "deepseek_tools:second"))
 }
 
 func TestGeminiCachedContentUsageRequestIDs(t *testing.T) {

@@ -5,7 +5,7 @@
 
 import { apiClient } from '../client'
 import { listPlatformIds } from '@/constants/platformCatalog'
-import type { AccountPlatform, AdminUser, UpdateUserRequest, PaginatedResponse, ApiKey } from '@/types'
+import type { AccountPlatform, AdminUser, UserDisplaySnapshot, UpdateUserRequest, PaginatedResponse, ApiKey } from '@/types'
 
 export interface AdminBindAuthIdentityChannelRequest {
   channel: string
@@ -75,6 +75,7 @@ export async function list(
     api_key_group_id?: number   // filter users by the group their API keys are bound to
     attributes?: Record<number, string>  // attributeId -> value
     include_subscriptions?: boolean
+    skip_live_usage?: boolean
     sort_by?: string
     sort_order?: 'asc' | 'desc'
   },
@@ -92,6 +93,7 @@ export async function list(
     group_name: filters?.group_name,
     api_key_group_id: filters?.api_key_group_id,
     include_subscriptions: filters?.include_subscriptions,
+    skip_live_usage: filters?.skip_live_usage,
     sort_by: filters?.sort_by,
     sort_order: filters?.sort_order
   }
@@ -431,7 +433,15 @@ export async function resetPlatformQuotaWindow(
   return data
 }
 
+export async function getLiveUsage(userIds: number[], signal?: AbortSignal): Promise<{ snapshots: Record<number, UserDisplaySnapshot> }> {
+  const { data } = await apiClient.get('/admin/users/live-usage', {
+    params: { user_ids: userIds.join(',') }, signal, timeout: 5000
+  })
+  return data
+}
+
 export const usersAPI = {
+  getLiveUsage,
   list,
   getById,
   create,

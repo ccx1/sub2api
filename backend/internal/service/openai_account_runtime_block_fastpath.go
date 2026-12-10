@@ -126,6 +126,14 @@ func isOpenAIAccount(account *Account) bool {
 // handleOpenAIAccountUpstreamError expects canonicalModel to be the model used
 // for scheduling after applying account mapping exactly once.
 func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, canonicalModel ...string) bool {
+	if shouldIgnoreAPIKey429(account, statusCode) {
+		if s != nil {
+			s.clearOpenAITransient503Failure(account.ID)
+			scheduleOllamaCloudUsageActivity(s.deferredService, account)
+			scheduleOpenCodeGoUsageActivity(s.deferredService, account)
+		}
+		return false
+	}
 	if isOpenAISessionTurnLimitError(statusCode, responseBody) {
 		return false
 	}
@@ -195,6 +203,16 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// Fastpath 和后面的通用错误处理会各自判断临时不可调度。绑在同一次
 	// stateCtx 上，一条上游错误只会计数一次。
 	stateCtx = bindTempUnschedAttempt(stateCtx)
+	if s != nil && s.rateLimitService != nil && statusCode == http.StatusUnauthorized {
+		if handled, changed := s.rateLimitService.handleOpenAICredentialHealth(stateCtx, account, headers, responseBody); handled {
+			if changed && s.rateLimitService.runtimeBlocker == nil {
+				if owner := openAICredentialHealthAccount(stateCtx, account); owner != nil {
+					s.blockOpenAICredentialSnapshot(owner, 0)
+				}
+			}
+			return changed
+		}
+	}
 	if s != nil {
 		stateCtx = s.rateLimitService.observeAccountOps(stateCtx, account, statusCode, headers, responseBody)
 	}
@@ -503,6 +521,9 @@ func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
 func (s *OpenAIGatewayService) isOpenAIAccountRuntimeBlocked(account *Account) bool {
 	if s == nil || !isOpenAIAccount(account) {
 		return false
+	}
+	if s.isOpenAICredentialSnapshotBlocked(account) {
+		return true
 	}
 	mu := s.openAIAccountRuntimeBlockLock(account.ID)
 	mu.Lock()

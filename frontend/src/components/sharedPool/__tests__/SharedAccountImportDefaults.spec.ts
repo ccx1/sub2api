@@ -7,6 +7,8 @@ import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vu
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
 import type { SharedAccount, SharedConfig, SharedImportDefaults } from '@/api/sharedPool'
 import { defaultExcelBPSOptions, type ExcelBPSOptions } from '@/utils/excelBPSOptions'
+import { defaultCostGuardConfig } from '@/utils/upstreamCostGuard'
+import type { CostGuardConfig } from '@/api/admin/costGuard'
 
 const { create, update, importAccounts } = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), importAccounts: vi.fn() }))
 vi.mock('@/api/sharedPool', () => ({ sharedPoolAPI: { create, update, importAccounts } }))
@@ -16,7 +18,7 @@ vi.mock('@/api/admin', () => ({ adminAPI: { grok: { getCapabilities: vi.fn() } }
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copied: false, copyToClipboard: vi.fn() }) }))
 vi.mock('@/components/account/ModelWhitelistSelector.vue', () => ({ default: { props: ['modelValue'], emits: ['update:modelValue'], template: '<div />' } }))
 
-type GlobalDefaults = { protection_enabled: boolean; codex_ticket_enabled: boolean; excel_bps_enabled: boolean; excel_bps_options: ExcelBPSOptions; prism_browser_enabled?: boolean; prism_browser_models?: string[] }
+type GlobalDefaults = { upstream_cost_guard?: CostGuardConfig; openai_chat_session_id?: boolean; account_scheduling_threshold?: number | null; protection_enabled: boolean; codex_ticket_enabled: boolean; excel_bps_enabled: boolean; excel_bps_options: ExcelBPSOptions; prism_browser_enabled?: boolean; prism_browser_models?: string[] }
 const configured: GlobalDefaults = {
   protection_enabled: false, codex_ticket_enabled: false, excel_bps_enabled: true,
   excel_bps_options: {
@@ -58,6 +60,89 @@ async function saveImport(wrapper: ReturnType<typeof importing>) {
 }
 
 describe('shared account global import defaults', () => {
+  it('inherits Codex compression and keeps an explicit false when importing or editing', async () => {
+    const seeded = { ...configured, codex_request_compression: true }
+    expect(await saveCreation(creation(seeded))).toHaveProperty('codex_request_compression', true)
+    const importer = importing(seeded)
+    await importer.get('[data-testid="shared-codex-compression"]').setValue(false)
+    expect(await saveImport(importer)).toHaveProperty('codex_request_compression', false)
+    const wrapper = creation(seeded)
+    await wrapper.get('[data-account-type="apikey"]').trigger('click')
+    expect(wrapper.find('[data-testid="shared-codex-compression"]').exists()).toBe(false)
+  })
+  it('keeps guard disabled and omitted unless configured, and protects edited settings with the original revision', async () => {
+    const wrapper = creation()
+    expect(await saveCreation(wrapper)).not.toHaveProperty('upstream_cost_guard')
+    const guard = { ...defaultCostGuardConfig(), enabled: true, max_rate_multiplier: 2 }
+    const seeded = creation({ ...configured, upstream_cost_guard: guard })
+    expect(await saveCreation(seeded)).toHaveProperty('upstream_cost_guard', guard)
+    const importer = importing({ ...configured, upstream_cost_guard: guard })
+    expect(await saveImport(importer)).toHaveProperty('upstream_cost_guard', guard)
+    const account = { id: 7, name: 'Existing', platform: 'openai', type: 'apikey', concurrency: 1, enabled: true,
+      protection_enabled: true, upstream_cost_guard: guard, upstream_cost_guard_revision: 'account-version-1' } as SharedAccount
+    const edit = creation(configured, account)
+    await edit.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('upstream_cost_guard')
+    await edit.get('[data-testid="cost-guard-config-rate"]').setValue('3')
+    await edit.setProps({ account: { ...account, upstream_cost_guard_revision: 'newer-account-version' } })
+    await edit.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).toMatchObject({ upstream_cost_guard: { ...guard, max_rate_multiplier: 3 }, upstream_cost_guard_revision: 'account-version-1' })
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('upstream_cost_guard_state')
+  })
+  it('rejects invalid shared guard values before any write', async () => {
+    const wrapper = creation()
+    await wrapper.get('[data-testid="cost-guard-config-enable"]').setValue(true)
+    await wrapper.get('[data-testid="cost-guard-config-rate"]').setValue('0')
+    await saveCreation(wrapper)
+    expect(create).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toBe('admin.accounts.costGuard.invalid')
+  })
+  it('keeps session IDs disabled by default and round-trips explicit API-key choices without changing OAuth settings', async () => {
+    const wrapper = creation({ ...configured, openai_chat_session_id: true })
+    expect(wrapper.find('[data-testid="model-chat-session-id"]').exists()).toBe(false)
+    expect(await saveCreation(wrapper)).not.toHaveProperty('openai_chat_session_id')
+    await wrapper.get('[data-account-type="apikey"]').trigger('click')
+    expect((wrapper.get('[data-testid="model-chat-session-id"]').element as HTMLSelectElement).value).toBe('enabled')
+    await wrapper.get('[data-testid="model-chat-session-id"]').setValue('disabled')
+    expect(await saveCreation(wrapper)).toHaveProperty('openai_chat_session_id', false)
+    const importer = importing({ ...configured, openai_chat_session_id: true }, { concurrency: 1, enabled: true, protection_enabled: true, openai_chat_session_id: false })
+    expect(await saveImport(importer)).toHaveProperty('openai_chat_session_id', false)
+    await importer.get('[data-testid="model-chat-session-id"]').setValue('preserve')
+    expect(await saveImport(importer)).not.toHaveProperty('openai_chat_session_id')
+    const account = { id: 7, name: 'Existing', platform: 'openai', type: 'apikey', concurrency: 1, enabled: true,
+      protection_enabled: true, openai_chat_session_id: true } as SharedAccount
+    const edit = creation(configured, account)
+    await edit.get('[data-testid="model-chat-session-id"]').setValue('disabled')
+    await edit.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).toHaveProperty('openai_chat_session_id', false)
+  })
+  it('inherits thresholds for creation/import and preserves explicit clearing and unsupported platforms', async () => {
+    const global = { ...configured, account_scheduling_threshold: 82 }
+    const wrapper = creation(global)
+    expect((wrapper.get('[data-testid="scheduling-threshold-value"]').element as HTMLInputElement).value).toBe('82')
+    expect(await saveCreation(wrapper)).toMatchObject({ account_scheduling_threshold: 82 })
+    const importer = importing(global)
+    expect(await saveImport(importer)).toMatchObject({ account_scheduling_threshold: 82 })
+    const cleared = importing(global, { concurrency: 1, enabled: true, protection_enabled: true, account_scheduling_threshold: null })
+    expect(await saveImport(cleared)).toHaveProperty('account_scheduling_threshold', null)
+    await cleared.get('[data-testid="scheduling-threshold-mode"]').setValue('preserve')
+    expect(await saveImport(cleared)).not.toHaveProperty('account_scheduling_threshold')
+    await wrapper.setProps({ config: { ...config(global), platforms: ['gemini'] } })
+    await wrapper.get('[data-platform="gemini"]').trigger('click')
+    expect(wrapper.find('[data-testid="scheduling-threshold-fields"]').exists()).toBe(false)
+    expect(await saveCreation(wrapper)).not.toHaveProperty('account_scheduling_threshold')
+  })
+
+  it('sends a shared account threshold only after an edit, including clearing to the platform default', async () => {
+    const account = { id: 7, name: 'Existing', platform: 'openai', type: 'oauth', concurrency: 4, enabled: false,
+      protection_enabled: true, account_scheduling_threshold: 71 } as SharedAccount
+    const wrapper = creation(configured, account)
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('account_scheduling_threshold')
+    await wrapper.get('[data-testid="scheduling-threshold-mode"]').setValue('system')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(update.mock.lastCall?.[1]).toHaveProperty('account_scheduling_threshold', null)
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     create.mockResolvedValue({})

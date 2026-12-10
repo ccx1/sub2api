@@ -242,6 +242,7 @@ vi.mock("vue-i18n", async () => {
     "admin.settings.openaiExperimentalScheduler.previousResponseWeight": "previous_response 粘性",
     "admin.settings.openaiExperimentalScheduler.sessionStickyWeight": "session_hash 粘性",
     "admin.settings.upstreamBillingProbe.title": "上游倍率自动探测",
+    "admin.settings.upstreamBillingProbe.balanceRecoveryHint": "余额不足 403 充值后自动恢复；人工关闭调度保持关闭。",
     "admin.settings.upstreamBillingProbe.description": "定期获取 OpenAI API Key 所连接上游 Sub2API 站点声明的计费倍率。",
     "admin.settings.upstreamBillingProbe.enabled": "启用全局自动探测",
     "admin.settings.upstreamBillingProbe.enabledHint": "开启后，仅对账号自身已启用自动检测的账号执行定时探测。",
@@ -1972,6 +1973,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const card = wrapper.get('[data-testid="upstream-billing-probe-settings"]');
     expect(card.isVisible()).toBe(true);
     expect(card.text()).toContain("上游倍率自动探测");
+    expect(card.get('[data-testid="upstream-balance-recovery-hint"]').text()).toContain("人工关闭调度保持关闭");
     expect(
       (card.get('[data-testid="upstream-billing-probe-enabled"]').element as HTMLInputElement)
         .checked,
@@ -2615,6 +2617,27 @@ describe("admin SettingsView platform quota matrix", () => {
     // 不应存在旧扁平字段
     expect(payload).not.toHaveProperty("default_platform_quota_anthropic_daily");
     expect(payload).not.toHaveProperty("default_platform_quota_openai_weekly");
+  });
+
+  it("后端新增平台默认配额未经编辑直接保存仍保留", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      default_platform_quotas: {
+        anthropic: { daily: 5, weekly: null, monthly: null },
+        some_future_platform: { daily: 3, weekly: 30, monthly: 300 },
+        kimi: { daily: 1, weekly: null, monthly: null },
+      },
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openUsersTab(wrapper);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    const quotas = updateSettings.mock.calls.at(-1)![0].default_platform_quotas;
+    expect(quotas.some_future_platform).toEqual({ daily: 3, weekly: 30, monthly: 300 });
+    expect(quotas.kimi).toEqual({ daily: 1, weekly: null, monthly: null });
+    expect(quotas.anthropic).toEqual({ daily: 5, weekly: null, monthly: null });
+    wrapper.unmount();
   });
 
   it("加载后 form.default_platform_quotas 含全 6 平台，从嵌套 JSON 正确读取数值", async () => {

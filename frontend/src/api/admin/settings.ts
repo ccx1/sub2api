@@ -5,6 +5,8 @@
 
 import { apiClient } from "../client";
 import { listPlatformIds } from "@/constants/platformCatalog";
+import { SCHEDULING_THRESHOLD_PLATFORMS, type SchedulingThresholdPlatformType } from '@/constants/schedulingThreshold'
+export { SCHEDULING_THRESHOLD_PLATFORMS, type SchedulingThresholdPlatformType } from '@/constants/schedulingThreshold'
 import type {
   AccountPlatform,
   CustomEndpoint,
@@ -42,33 +44,10 @@ export interface PlatformQuotaLimits {
 export type DefaultPlatformQuotasMap = Partial<Record<PlatformType, PlatformQuotaLimits>>
 
 
-export type SchedulingThresholdPlatformType =
-  | "openai"
-  | "anthropic"
-  | "grok"
-    | "mistral"
-  | "kimi"
-  | "zhipu"
-  | "minimax"
-  | "opencode_go"
-  | "command_code"
-
 export type AccountSchedulingThresholdsMap = Record<SchedulingThresholdPlatformType, number>
 
 // 与后端 AllowedSchedulingThresholdPlatforms 保持一致（deepseek 为余额型，
 // 走余额检测而非用量阈值；minimax Coding/Token Plan、OpenCode GO 与 Command Code 有滚动窗口）。
-export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] = [
-  "openai",
-  "anthropic",
-  "grok",
-    "mistral",
-  "kimi",
-  "zhipu",
-  "minimax",
-  "opencode_go",
-  "command_code",
-]
-
 export function normalizeAccountSchedulingThresholdsMap(
   input?: Partial<Record<SchedulingThresholdPlatformType, number>> | null,
 ): AccountSchedulingThresholdsMap {
@@ -88,10 +67,11 @@ export function sanitizeAccountSchedulingThresholdsMap(
   return normalizeAccountSchedulingThresholdsMap(input)
 }
 
-/** 归一化为全部平台 × 3 窗口（缺失填 null），供模板非空绑定 */
+/** 归一化为全部平台 × 3 窗口，保留后端新增平台的配额。 */
 export function normalizePlatformQuotasMap(input?: DefaultPlatformQuotasMap | null): DefaultPlatformQuotasMap {
   const result: DefaultPlatformQuotasMap = {}
-  for (const p of listPlatformIds()) {
+  const platforms = new Set([...listPlatformIds(), ...Object.keys(input ?? {})])
+  for (const p of platforms) {
     const src = input?.[p]
     result[p] = {
       daily:   typeof src?.daily === "number" ? src.daily : null,
@@ -106,7 +86,8 @@ export function normalizePlatformQuotasMap(input?: DefaultPlatformQuotasMap | nu
 export function sanitizePlatformQuotasMap(input?: DefaultPlatformQuotasMap | null): DefaultPlatformQuotasMap {
   const clean = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)
   const result: DefaultPlatformQuotasMap = {}
-  for (const p of listPlatformIds()) {
+  const platforms = new Set([...listPlatformIds(), ...Object.keys(input ?? {})])
+  for (const p of platforms) {
     const src = input?.[p]
     result[p] = { daily: clean(src?.daily), weekly: clean(src?.weekly), monthly: clean(src?.monthly) }
   }
@@ -556,6 +537,12 @@ export interface SystemSettings {
   linuxdo_connect_client_secret_configured: boolean;
   linuxdo_connect_redirect_url: string;
 
+  // QQ Connect OAuth settings
+  qq_connect_enabled: boolean;
+  qq_connect_app_id: string;
+  qq_connect_app_key_configured: boolean;
+  qq_connect_redirect_url: string;
+
   // DingTalk Connect OAuth settings
   dingtalk_connect_enabled: boolean;
   dingtalk_connect_client_id: string;
@@ -800,6 +787,8 @@ export interface SystemSettings {
 
   // Affiliate (邀请返利) feature switch
   affiliate_enabled: boolean;
+  agent_reseller_enabled: boolean
+  api_key_multi_group_enabled: boolean
 
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
@@ -949,6 +938,10 @@ export interface UpdateSettingsRequest {
   linuxdo_connect_client_id?: string;
   linuxdo_connect_client_secret?: string;
   linuxdo_connect_redirect_url?: string;
+  qq_connect_enabled?: boolean;
+  qq_connect_app_id?: string;
+  qq_connect_app_key?: string;
+  qq_connect_redirect_url?: string;
   dingtalk_connect_enabled?: boolean;
   dingtalk_connect_client_id?: string;
   dingtalk_connect_client_secret?: string;
@@ -1157,6 +1150,8 @@ export interface UpdateSettingsRequest {
 
   // Affiliate (邀请返利) feature switch
   affiliate_enabled?: boolean;
+  agent_reseller_enabled?: boolean
+  api_key_multi_group_enabled?: boolean
 
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;

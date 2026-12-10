@@ -22,6 +22,8 @@ const (
 	TypeEasyPay      PaymentType = "easypay"
 	TypeAirwallex    PaymentType = "airwallex"
 	TypeBEpusdt      PaymentType = "bepusdt"
+	TypeBinancePay   PaymentType = "binance_pay"
+	TypeOKXPay       PaymentType = "okx_pay"
 )
 
 // Order status constants shared across payment and service layers.
@@ -103,10 +105,12 @@ func GetBasePaymentType(t string) string {
 
 // CreatePaymentRequest holds the parameters for creating a new payment.
 type CreatePaymentRequest struct {
+	LocalOrderID   int64
 	ExpiresAt      time.Time
 	PaymentSubtype string
 	OrderID        string // Internal order ID
 	Amount         string // 支付金额，按服务商实例配置的币种解释
+	ExchangeRate   string // 已冻结的链上汇率，每单位加密货币对应的法币金额
 	PaymentType    string // e.g. "alipay", "wxpay", "stripe"
 	Subject        string // Product description
 	NotifyURL      string // Webhook callback URL
@@ -264,4 +268,17 @@ type CancelableProvider interface {
 // derived from provider configuration for snapshot consistency checks.
 type MerchantIdentityProvider interface {
 	MerchantIdentityMetadata() map[string]string
+}
+
+type OrderQueryRequest struct {
+	BinanceOrderID string
+	Reference      string
+	OrderID        string
+	Amount         string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+}
+
+type OrderQueryProvider interface {
+	QueryPaymentOrder(context.Context, OrderQueryRequest) (*QueryOrderResponse, error)
 }

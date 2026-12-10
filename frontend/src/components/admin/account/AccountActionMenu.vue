@@ -41,6 +41,7 @@
               <Icon name="brain" size="sm" class="text-amber-500" />
               {{ t('admin.accounts.pelicanTest.menu') }}
             </button>
+            <button v-if="showModelTrace && !isShadow && account.extra?.execution_mode !== 'vm2api' && ['openai', 'anthropic'].includes(account.platform)" type="button" @click="$emit('modeltrace', account); $emit('close')" class="flex w-full items-center gap-2 px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-dark-700"><Icon name="search" size="sm" />{{ t('modelTrace.tab') }}</button>
             <button v-if="canDuplicate" @click="$emit('duplicate', account); $emit('close')" class="flex w-full items-center gap-2 px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-dark-700">
               <Icon name="copy" size="sm" class="text-sky-500" />
               {{ t('admin.accounts.duplicateAccount') }}
@@ -88,8 +89,8 @@ import { Icon } from '@/components/icons'
 import type { Account } from '@/types'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 
-const props = defineProps<{ show: boolean; account: Account | null; anchorRect: DOMRect | null; showCodexTicketHistory?: boolean; showCodexModelQuality?: boolean; showCodexTicketNodes?: boolean; showCodexTicketVault?: boolean }>()
-const emit = defineEmits(['close', 'test', 'stats', 'codex-ticket-history', 'codex-model-quality', 'codex-ticket-nodes', 'codex-ticket-vault', 'schedule', 'iq-test', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
+const props = defineProps<{ show: boolean; account: Account | null; anchorRect: DOMRect | null; showCodexTicketHistory?: boolean; showCodexModelQuality?: boolean; showCodexTicketNodes?: boolean; showCodexTicketVault?: boolean; showModelTrace?: boolean }>()
+const emit = defineEmits(['close', 'test', 'stats', 'codex-ticket-history', 'codex-model-quality', 'codex-ticket-nodes', 'codex-ticket-vault', 'schedule', 'iq-test', 'modeltrace', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
 const { t } = useI18n()
 const menuRef = ref<HTMLElement | null>(null)
 const { width: viewportWidth, height: viewportHeight } = useWindowSize()

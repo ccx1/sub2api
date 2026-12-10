@@ -11,6 +11,7 @@
           <Select v-model="orderFilters.payment_type" :options="paymentTypeFilterOptions" class="w-40" @change="loadOrders" />
           <Select v-model="orderFilters.order_type" :options="orderTypeFilterOptions" class="w-36" @change="loadOrders" />
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
+            <RouterLink to="/admin/orders/coupons" class="btn btn-secondary">{{ t('coupon.adminTitle') }}</RouterLink>
             <button @click="loadOrders" :disabled="ordersLoading" class="btn btn-secondary" :title="t('common.refresh')">
               <Icon name="refresh" size="md" :class="ordersLoading ? 'animate-spin' : ''" />
             </button>
@@ -30,7 +31,7 @@
               <Icon name="x" size="sm" />
               {{ t('payment.orders.cancel') }}
             </button>
-            <button v-if="row.status === 'FAILED'" @click="handleRetryOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20">
+            <button v-if="row.status === 'FAILED' || (row.paid_at && row.coupon?.review_required && ['EXPIRED', 'CANCELLED'].includes(row.status))" @click="handleRetryOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20">
               <Icon name="refresh" size="sm" />
               {{ t('payment.admin.retry') }}
             </button>
@@ -61,7 +62,13 @@
 
     <!-- Order Detail Dialog -->
     <BaseDialog :show="showDetailDialog" :title="t('payment.admin.orderDetail')" width="wide" @close="showDetailDialog = false">
+      <p v-if="selectedOrder?.payment_review_required" class="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-700 dark:bg-dark-800 dark:text-amber-400">{{ t('payment.admin.paymentReviewConfirm') }}</p>
       <div v-if="selectedOrder" class="space-y-4">
+        <p v-if="selectedOrder.coupon" class="rounded-lg bg-primary-50 p-3 text-sm dark:bg-dark-800">
+          {{ selectedOrder.coupon.name }} · {{ t('coupon.discount') }} {{ formatOrderAmount(selectedOrder, selectedOrder.coupon.discount_amount) }}
+          · {{ t('coupon.couponBonus') }} {{ selectedOrder.coupon.bonus_amount }}
+          <span v-if="selectedOrder.coupon.review_required" class="block text-amber-600">{{ t('coupon.reviewRequired') }}</span>
+        </p>
         <div class="grid grid-cols-2 gap-4">
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</p><p class="font-mono text-sm font-medium text-gray-900 dark:text-white">#{{ selectedOrder.id }}</p></div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderNo') }}</p><p class="text-sm font-medium text-gray-900 dark:text-white">{{ selectedOrder.out_trade_no }}</p></div>
@@ -237,7 +244,10 @@ async function handleCancelOrder(order: PaymentOrder) {
 }
 
 async function handleRetryOrder(order: PaymentOrder) {
-  try { await adminPaymentAPI.retryRecharge(order.id); appStore.showSuccess(t('payment.admin.retrySuccess')); loadOrders() }
+  const couponReview = order.coupon?.review_required === true
+  const confirmedReview = couponReview || order.payment_review_required === true
+  if (confirmedReview && !window.confirm(t(couponReview ? 'coupon.honorConfirm' : 'payment.admin.paymentReviewConfirm'))) return
+  try { await adminPaymentAPI.retryRecharge(order.id, confirmedReview); appStore.showSuccess(t('payment.admin.retrySuccess')); loadOrders() }
   catch (err: unknown) { appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error'))) }
 }
 

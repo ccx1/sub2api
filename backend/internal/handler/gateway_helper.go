@@ -200,7 +200,7 @@ func wrapReleaseOnDone(ctx context.Context, releaseFunc func()) func() {
 	}
 	// Enforced leases must outlive cancellation until the forwarding owner joins
 	// upstream. Releasing on ctx.Done would admit a replacement during shutdown.
-	if service.HasAPIKeyAdmissionOwner(ctx) {
+	if service.HasAPIKeyAdmissionOwner(ctx) || service.HasDeepseekToolsSlotOwner(ctx) {
 		return sync.OnceFunc(releaseFunc)
 	}
 	var once sync.Once
@@ -304,6 +304,52 @@ func (h *ConcurrencyHelper) TryAcquireWSUserSlotForAPIKey(ctx context.Context, u
 		releaseFunc()
 		keyRelease()
 	}), true, nil
+}
+
+func (h *ConcurrencyHelper) waitForQueuedUserSlot(ctx context.Context, userID int64, maxConcurrency int, timeout time.Duration) (func(), error) {
+	queueLimit := max(service.CalculateMaxWait(maxConcurrency)-maxConcurrency, 1)
+	canWait, err := h.IncrementWaitCount(ctx, userID, queueLimit)
+	if err != nil {
+		return nil, err
+	}
+	if !canWait {
+		return nil, &WaitQueueFullError{SlotType: "user"}
+	}
+	defer h.DecrementWaitCount(ctx, userID)
+	return h.waitForUserSlot(ctx, userID, maxConcurrency, timeout)
+}
+
+func (h *ConcurrencyHelper) waitForUserSlot(ctx context.Context, userID int64, maxConcurrency int, timeout time.Duration) (func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	backoff := initialBackoff
+	timer := time.NewTimer(backoff)
+	defer timer.Stop()
+	for {
+		select {
+		case <-waitCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
+		case <-timer.C:
+			result, err := h.concurrencyService.AcquireUserSlot(waitCtx, userID, maxConcurrency)
+			if err != nil {
+				if parentErr := ctx.Err(); parentErr != nil {
+					return nil, parentErr
+				}
+				if waitCtx.Err() != nil {
+					return nil, &ConcurrencyError{SlotType: "user", IsTimeout: true}
+				}
+				return nil, err
+			}
+			if result.Acquired {
+				return result.ReleaseFunc, nil
+			}
+			backoff = nextBackoff(backoff)
+			timer.Reset(backoff)
+		}
+	}
 }
 
 // AcquireOpenAIWSIngressLease bounds the whole client WebSocket lifecycle,

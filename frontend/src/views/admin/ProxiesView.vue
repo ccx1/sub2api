@@ -41,6 +41,7 @@
             <Select v-model="filters.group_id" :options="proxyGroupFilterOptions" :aria-label="t('proxyGroups.title')" @change="handleFilterChange" />
           </div>
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
+            <RouterLink to="/admin/account-ops#oauth-static-proxy" class="btn btn-secondary">{{ t('oauthOps.proxyTitle') }}</RouterLink>
             <button class="btn btn-secondary" :disabled="groupsLoading || !!groupsError" @click="showProxyGroups = true">{{ t('proxyGroups.manage') }}</button>
             <button class="btn btn-secondary" @click="showCodexIPStatus = true">{{ t('admin.proxies.ipStatusButton') }}</button>
             <button class="btn btn-secondary" :disabled="!selectedCount || groupsLoading || !!groupsError" @click="showBatchGroup = true">{{ t('proxyGroups.batch') }}</button>
@@ -1345,7 +1346,7 @@ const buildProxyQueryFilters = () => ({
   group_id: filters.group_id === '' || filters.group_id === null ? undefined : filters.group_id,
   protocol: filters.protocol || undefined,
   status: (filters.status || undefined) as 'active' | 'inactive' | 'expired' | undefined,
-  search: searchQuery.value || undefined,
+  search: searchQuery.value.trim() || undefined,
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })

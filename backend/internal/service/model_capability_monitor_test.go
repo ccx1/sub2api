@@ -15,9 +15,9 @@ func TestModelCapabilityCooldownDiagnosis(t *testing.T) {
 		name, reason               string
 		expired, peer, wantSupport bool
 	}{
-		{"model missing", upstreamModelNotFoundReason, false, false, false},
-		{"provider 401 model missing", upstreamModelNotFound401Reason, false, false, false},
-		{"plan gated", upstreamCodexPlanGatedModelReason, false, false, false},
+		{"model missing", upstreamModelNotFoundReason, false, false, true},
+		{"provider 401 model missing", upstreamModelNotFound401Reason, false, false, true},
+		{"plan gated", upstreamCodexPlanGatedModelReason, false, false, true},
 		{"ordinary rate limit", "upstream_429", false, false, true},
 		{"unknown reason", "", false, false, true},
 		{"expired", upstreamModelNotFoundReason, true, false, true},
@@ -61,6 +61,29 @@ func TestOpenAIAdmissionPreservesCapabilityCooldownCause(t *testing.T) {
 	}
 }
 
+func TestCompositeModelAvailabilityUsesPublicClaimForRoutedAlias(t *testing.T) {
+	groupID := int64(12)
+	publicModel, routingModel := "served", "upstream"
+	account := Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials:   map[string]any{"model_mapping": map[string]any{publicModel: routingModel}},
+		AccountGroups: []AccountGroup{{GroupID: groupID, AllowedModels: []string{routingModel}}}}
+	setAccountModelRateLimitSnapshot(&account, routingModel, time.Now().Add(time.Minute), upstreamModelNotFoundReason, time.Now())
+	repo := &mockAccountRepoForPlatform{accounts: []Account{account}, accountsByID: map[int64]*Account{}}
+	repo.accountsByID[account.ID] = &repo.accounts[0]
+	ctx := WithCompositeRouteDecision(context.Background(), CompositeRouteDecision{
+		Matched: true, Source: CompositeRouteSourceAccountPool, PublicModel: publicModel,
+		CandidatePlatforms: []string{PlatformAnthropic, PlatformOpenAI}, RequiredClaimStrength: CompositeClaimExplicit,
+	})
+	require.True(t, openAISchedulingModelSupported(ctx, &account, routingModel, false))
+	require.True(t, account.IsModelAllowedInGroup(&groupID, routingModel))
+	diag := (&OpenAIGatewayService{accountRepo: repo, cfg: testConfig()}).DiagnoseModelAvailabilityForPlatform(ctx, &groupID, routingModel, PlatformOpenAI)
+	require.True(t, diag.HasAccountsInPool)
+	require.True(t, diag.HasModelSupport, "the selected account claimed the public pool model even though the routed name has a temporary rejection")
+	repo.accounts[0].AccountGroups[0].AllowedModels = []string{publicModel}
+	diag = (&OpenAIGatewayService{accountRepo: repo, cfg: testConfig()}).DiagnoseModelAvailabilityForPlatform(ctx, &groupID, routingModel, PlatformOpenAI)
+	require.False(t, diag.HasModelSupport, "diagnosis must retain the scheduler's restriction on the routed model")
+}
+
 func TestAnthropicModelCapabilityCooldownDiagnosis(t *testing.T) {
 	for _, reason := range []string{upstreamModelNotFoundReason, "upstream_429", ""} {
 		t.Run(reason, func(t *testing.T) {
@@ -71,7 +94,7 @@ func TestAnthropicModelCapabilityCooldownDiagnosis(t *testing.T) {
 			svc := &GatewayService{accountRepo: repo, cfg: testConfig()}
 			diag := svc.DiagnoseModelAvailabilityForPlatform(context.Background(), nil, "claude-example", PlatformAnthropic)
 			require.True(t, diag.HasAccountsInPool)
-			require.Equal(t, reason != upstreamModelNotFoundReason, diag.HasModelSupport)
+			require.True(t, diag.HasModelSupport, "an expiring upstream observation cannot prove a relay model is unconfigured")
 			require.False(t, account.modelCapabilityRejected("another-model"), "a rejection must remain model scoped")
 		})
 	}

@@ -28,14 +28,16 @@ func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
 }
 
 type APIKey struct {
-	ID          int64
-	UserID      int64
-	Key         string
-	Name        string
-	GroupID     *int64
-	Status      string
-	IPWhitelist []string
-	IPBlacklist []string
+	AgentPricing *AgentBillingSnapshot `json:"-"`
+	ID           int64
+	UserID       int64
+	Key          string
+	Name         string
+	GroupID      *int64
+	GroupIDs     []int64
+	Status       string
+	IPWhitelist  []string
+	IPBlacklist  []string
 	// 仅管理员可修改；映射只执行一次，空配置沿用现有请求语义。
 	ModelMapping      map[string]string
 	ReasoningEffort   string

@@ -77,7 +77,15 @@ func TestMistralReviewCompositeResolver(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, decision.Matched)
 				require.Equal(t, PlatformMistral, decision.TargetPlatform)
-				require.Equal(t, CompositeRouteSourceDetector, decision.Source)
+				require.Equal(t, CompositeRouteSourceAccount, decision.Source)
+				strength := CompositeClaimExplicit
+				if len(mapping) != 0 {
+					strength = CompositeClaimWildcard
+				}
+				require.Equal(t, strength, decision.RequiredClaimStrength)
+				platform, recognized := DetectModelPlatform(model)
+				require.True(t, recognized)
+				require.Equal(t, PlatformMistral, platform)
 			})
 		}
 	}
@@ -105,8 +113,10 @@ func TestMistralReviewCompositeResolver(t *testing.T) {
 	svc.accountRepo = &compositeOwnershipAccountRepo{accounts: accounts}
 	d, err = resolver.Resolve(ctx, 7, model, CompositeRouteEndpointMessages)
 	require.NoError(t, err)
-	require.False(t, d.Matched)
-	require.Equal(t, CompositeRouteReasonAmbiguous, d.Reason)
+	require.True(t, d.Matched)
+	require.Equal(t, CompositeRouteSourceAccountPool, d.Source)
+	require.Equal(t, []string{PlatformMistral, PlatformOpenAI}, d.CandidatePlatforms)
+	require.Equal(t, CompositeClaimExplicit, d.RequiredClaimStrength)
 	resolver.repo = compositeRouteRepoStub{routes: []CompositeModelRoute{{ID: 1, GroupID: 7, PublicModel: model, MatchType: CompositeRouteMatchExact, TargetPlatform: PlatformMistral, UpstreamModel: model, Endpoint: CompositeRouteEndpointAny, Enabled: true}}}
 	d, err = resolver.Resolve(ctx, 7, model, CompositeRouteEndpointMessages)
 	require.NoError(t, err)

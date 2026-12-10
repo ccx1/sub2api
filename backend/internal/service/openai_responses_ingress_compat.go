@@ -18,13 +18,21 @@ func normalizeOpenAIResponsesLegacyIngress(body []byte) ([]byte, bool, error) {
 }
 
 func normalizeOpenAIResponsesLegacyIngressWithConfig(cfg *config.Config, body []byte) ([]byte, bool, error) {
+	return normalizeOpenAIResponsesLegacyIngressScanned(cfg, body, nil)
+}
+
+func normalizeOpenAIResponsesLegacyIngressScanned(cfg *config.Config, body []byte, scan *openAIResponsesIngressScan) ([]byte, bool, error) {
 	if len(body) == 0 {
 		return body, false, nil
 	}
 	// Native requests can contain large image data URLs. Decode the full object
 	// only when a legacy top-level field needs compatibility handling.
 	view := parseRawJSONView(body)
-	if view.IsObject() && gjson.ValidBytes(body) {
+	if scan.matches(body) && view.IsObject() {
+		if !scan.fields.hasLegacy {
+			return body, false, nil
+		}
+	} else if view.IsObject() && gjson.ValidBytes(body) {
 		hasLegacyField := false
 		view.ForEach(func(key, _ gjson.Result) bool {
 			switch key.Str {
@@ -112,6 +120,13 @@ type convertedLegacyResponsesMessages struct {
 
 func convertLegacyResponsesMessages(cfg *config.Config, body []byte) (convertedLegacyResponsesMessages, error) {
 	var converted convertedLegacyResponsesMessages
+	if deepseekMayHaveFileID(body) {
+		normalized, err := normalizeDeepseekLegacyFiles(body)
+		if err != nil {
+			return converted, fmt.Errorf("normalize legacy Responses files: %w", err)
+		}
+		body = normalized
+	}
 	var chatRequest apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &chatRequest); err != nil {
 		return converted, fmt.Errorf("normalize legacy Responses messages: %w", err)

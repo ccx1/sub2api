@@ -94,12 +94,33 @@ func cloneGroupMessagesDispatchModelConfig(value OpenAIMessagesDispatchModelConf
 }
 
 func cloneGroupForDuplicate(source *Group, operationID string) *Group {
+	var modelPricing []ChannelModelPricing
+	if source.ModelPricing != nil {
+		modelPricing = make([]ChannelModelPricing, len(source.ModelPricing))
+		for i, pricing := range source.ModelPricing {
+			modelPricing[i] = pricing.Clone()
+			modelPricing[i].InputPrice = cloneGroupValuePointer(pricing.InputPrice)
+			modelPricing[i].OutputPrice = cloneGroupValuePointer(pricing.OutputPrice)
+			modelPricing[i].CacheWritePrice = cloneGroupValuePointer(pricing.CacheWritePrice)
+			modelPricing[i].CacheWrite1hPrice = cloneGroupValuePointer(pricing.CacheWrite1hPrice)
+			modelPricing[i].CacheWrite12hPrice = cloneGroupValuePointer(pricing.CacheWrite12hPrice)
+			modelPricing[i].CacheReadPrice = cloneGroupValuePointer(pricing.CacheReadPrice)
+			modelPricing[i].FastMultiplier = cloneGroupValuePointer(pricing.FastMultiplier)
+			modelPricing[i].FlexMultiplier = cloneGroupValuePointer(pricing.FlexMultiplier)
+			modelPricing[i].UltrafastMultiplier = cloneGroupValuePointer(pricing.UltrafastMultiplier)
+			modelPricing[i].ImageInputPrice = cloneGroupValuePointer(pricing.ImageInputPrice)
+			modelPricing[i].ImageOutputPrice = cloneGroupValuePointer(pricing.ImageOutputPrice)
+			modelPricing[i].PerRequestPrice = cloneGroupValuePointer(pricing.PerRequestPrice)
+		}
+	}
 	return &Group{
 		Name:                            duplicateGroupName(source.Name, 1),
 		Description:                     source.Description,
 		I18n:                            cloneGroupI18nForDuplicate(source.I18n),
 		Platform:                        source.Platform,
 		RateMultiplier:                  source.RateMultiplier,
+		LongContextPricingEnabled:       source.LongContextPricingEnabled,
+		ModelPricing:                    modelPricing,
 		PeakRateEnabled:                 source.PeakRateEnabled,
 		PeakStart:                       source.PeakStart,
 		PeakEnd:                         source.PeakEnd,

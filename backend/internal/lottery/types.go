@@ -8,6 +8,7 @@ import (
 const (
 	PrizeBalance      = "balance"
 	PrizeSubscription = "subscription"
+	PrizeCoupon       = "coupon"
 	PrizeFragment     = "fragment"
 	PrizeCustom       = "custom"
 	PrizeNone         = "none"
@@ -34,6 +35,8 @@ type Prize struct {
 	GroupID            *int64   `json:"group_id"`
 	GroupName          string   `json:"group_name"`
 	Days               int      `json:"days"`
+	CouponTemplateID   *int64   `json:"coupon_template_id,omitempty"`
+	CouponName         string   `json:"coupon_name,omitempty"`
 	FragmentCount      int64    `json:"fragment_count"`
 	FragmentID         string   `json:"fragment_id,omitempty"`
 	FragmentName       string   `json:"fragment_name,omitempty"`
@@ -128,18 +131,20 @@ type Config struct {
 }
 
 type PrizeSnapshot struct {
-	GuaranteeMode string  `json:"guarantee_mode,omitempty"`
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Type          string  `json:"type"`
-	Amount        float64 `json:"amount"`
-	GroupID       *int64  `json:"group_id"`
-	GroupName     string  `json:"group_name"`
-	Days          int     `json:"days"`
-	FragmentCount int64   `json:"fragment_count"`
-	FragmentID    string  `json:"fragment_id,omitempty"`
-	FragmentName  string  `json:"fragment_name,omitempty"`
-	Description   string  `json:"description"`
+	GuaranteeMode    string  `json:"guarantee_mode,omitempty"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Type             string  `json:"type"`
+	Amount           float64 `json:"amount"`
+	GroupID          *int64  `json:"group_id"`
+	GroupName        string  `json:"group_name"`
+	Days             int     `json:"days"`
+	CouponTemplateID *int64  `json:"coupon_template_id,omitempty"`
+	CouponName       string  `json:"coupon_name,omitempty"`
+	FragmentCount    int64   `json:"fragment_count"`
+	FragmentID       string  `json:"fragment_id,omitempty"`
+	FragmentName     string  `json:"fragment_name,omitempty"`
+	Description      string  `json:"description"`
 }
 
 type PublicPrize struct {

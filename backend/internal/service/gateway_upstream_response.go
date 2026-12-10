@@ -232,6 +232,10 @@ func (s *GatewayService) shouldFailoverOn400(respBody []byte) bool {
 	if strings.Contains(msg, "tool_use") || strings.Contains(msg, "tool_result") || strings.Contains(msg, "tools") {
 		return true
 	}
+	// 只扩展既有 FailoverOn400 开关控制的兼容错误分类，不另加重试预算。
+	if strings.Contains(msg, "the request could not be processed") {
+		return true
+	}
 
 	return false
 }
@@ -670,6 +674,8 @@ func writeGatewayErrorResponse(c *gin.Context, status int, errType, message stri
 
 // streamingResult 流式响应结果
 type streamingResult struct {
+	usageUnavailable bool
+	passthroughUsage *AnthropicPayloadUsage
 	usage            *ClaudeUsage
 	firstTokenMs     *int
 	clientDisconnect bool // 客户端是否在流式传输过程中断开
@@ -694,11 +700,18 @@ func (u *ClaudeUsage) hasObservedTokens() bool {
 // 不变式：UpstreamFailoverError 必须保持 result=nil——failover 重试成功后按成功请求
 // 计费，若同时返回部分 usage 会造成双重计费，此处显式拦截兜底。
 func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult *streamingResult, model, upstreamModel string, startTime time.Time, err error) *ForwardResult {
-	if streamResult == nil || !streamResult.usage.hasObservedTokens() {
+	hasDiscarded := c != nil && c.GetBool("claude_tool_recovery_no_final_usage")
+	if !hasDiscarded && (streamResult == nil || !streamResult.usage.hasObservedTokens()) {
 		return nil
 	}
+	if streamResult == nil {
+		streamResult = &streamingResult{}
+	}
+	if streamResult.usage == nil {
+		streamResult.usage = &ClaudeUsage{}
+	}
 	var failoverErr *UpstreamFailoverError
-	if errors.As(err, &failoverErr) {
+	if errors.As(err, &failoverErr) && !hasDiscarded {
 		return nil
 	}
 	return &ForwardResult{
@@ -791,11 +804,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	}
 
 	w := c.Writer
-	flusher, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
-
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 	sawUpstreamLine := false
@@ -894,9 +906,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	// 这样 Anthropic SDK / Claude Code 等客户端能按标准 error 类型解析，UI 能显示具体错误文案，
 	// 服务端 ExtractUpstreamErrorMessage 也能从透传的 body 中提取 message。
 	errorEventSent := false
-	sendErrorEvent := func(reason, message string) {
+	sendErrorEvent := func(reason, message string) error {
 		if errorEventSent {
-			return
+			return nil
 		}
 		errorEventSent = true
 		if message == "" {
@@ -913,12 +925,15 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			// json.Marshal 不可能在已知 string-only 输入上失败，保守 fallback
 			body = []byte(fmt.Sprintf(`{"type":"error","error":{"type":%q,"message":%q}}`, reason, message))
 		}
-		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", body)
-		flusher.Flush()
+		if _, err := fmt.Fprintf(w, "event: error\ndata: %s\n\n", body); err != nil {
+			return err
+		}
+		return FlushGatewayResponse(w)
 	}
 
 	needModelReplace := originalModel != mappedModel
 	clientModel := compositeClientModel(ctx, "")
+	toolMarkupGuard := newAnthropicTextToolMarkupGuard(c)
 	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 	sawTerminalEvent := false
 	useNoopDeltaKeepalive := c != nil && c.Request != nil && shouldUseClaudeCodeNoopDeltaKeepalive(c.GetHeader("User-Agent"))
@@ -954,6 +969,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		}
 
 		if dataLine == "[DONE]" {
+			if toolMarkupGuard != nil && toolMarkupGuard.rejected {
+				return nil, dataLine, nil, errAnthropicToolCallMarkupAsText
+			}
 			sawTerminalEvent = true
 			block := ""
 			if eventName != "" {
@@ -964,7 +982,17 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		}
 
 		dataLineBytes := []byte(dataLine)
-		if !sseEventNeedsJSONParse(eventName, dataLineBytes, useNoopDeltaKeepalive, needModelReplace) {
+		guardEventType := ""
+		if toolMarkupGuard != nil {
+			guardEventType = gjson.GetBytes(dataLineBytes, "type").String()
+		}
+		if toolMarkupGuard != nil && eventName != "" && eventName != "message" && eventName != guardEventType {
+			return nil, dataLine, nil, errClaudeRecoveryProtocol
+		}
+		if guardEventType == "error" {
+			return nil, dataLine, nil, &sseStreamErrorEventError{RawData: dataLine}
+		}
+		if !sseEventNeedsJSONParse(eventName, dataLineBytes, useNoopDeltaKeepalive, needModelReplace) && !toolMarkupGuard.needsInspection(guardEventType) {
 			// Fast path: the event is forwarded verbatim. Skip the map decode and
 			// only do the cheap observations that still need the raw payload.
 			if bytes.Contains(dataLineBytes, sseModelFieldBytes) {
@@ -1094,7 +1122,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				block = "event: " + eventName + "\n"
 			}
 			block += "data: " + dataLine + "\n\n"
-			return []string{block}, dataLine, usagePatch, nil
+			output, guardErr := toolMarkupGuard.filter(event, []string{block})
+			return output, dataLine, usagePatch, guardErr
 		}
 
 		newData, err := json.Marshal(event)
@@ -1113,7 +1142,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			block = "event: " + eventName + "\n"
 		}
 		block += "data: " + string(newData) + "\n\n"
-		return []string{block}, string(newData), usagePatch, nil
+		output, guardErr := toolMarkupGuard.filter(event, []string{block})
+		return output, string(newData), usagePatch, guardErr
 	}
 
 	clientGone := func(cause error) (*streamingResult, error) {
@@ -1173,6 +1203,11 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				// 上游完成，返回结果
 				flushCarry()
 				if !sawTerminalEvent {
+					if toolMarkupGuard != nil {
+						if deliveryErr := sendErrorEvent("stream_incomplete", "upstream stream ended without a terminal event"); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, deliveryErr
+						}
+					}
 					if !c.Writer.Written() && !sawUpstreamLine && !usage.hasObservedTokens() {
 						return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway,
 							ResponseBody: []byte(`{"type":"error","error":{"type":"stream_incomplete","message":"upstream stream ended without a terminal event"}}`)}
@@ -1238,6 +1273,29 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				pendingEventLines = pendingEventLines[:0]
 				if err != nil {
 					flushCarry()
+					if usagePatch != nil {
+						mergeSSEUsagePatch(usage, usagePatch)
+					}
+					if errors.Is(err, errAnthropicToolCallMarkupAsText) {
+						MarkOpsStreamFailure(c, anthropicToolMarkupErrorType, anthropicToolMarkupErrorType, anthropicToolMarkupErrorMessage, http.StatusBadGateway)
+						if deliveryErr := sendErrorEvent(anthropicToolMarkupErrorType, anthropicToolMarkupErrorMessage); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(err, deliveryErr)
+						}
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, err
+					}
+					if toolMarkupGuard != nil {
+						kind, message := "stream_protocol_error", "upstream stream protocol failure"
+						var semantic *sseStreamErrorEventError
+						if errors.As(err, &semantic) {
+							kind = firstNonEmpty(gjson.Get(semantic.RawData, "error.type").String(), "api_error")
+							message = sanitizeUpstreamErrorMessage(gjson.Get(semantic.RawData, "error.message").String())
+						}
+						MarkOpsStreamError(c, kind, message, http.StatusBadGateway)
+						if deliveryErr := sendErrorEvent(kind, message); deliveryErr != nil {
+							return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, errors.Join(err, deliveryErr)
+						}
+						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, err
+					}
 					return nil, err
 				}
 
@@ -1282,7 +1340,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				continue
 			}
 			keepaliveBlock := "event: ping\ndata: {\"type\": \"ping\"}\n\n"
-			if useNoopDeltaKeepalive && noopDeltaKeepaliveBlockIndex >= 0 {
+			if useNoopDeltaKeepalive && !toolMarkupGuard.holding() && noopDeltaKeepaliveBlockIndex >= 0 {
 				if block, ok := buildClaudeCodeNoopDeltaKeepalive(noopDeltaKeepaliveBlockIndex, noopDeltaKeepaliveDeltaType); ok {
 					keepaliveBlock = block
 				}

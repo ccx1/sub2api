@@ -1,6 +1,10 @@
 package service
 
-import "strings"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 const (
 	VideoBillingResolution480P  = "480p"
@@ -54,4 +58,66 @@ func NormalizeVideoBillingResolutionOrDefault(resolution string) string {
 		return normalized
 	}
 	return VideoBillingResolution480P
+}
+
+// 兼容 Videos 独立保留 4K，不扩展原生 xAI 的旧分组档位。
+func (r *OpenAIForwardResult) VideoBillingResolution() string {
+	if IsOpenAIVideoTaskID(r.ResponseID) && strings.EqualFold(strings.TrimSpace(r.VideoResolution), "4k") {
+		return "4k"
+	}
+	return NormalizeVideoBillingResolutionOrDefault(r.VideoResolution)
+}
+
+func seedanceVideoResolution(model string, values ...string) (string, error) {
+	tier, modelTier := "", ""
+	for _, part := range strings.FieldsFunc(strings.ToLower(model), func(r rune) bool { return r == '-' || r == '_' || r == '/' }) {
+		switch part {
+		case "480p", "720p", "1080p", "4k":
+			modelTier = part
+		}
+	}
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			continue
+		}
+		candidate, err := seedanceExplicitVideoResolution(value)
+		if err != nil {
+			return "", err
+		}
+		if tier != "" && tier != candidate {
+			return "", fmt.Errorf("video resolution fields must agree")
+		}
+		tier = candidate
+	}
+	if tier != "" {
+		return tier, nil
+	}
+	if modelTier != "" {
+		return modelTier, nil
+	}
+	return VideoBillingResolution720P, nil
+}
+
+func seedanceExplicitVideoResolution(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if tier, ok := LookupVideoBillingResolution(value); ok {
+		return tier, nil
+	}
+	if value == "4k" || value == "2160p" || value == "2160" {
+		return "4k", nil
+	}
+	w, h, pixels := strings.Cut(value, "x")
+	width, ew := strconv.Atoi(w)
+	height, eh := strconv.Atoi(h)
+	if !pixels || ew != nil || eh != nil || width <= 0 || height <= 0 {
+		return "", fmt.Errorf("unsupported video resolution")
+	}
+	switch min(width, height) {
+	case 480, 720, 1080:
+		return strconv.Itoa(min(width, height)) + "p", nil
+	case 2160:
+		return "4k", nil
+	default:
+		return "", fmt.Errorf("unsupported video resolution")
+	}
 }

@@ -49,7 +49,7 @@ func (s *Service) grantDraw(ctx context.Context, record *DrawRecord, actor int64
 	if record.Prize.Type == PrizeCustom && !manual {
 		return nil
 	}
-	if record.Prize.Type == PrizeBalance || record.Prize.Type == PrizeSubscription {
+	if record.Prize.Type == PrizeBalance || record.Prize.Type == PrizeSubscription || record.Prize.Type == PrizeCoupon {
 		if s.rewards == nil {
 			return errors.New("lottery rewards adapter is unavailable")
 		}

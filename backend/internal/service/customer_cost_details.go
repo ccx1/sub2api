@@ -4,6 +4,7 @@ import "math"
 
 // CustomerCostDetails 保存实际参与扣费的 Standard 报价，不根据当前分组配置重建历史。
 type CustomerCostDetails struct {
+	ClaudeRecovery *ClaudeRecoveryCostReceipt `json:"claude_recovery,omitempty"`
 	Version                      int                  `json:"version"`
 	FreeFast                     bool                 `json:"free_fast"`
 	FreeUltrafast                bool                 `json:"free_ultrafast"`

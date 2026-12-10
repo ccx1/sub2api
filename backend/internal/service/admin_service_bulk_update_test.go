@@ -148,7 +148,7 @@ func (s *accountRepoStubForBulkUpdate) ListWithFilters(_ context.Context, params
 
 // TestAdminService_BulkUpdateAccounts_AllSuccessIDs 验证批量更新成功时返回 success_ids/failed_ids。
 func TestAdminService_BulkUpdateAccounts_AllSuccessIDs(t *testing.T) {
-	repo := &accountRepoStubForBulkUpdate{}
+	repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{{ID: 1, Platform: PlatformOpenAI}, {ID: 2, Platform: PlatformOpenAI}, {ID: 3, Platform: PlatformOpenAI}}}
 	svc := &adminServiceImpl{accountRepo: repo}
 
 	schedulable := true
@@ -278,6 +278,7 @@ func TestAdminService_BulkUpdateAccounts_MixedChannelPreCheckBlocksOnExistingCon
 
 func TestAdminServiceBulkUpdateAccounts_ResolvesIDsFromFilters(t *testing.T) {
 	repo := &accountRepoStubForBulkUpdate{
+		getByIDsAccounts: []*Account{{ID: 7, Platform: PlatformOpenAI}, {ID: 11, Platform: PlatformOpenAI}},
 		listData: []Account{
 			{ID: 7},
 			{ID: 11},

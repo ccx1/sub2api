@@ -1,9 +1,11 @@
 import type { GroupPlatform } from '@/types'
+import { buildCodexModelCatalogUrl } from '@/api/codex'
+import { encodeUtf8Base64 } from '@/utils/codexQuickConfig'
 
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-5.5'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'gemini' | 'codex-http' | 'codex-websocket'
 
 export interface CcSwitchImportConfig {
   app: string
@@ -52,6 +54,12 @@ function withV1Endpoint(baseUrl: string): string {
 
 function withoutTrailingSlashes(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '')
+}
+
+function tomlString(value: string): string {
+  // JSON 与 TOML 的基本字符串转义兼容，DEL 仍需显式转义。
+  // eslint-disable-next-line no-control-regex
+  return JSON.stringify(value).replace(/\x7f/g, '\\u007f')
 }
 
 export function resolveCcSwitchImportConfig(
@@ -109,6 +117,27 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
 
   if (config.model) {
     entries.splice(2, 0, ['model', config.model])
+  }
+
+  if (config.app === 'codex') {
+    const model = tomlString(config.model ?? OPENAI_CC_SWITCH_CODEX_MODEL)
+    const transport = input.clientType === 'codex-http' || input.clientType === 'codex-websocket'
+      ? `supports_websockets = ${input.clientType === 'codex-websocket'}\n`
+      : ''
+    // 固定使用导入的站点凭据，避免继承客户端已有的 ChatGPT 登录。
+    const toml = `model_provider = "sub2api"
+model = ${model}
+review_model = ${model}
+
+[model_providers.sub2api]
+name = ${tomlString(input.providerName)}
+base_url = ${tomlString(config.endpoint)}
+model_catalog_url = ${tomlString(buildCodexModelCatalogUrl(config.endpoint))}
+wire_api = "responses"
+${transport}requires_openai_auth = false
+experimental_bearer_token = ${tomlString(input.apiKey)}
+`
+    entries.push(['config', encodeUtf8Base64(JSON.stringify({ auth: { OPENAI_API_KEY: input.apiKey }, config: toml }))])
   }
 
   return `ccswitch://v1/import?${new URLSearchParams(entries).toString()}`

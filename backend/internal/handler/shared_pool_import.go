@@ -28,28 +28,31 @@ type sharedImportSource struct {
 }
 
 type sharedImportDefaults struct {
-	OpenAIRPMLimit        *int                             `json:"openai_rpm_limit,omitempty"`
-	WebSearchEmulation    *string                          `json:"web_search_emulation,omitempty"`
-	OpenAIImageSizeTiers  *[]string                        `json:"openai_image_size_tiers,omitempty"`
-	ImageInputModels      *[]string                        `json:"image_input_models,omitempty"`
-	ExecutionMode         *string                          `json:"execution_mode,omitempty"`
-	VM2APIConnectionID    *string                          `json:"vm2api_connection_id,omitempty"`
-	OpenAIRequestTimezone *string                          `json:"openai_request_timezone,omitempty"`
-	Name                  string                           `json:"name"`
-	Platform              string                           `json:"platform"`
-	Type                  string                           `json:"type"`
-	Concurrency           int                              `json:"concurrency"`
-	ProxyURL              *string                          `json:"proxy_url"`
-	Enabled               bool                             `json:"enabled"`
-	DispatchConsent       bool                             `json:"dispatch_consent"`
-	Exclusive             *bool                            `json:"exclusive,omitempty"`
-	ProtectionEnabled     *bool                            `json:"protection_enabled"`
-	CodexTicketEnabled    *bool                            `json:"codex_ticket_enabled"`
-	ExcelBPSEnabled       *bool                            `json:"excel_bps_enabled"`
-	ExcelBPSOptions       *service.ExcelBPSOptions         `json:"excel_bps_options,omitempty"`
-	PrismBrowserEnabled   *bool                            `json:"prism_browser_enabled"`
-	PrismBrowserModels    *[]string                        `json:"prism_browser_models,omitempty"`
-	DailyCooldown         *service.SharedPoolDailyCooldown `json:"daily_cooldown,omitempty"`
+	CodexRequestCompression    *bool                            `json:"codex_request_compression,omitempty"`
+	AccountSchedulingThreshold json.RawMessage                  `json:"account_scheduling_threshold,omitempty"`
+	OpenAIChatSessionID        *bool                            `json:"openai_chat_session_id,omitempty"`
+	OpenAIRPMLimit             *int                             `json:"openai_rpm_limit,omitempty"`
+	WebSearchEmulation         *string                          `json:"web_search_emulation,omitempty"`
+	OpenAIImageSizeTiers       *[]string                        `json:"openai_image_size_tiers,omitempty"`
+	ImageInputModels           *[]string                        `json:"image_input_models,omitempty"`
+	ExecutionMode              *string                          `json:"execution_mode,omitempty"`
+	VM2APIConnectionID         *string                          `json:"vm2api_connection_id,omitempty"`
+	OpenAIRequestTimezone      *string                          `json:"openai_request_timezone,omitempty"`
+	Name                       string                           `json:"name"`
+	Platform                   string                           `json:"platform"`
+	Type                       string                           `json:"type"`
+	Concurrency                int                              `json:"concurrency"`
+	ProxyURL                   *string                          `json:"proxy_url"`
+	Enabled                    bool                             `json:"enabled"`
+	DispatchConsent            bool                             `json:"dispatch_consent"`
+	Exclusive                  *bool                            `json:"exclusive,omitempty"`
+	ProtectionEnabled          *bool                            `json:"protection_enabled"`
+	CodexTicketEnabled         *bool                            `json:"codex_ticket_enabled"`
+	ExcelBPSEnabled            *bool                            `json:"excel_bps_enabled"`
+	ExcelBPSOptions            *service.ExcelBPSOptions         `json:"excel_bps_options,omitempty"`
+	PrismBrowserEnabled        *bool                            `json:"prism_browser_enabled"`
+	PrismBrowserModels         *[]string                        `json:"prism_browser_models,omitempty"`
+	DailyCooldown              *service.SharedPoolDailyCooldown `json:"daily_cooldown,omitempty"`
 }
 
 type sharedImportRequest struct {

@@ -191,7 +191,8 @@ export async function getById(id: number): Promise<Account> {
  * @returns Created account
  */
 export async function create(accountData: CreateAccountRequest): Promise<Account> {
-  const { data } = await apiClient.post<Account>('/admin/accounts', accountData)
+  const payload = { ...accountData, ...(accountData.extra ? { extra: writableAccountExtra(accountData.extra) } : {}) }
+  const { data } = await apiClient.post<Account>('/admin/accounts', payload)
   return data
 }
 
@@ -246,8 +247,20 @@ export async function duplicate(id: number): Promise<Account> {
  * @returns Updated account
  */
 export async function update(id: number, updates: UpdateAccountRequest): Promise<Account> {
-  const { data } = await apiClient.put<Account>(`/admin/accounts/${id}`, updates)
+  const payload = { ...updates }
+  if (payload.extra) {
+    payload.extra = writableAccountExtra(payload.extra)
+    delete payload.extra.upstream_cost_guard
+  }
+  const { data } = await apiClient.put<Account>(`/admin/accounts/${id}`, payload)
   return data
+}
+
+function writableAccountExtra(extra: Record<string, unknown>): Record<string, unknown> {
+  const value = { ...extra }
+  delete value.upstream_cost_guard_state
+  delete value.oauth_initial_proxy_required
+  return value
 }
 
 export async function setProtection(
@@ -704,12 +717,15 @@ export async function bulkUpdate(
   long_context_inherited_count?: number
   results: Array<{ account_id: number; success: boolean; error?: string }>
   }> {
-  const payload = Array.isArray(accountIdsOrPayload)
+  const payload: Record<string, unknown> = Array.isArray(accountIdsOrPayload)
     ? {
         account_ids: accountIdsOrPayload,
         ...(updates ?? {})
       }
-    : accountIdsOrPayload
+    : { ...accountIdsOrPayload }
+  if (payload.extra && typeof payload.extra === 'object' && !Array.isArray(payload.extra)) {
+    payload.extra = writableAccountExtra(payload.extra as Record<string, unknown>)
+  }
   const { data } = await apiClient.post<{
     success: number
     failed: number

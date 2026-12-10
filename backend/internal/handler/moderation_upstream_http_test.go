@@ -21,16 +21,16 @@ import (
 func TestModerationUpstreamHTTPSelectionAndFailover(t *testing.T) {
 	for _, accountType := range []string{service.AccountTypeAPIKey, service.AccountTypeOAuth} {
 		for _, stream := range []bool{false, true} {
-			for _, scenario := range []string{"unselected", "deny", "failover-deny", "failover-allow", "group-mismatch", "empty-groups", "empty-accounts", "multi-group"} {
+			for _, scenario := range []string{"unselected", "deny", "failover-deny", "failover-allow", "group-mismatch", "empty-groups", "empty-accounts", "multi-group", "excluded", "failover-excluded-deny", "failover-excluded-allow", "excluded-stale-binding"} {
 				t.Run(fmt.Sprintf("%s/stream=%t/%s", accountType, stream, scenario), func(t *testing.T) {
 					var audits, writesA, writesB atomic.Int32
-					skipAudit := scenario == "unselected" || scenario == "group-mismatch" || scenario == "empty-groups" || scenario == "empty-accounts"
+					skipAudit := scenario == "unselected" || scenario == "group-mismatch" || scenario == "empty-groups" || scenario == "empty-accounts" || scenario == "excluded"
 					audit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						audits.Add(1)
 						body, _ := io.ReadAll(r.Body)
 						require.Contains(t, string(body), "frozen original input")
 						score := "0.99"
-						if scenario == "failover-allow" {
+						if scenario == "failover-allow" || scenario == "failover-excluded-allow" {
 							score = "0.01"
 						}
 						_, _ = fmt.Fprintf(w, `{"results":[{"category_scores":{"sexual":%s}}]}`, score)
@@ -72,7 +72,7 @@ func TestModerationUpstreamHTTPSelectionAndFailover(t *testing.T) {
 					if scenario == "failover-deny" {
 						ids = []int64{2}
 					}
-					if scenario == "failover-allow" {
+					if scenario == "failover-allow" || strings.HasPrefix(scenario, "failover-excluded-") {
 						ids = []int64{1, 2}
 					}
 					if scenario == "empty-accounts" {
@@ -83,6 +83,14 @@ func TestModerationUpstreamHTTPSelectionAndFailover(t *testing.T) {
 						bindings[a.ID] = service.ModerationUpstreamBinding{Platform: a.Platform, Type: a.Type, GroupIDs: a.GroupIDs}
 					}
 					policy := map[string]any{"enabled": true, "mode": "pre_block", "all_groups": true, "sample_rate": 100, "base_url": audit.URL, "api_keys": []string{"fixture-audit"}, "upstream_account_scope": "selected", "upstream_account_ids": ids, "upstream_account_bindings": bindings}
+					if strings.Contains(scenario, "excluded") {
+						policy["excluded_account_ids"] = []int64{1}
+					}
+					if scenario == "excluded-stale-binding" {
+						binding := bindings[1]
+						binding.GroupIDs = []int64{9999}
+						bindings[1] = binding
+					}
 					if scenario == "group-mismatch" || scenario == "empty-groups" || scenario == "multi-group" {
 						policy["all_groups"] = false
 						policy["group_ids"] = []int64{3132}
@@ -97,9 +105,17 @@ func TestModerationUpstreamHTTPSelectionAndFailover(t *testing.T) {
 					require.NoError(t, err)
 					repo := &contentModerationHandlerSettingRepo{values: map[string]string{service.SettingKeyRiskControlEnabled: "true", service.SettingKeyContentModerationConfig: string(raw)}}
 					h.contentModerationService = service.NewContentModerationService(repo, &contentModerationHandlerTestRepo{}, nil, nil, nil, nil, nil, nil, openAIImagesFailoverAccountRepo{accounts: accounts})
+					t.Cleanup(h.contentModerationService.Stop)
 					c, rec := newOpenAIResponsesFailoverTestContext(t, context.Background())
 					c.Request.Body = io.NopCloser(strings.NewReader(fmt.Sprintf(`{"model":"gpt-5.1","stream":%t,"input":"frozen original input"}`, stream)))
 					h.Responses(c)
+					if scenario == "excluded-stale-binding" {
+						require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+						require.Zero(t, audits.Load())
+						require.Zero(t, writesA.Load())
+						require.Zero(t, writesB.Load())
+						return
+					}
 					if scenario == "deny" || scenario == "multi-group" {
 						require.Zero(t, h.gatewayService.SnapshotOpenAIAccountSchedulerMetrics().RuntimeStatsAccountCount, "local deny must not create an upstream health sample")
 						require.Equal(t, 1, strings.Count(rec.Body.String(), `"error":`), "local deny emits exactly one error")
@@ -111,7 +127,7 @@ func TestModerationUpstreamHTTPSelectionAndFailover(t *testing.T) {
 						require.Contains(t, rec.Body.String(), "resp_scope")
 					} else {
 						require.Equal(t, int32(1), audits.Load(), "same logical content must be audited once across retry/failover")
-						if scenario == "failover-allow" {
+						if scenario == "failover-allow" || scenario == "failover-excluded-allow" {
 							require.Positive(t, writesA.Load(), rec.Body.String())
 							require.Equal(t, int32(1), writesB.Load())
 							require.Contains(t, rec.Body.String(), "resp_scope")

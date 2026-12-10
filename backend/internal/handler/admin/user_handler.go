@@ -138,11 +138,12 @@ func (h *UserHandler) List(c *gin.Context) {
 	}
 
 	filters := service.UserListFilters{
-		Status:     c.Query("status"),
-		Role:       c.Query("role"),
-		Search:     search,
-		GroupName:  strings.TrimSpace(c.Query("group_name")),
-		Attributes: parseAttributeFilters(c),
+		SkipLiveUsage: c.Query("skip_live_usage") == "true",
+		Status:        c.Query("status"),
+		Role:          c.Query("role"),
+		Search:        search,
+		GroupName:     strings.TrimSpace(c.Query("group_name")),
+		Attributes:    parseAttributeFilters(c),
 	}
 	if raw := strings.TrimSpace(c.Query("api_key_group_id")); raw != "" {
 		if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && id > 0 {
@@ -178,7 +179,7 @@ func (h *UserHandler) List(c *gin.Context) {
 
 	// Batch get current concurrency (nil map if unavailable)
 	var loadInfo map[int64]*service.UserLoadInfo
-	if len(users) > 0 && h.concurrencyService != nil {
+	if !filters.SkipLiveUsage && len(users) > 0 && h.concurrencyService != nil {
 		usersConcurrency := make([]service.UserWithConcurrency, len(users))
 		for i := range users {
 			usersConcurrency[i] = service.UserWithConcurrency{

@@ -1,4 +1,4 @@
-export type PrizeType = 'balance' | 'subscription' | 'fragment' | 'custom' | 'none'
+export type PrizeType = 'balance' | 'subscription' | 'coupon' | 'fragment' | 'custom' | 'none'
 export type RewardStatus = 'fulfilled' | 'pending' | 'none'
 export type PurchaseCount = number
 export type GuaranteeMode = 'interval' | 'miss'
@@ -113,6 +113,8 @@ export interface PrizeSnapshot {
   group_id: number | null
   group_name: string
   days: number
+  coupon_template_id?: number | null
+  coupon_name?: string
   fragment_count: number
   fragment_id?: string
   fragment_name?: string

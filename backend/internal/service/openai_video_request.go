@@ -121,6 +121,12 @@ func ParseOpenAIVideoRequest(contentType string, body []byte) (GrokMediaRequestI
 	}
 	info.DurationSeconds = int(seconds)
 	info.Resolution = openAIVideoResolution(fields["resolution"], fields["resolution_name"], info.Size)
+	if strings.Contains(strings.ToLower(info.Model), "seedance") {
+		info.Resolution, err = seedanceVideoResolution(info.Model, fields["resolution"], fields["resolution_name"], info.Size)
+		if err != nil {
+			return info, err
+		}
+	}
 	return info, nil
 }
 

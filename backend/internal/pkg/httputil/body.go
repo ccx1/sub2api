@@ -38,6 +38,32 @@ type PrereadBody struct {
 	reader *bytes.Reader
 }
 
+type messagesPayloadKey struct{}
+
+type MessagesPayload struct {
+	Wire, Decoded []byte
+	Encoding      string
+}
+
+func OriginalMessagesPayload(ctx context.Context) (MessagesPayload, bool) {
+	if ctx == nil {
+		return MessagesPayload{}, false
+	}
+	value, ok := ctx.Value(messagesPayloadKey{}).(MessagesPayload)
+	return value, ok
+}
+
+func retainMessagesPayload(req *http.Request, raw, decoded []byte, encoding string) bool {
+	if req.URL == nil || !strings.HasSuffix(req.URL.Path, "/messages") {
+		return false
+	}
+	if _, exists := OriginalMessagesPayload(req.Context()); exists {
+		return false
+	}
+	*req = *req.WithContext(context.WithValue(req.Context(), messagesPayloadKey{}, MessagesPayload{Wire: raw, Decoded: decoded, Encoding: encoding}))
+	return true
+}
+
 // NewPrereadBody 包装一段已读取的请求体。
 func NewPrereadBody(body []byte) *PrereadBody {
 	return &PrereadBody{body: body, reader: bytes.NewReader(body)}
@@ -137,15 +163,22 @@ func readRequestBodyWithBudget(req *http.Request) (requestBodyBuffer, error) {
 
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "" || enc == "identity" {
+		retainMessagesPayload(req, raw.data, raw.data, enc)
 		return raw, nil
 	}
 
-	defer raw.release(req.Context())
+	retained := false
+	defer func() {
+		if !retained {
+			raw.release(req.Context())
+		}
+	}()
 	decoded, err := decompressRequestBodyWithBudget(req.Context(), enc, raw.data)
 	if err != nil {
 		return requestBodyBuffer{}, fmt.Errorf("decode Content-Encoding %q: %w", enc, err)
 	}
 
+	retained = retainMessagesPayload(req, raw.data, decoded.data, enc)
 	req.Header.Del("Content-Encoding")
 	req.Header.Del("Content-Length")
 	req.ContentLength = int64(len(decoded.data))
@@ -236,7 +269,7 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 		return nil, err
 	}
 	normalized, err := normalizeLenientJSONRequestBody(req.Context(), body.data, maxNormalizedBytes)
-	if err != nil || normalized.charged > 0 {
+	if _, retained := OriginalMessagesPayload(req.Context()); !retained && (err != nil || normalized.charged > 0) {
 		body.release(req.Context())
 	}
 	if err == nil {
@@ -248,6 +281,22 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 func decompressRequestBody(encoding string, raw []byte) ([]byte, error) {
 	body, err := decompressRequestBodyWithBudget(context.Background(), encoding, raw)
 	return body.data, err
+}
+
+func ReadJSONRequestBodyWithOriginal(req *http.Request, maxBytes int64) (normalized, original []byte, err error) {
+	if req == nil {
+		return nil, nil, nil
+	}
+	body, err := readRequestBodyWithBudget(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	view, err := normalizeLenientJSONRequestBody(req.Context(), body.data, maxBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	requestcapture.FromContext(req.Context()).ClientRequest(view.data, req.Header.Get("Content-Type"), req.Header)
+	return view.data, body.data, nil
 }
 
 func decompressRequestBodyWithBudget(ctx context.Context, encoding string, raw []byte) (requestBodyBuffer, error) {

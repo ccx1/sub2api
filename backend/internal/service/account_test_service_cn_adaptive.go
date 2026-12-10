@@ -165,7 +165,11 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 
 func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Context, account *Account, testModelID string, authToken string) error {
 	ctx := c.Request.Context()
-	baseURL, err := s.validateUpstreamBaseURL(account.GetCNProtocolBaseURL(APIProtocolResponses))
+	base := account.GetCNProtocolBaseURL(APIProtocolResponses)
+	if account.IsOllamaCloud() && account.GetAPIProtocol() == APIProtocolResponses && strings.TrimSpace(account.GetCredential("base_url")) != "" {
+		base = account.GetOpenAIBaseURL()
+	}
+	baseURL, err := s.validateUpstreamBaseURL(base)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid adaptive Responses base URL: %s", err.Error()))
 	}
@@ -246,7 +250,7 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid Anthropic base URL: %s", err.Error()))
 	}
-	if hint := cnAnthropicBaseURLMisconfigHint(baseURL, account.routesByModel()); hint != "" {
+	if hint := cnAnthropicBaseURLMisconfigHint(baseURL, account.routesByModel() || account.IsOllamaCloud()); hint != "" {
 		return s.sendErrorAndEnd(c, hint)
 	}
 	apiURL := nativeAnthropicMessagesURL(account, baseURL)

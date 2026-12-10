@@ -1,11 +1,12 @@
 package handler
 
 import (
+	"context"
 	"crypto/sha256"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"net/http"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requesttiming"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -85,8 +86,19 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 			return nil
 		}
 	}
+	legacyInput := buildContentModerationInput(c, apiKey, subject, protocol, model, body)
+	if strings.TrimSpace(stage) == "subsequent_turn" {
+		legacyInput.AccountID = boundAccountIDFromGinContext(c)
+	}
+	deferredLegacy := deferAccountModerationIfNeeded(c, reqLog, legacy, legacyInput)
 	if coordinator == nil {
-		legacyDecision := runContentModeration(c, reqLog, legacy, apiKey, subject, protocol, model, body)
+		if deferredLegacy {
+			if cacheCompletion {
+				c.Set(securityAuditCompletedContextKey, true)
+			}
+			return &securityaudit.Decision{Kind: securityaudit.DecisionAllow, HTTPStatus: http.StatusOK, AllowNextStage: true}
+		}
+		legacyDecision := runContentModerationWithInput(c.Request.Context(), reqLog, legacy, legacyInput)
 		if legacyDecision == nil {
 			return nil
 		}
@@ -104,7 +116,9 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 		}
 		return &decision
 	}
-	request := buildSecurityAuditRequest(c, apiKey, subject, protocol, model, body, stage)
+	request := buildSecurityAuditRequestFromLegacy(c.Request.Context(), apiKey, legacyInput, body, stage)
+	request.AccountID = legacyInput.AccountID
+	request.SkipLegacy = deferredLegacy
 	if isSecurityAuditWebSocketStage(request.Stage) {
 		if turnNo, ok := securityAuditWSTurn(c); ok {
 			bodyHash := sha256.Sum256(body)
@@ -169,12 +183,17 @@ func securityAuditWSTurn(c *gin.Context) (int, bool) {
 
 func buildSecurityAuditRequest(c *gin.Context, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) securityaudit.Request {
 	legacy := buildContentModerationInput(c, apiKey, subject, protocol, model, body)
+	return buildSecurityAuditRequestFromLegacy(c.Request.Context(), apiKey, legacy, body, stage)
+}
+
+func buildSecurityAuditRequestFromLegacy(ctx context.Context, apiKey *service.APIKey, legacy service.ContentModerationCheckInput, body []byte, stage string) securityaudit.Request {
 	request := securityaudit.Request{
-		RequestID: legacy.RequestID, UserID: legacy.UserID, UserEmail: legacy.UserEmail,
+		UpstreamAccount: legacy.UpstreamAccount, UpstreamConfig: legacy.UpstreamConfig,
+		RequestID: legacy.RequestID, AccountID: legacy.AccountID, UserID: legacy.UserID, UserEmail: legacy.UserEmail,
 		APIKeyID: legacy.APIKeyID, APIKeyName: legacy.APIKeyName, GroupID: cloneSecurityAuditGroupID(legacy.GroupID),
 		GroupName: legacy.GroupName, Provider: legacy.Provider, Endpoint: legacy.Endpoint,
 		Protocol: legacy.Protocol, Model: legacy.Model, Body: body, Stage: strings.TrimSpace(stage),
-		NoBodyRetention: service.HasRecoveredContextPrivacy(c.Request.Context()),
+		NoBodyRetention: service.HasRecoveredContextPrivacy(ctx),
 	}
 	if apiKey != nil && apiKey.User != nil {
 		request.Username = apiKey.User.Username

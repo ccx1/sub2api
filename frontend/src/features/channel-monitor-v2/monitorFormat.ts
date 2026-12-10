@@ -6,7 +6,7 @@
  * request/error/token counts in user-facing surfaces.
  */
 
-import type { HealthScoreBand, HealthState, MonitorHealth } from '@/api/channelMonitorV2'
+import type { HealthScoreBand, HealthState, MonitorHealth, MonitorMetric } from '@/api/channelMonitorV2'
 import { formatCompactNumber } from '@/utils/format'
 
 export function monitorIntlLocale(): string {
@@ -77,6 +77,16 @@ export function formatMonitorSuccessRateFromError(errorRate: number): string {
   return formatMonitorPercent(1 - (errorRate || 0))
 }
 
+export function formatMonitorWindowRate(
+  metrics: Pick<MonitorMetric, 'has_samples' | 'request_count' | 'rpm' | 'tpm' | 'error_rate'>,
+  rate: 'success' | 'error' = 'success',
+): string {
+  // Older public responses omit both counts and the marker. Only positive evidence establishes traffic.
+  const sampled = metrics.has_samples ?? (metrics.request_count > 0 || metrics.rpm > 0 || metrics.tpm > 0 || metrics.error_rate > 0)
+  if (!sampled) return '-'
+  return rate === 'success' ? formatMonitorSuccessRateFromError(metrics.error_rate) : formatMonitorPercent(metrics.error_rate)
+}
+
 /**
  * Map continuous 0–100 score to 11 fine bands for multi-stop green→yellow→red.
  * score10 = best (green), score0 = worst (red).
@@ -112,12 +122,13 @@ export function healthScoreClass(
   health: MonitorHealth,
   mode: HealthDisplayMode,
   requestCount: number,
+  hasSamples?: boolean,
 ): string {
   const score = healthModeScore(health, mode)
   // Sync-only traffic has no first-token samples. Never paint TTFT as red/empty-fail.
   if (mode === 'ttft' && score == null) return 'health-unknown'
   if (score == null) {
-    if (requestCount <= 0) return 'health-unknown'
+    if (!(hasSamples ?? requestCount > 0)) return 'health-unknown'
     // Fall back to coarse state when score is absent (older payloads).
     const coarse =
       mode === 'success'

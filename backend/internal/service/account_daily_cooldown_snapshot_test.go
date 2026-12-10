@@ -50,8 +50,14 @@ func TestDailyCooldownSnapshotRetainsAccountUntilWakeup(t *testing.T) {
 	for _, now := range []time.Time{start, end} {
 		candidates, _, err := svc.ListSchedulableAccounts(context.Background(), nil, PlatformOpenAI, false)
 		require.NoError(t, err)
-		require.Len(t, candidates, 1, "cached candidate must survive the cooling interval")
-		require.Equal(t, now.Equal(end), candidates[0].isSchedulableAt(now))
+		// 读取只返回当前可调度行，冷却中的候选必须留在底层快照等待到期。
+		require.Len(t, cache.snapshot, 1, "cached candidate must survive the cooling interval")
+		require.Equal(t, now.Equal(end), cache.snapshot[0].isSchedulableAt(now))
+		if account.IsSchedulable() {
+			require.Len(t, candidates, 1)
+		} else {
+			require.Empty(t, candidates)
+		}
 	}
 	require.Equal(t, 1, repo.callCount(key), "wakeup must not require a database refresh or timer")
 	require.True(t, cache.snapshot[0].Schedulable)

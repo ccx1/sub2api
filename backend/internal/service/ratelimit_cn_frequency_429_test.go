@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -48,8 +49,8 @@ func runZhipu429(service *RateLimitService, account *Account, body string) bool 
 	)
 }
 
-// 额度充裕 + 限频文案 → 走秒级 429 兜底，而不是冷却到 5h 窗口结束。
-func TestHandleUpstreamError_ZhipuFrequency429UsesShortCooldown(t *testing.T) {
+// API Key 的频率、额度和余额类 429 均不改变账号调度状态。
+func TestHandleUpstreamError_ZhipuFrequency429SkipsCooldown(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := newZhipuCodingPlanAccount(12, 4, 4*time.Hour)
@@ -57,16 +58,11 @@ func TestHandleUpstreamError_ZhipuFrequency429UsesShortCooldown(t *testing.T) {
 	runZhipu429(service, account, zhipuFrequencyLimitedBody)
 
 	require.Equal(t, 0, repo.setErrorCalls, "a frequency 429 must never SetError")
-	require.Equal(t, 1, repo.rateLimitedCalls)
-	require.Equal(t, account.ID, repo.lastRateLimitedID)
-	require.WithinDuration(t, time.Now().Add(defaultRateLimit429CooldownSeconds*time.Second),
-		repo.lastRateLimitedAt, 30*time.Second,
-		"frequency 429 must cool down seconds, not to the 5h window reset")
+	require.Zero(t, repo.rateLimitedCalls)
+	require.Zero(t, repo.tempCalls)
 }
 
-// 智谱平台过载（1305「该模型当前访问量过大，请您稍后再试」）与账号额度无关，
-// 也应走秒级 429 兜底，而不是冷却到 5h 窗口结束。
-func TestHandleUpstreamError_ZhipuOverload1305UsesShortCooldown(t *testing.T) {
+func TestHandleUpstreamError_ZhipuOverload1305SkipsCooldown(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := newZhipuCodingPlanAccount(12, 4, 4*time.Hour)
@@ -74,15 +70,11 @@ func TestHandleUpstreamError_ZhipuOverload1305UsesShortCooldown(t *testing.T) {
 	runZhipu429(service, account, zhipuOverloadLimitedBody)
 
 	require.Equal(t, 0, repo.setErrorCalls, "a platform overload 429 must never SetError")
-	require.Equal(t, 1, repo.rateLimitedCalls)
-	require.Equal(t, account.ID, repo.lastRateLimitedID)
-	require.WithinDuration(t, time.Now().Add(defaultRateLimit429CooldownSeconds*time.Second),
-		repo.lastRateLimitedAt, 30*time.Second,
-		"platform overload 429 must cool down seconds, not to the 5h window reset")
+	require.Zero(t, repo.rateLimitedCalls)
+	require.Zero(t, repo.tempCalls)
 }
 
-// 快照显示窗口已耗尽时，即使文案是限频，也仍然冷却到窗口重置点（护栏）。
-func TestHandleUpstreamError_ZhipuFrequency429WithExhaustedSnapshotKeepsWindowCooldown(t *testing.T) {
+func TestHandleUpstreamError_ZhipuFrequency429WithExhaustedSnapshotSkipsCooldown(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := newZhipuCodingPlanAccount(100, 40, 2*time.Hour)
@@ -90,13 +82,11 @@ func TestHandleUpstreamError_ZhipuFrequency429WithExhaustedSnapshotKeepsWindowCo
 	runZhipu429(service, account, zhipuFrequencyLimitedBody)
 
 	require.Equal(t, 0, repo.setErrorCalls)
-	require.Equal(t, 1, repo.rateLimitedCalls)
-	require.True(t, repo.lastRateLimitedAt.After(time.Now().Add(time.Hour)),
-		"exhausted snapshot must keep cooling down to the window reset")
+	require.Zero(t, repo.rateLimitedCalls)
+	require.Zero(t, repo.tempCalls)
 }
 
-// 额度类文案（即使同时出现"速率限制"字样）不降级，仍按窗口冷却。
-func TestHandleUpstreamError_ZhipuQuotaWorded429KeepsWindowCooldown(t *testing.T) {
+func TestHandleUpstreamError_ZhipuQuotaWorded429SkipsCooldown(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := newZhipuCodingPlanAccount(12, 4, 2*time.Hour)
@@ -104,13 +94,11 @@ func TestHandleUpstreamError_ZhipuQuotaWorded429KeepsWindowCooldown(t *testing.T
 
 	runZhipu429(service, account, body)
 
-	require.Equal(t, 1, repo.rateLimitedCalls)
-	require.True(t, repo.lastRateLimitedAt.After(time.Now().Add(time.Hour)),
-		"quota wording must not be downgraded to the short 429 cooldown")
+	require.Zero(t, repo.rateLimitedCalls)
+	require.Zero(t, repo.tempCalls)
 }
 
-// 余额不足文案仍走原有的临时停调路径，不受本次改动影响。
-func TestHandleUpstreamError_ZhipuInsufficientBalance429StillTempUnschedulable(t *testing.T) {
+func TestHandleUpstreamError_ZhipuInsufficientBalance429SkipsTempUnschedulable(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := newZhipuCodingPlanAccount(12, 4, 4*time.Hour)
@@ -118,8 +106,8 @@ func TestHandleUpstreamError_ZhipuInsufficientBalance429StillTempUnschedulable(t
 	runZhipu429(service, account, `{"error":{"message":"余额不足，请充值"}}`)
 
 	require.Equal(t, 0, repo.rateLimitedCalls)
-	require.Equal(t, 1, repo.tempCalls)
-	require.Contains(t, repo.lastTempReason, cnBalanceLowReasonPrefix)
+	require.Zero(t, repo.tempCalls)
+	require.Empty(t, repo.lastTempReason)
 }
 
 func TestCNProviderResponseIndicatesFrequencyLimit(t *testing.T) {
@@ -145,15 +133,95 @@ func TestCNProviderResponseIndicatesFrequencyLimit(t *testing.T) {
 }
 
 func TestCNProviderQuotaSnapshotNearExhausted(t *testing.T) {
+	now := time.Now()
 	require.False(t, cnProviderQuotaSnapshotNearExhausted(
-		newZhipuCodingPlanAccount(12, 4, time.Hour), cnFrequencyLimitQuotaGuardPercent))
+		newZhipuCodingPlanAccount(12, 4, time.Hour), cnFrequencyLimitQuotaGuardPercent, now))
 	require.True(t, cnProviderQuotaSnapshotNearExhausted(
-		newZhipuCodingPlanAccount(90, 4, time.Hour), cnFrequencyLimitQuotaGuardPercent))
+		newZhipuCodingPlanAccount(90, 4, time.Hour), cnFrequencyLimitQuotaGuardPercent, now))
 	require.True(t, cnProviderQuotaSnapshotNearExhausted(
-		newZhipuCodingPlanAccount(12, 95, time.Hour), cnFrequencyLimitQuotaGuardPercent))
+		newZhipuCodingPlanAccount(12, 95, time.Hour), cnFrequencyLimitQuotaGuardPercent, now))
 
 	// 快照缺失：无法证明与额度无关 → 保守视为接近耗尽（沿用窗口冷却）。
 	require.True(t, cnProviderQuotaSnapshotNearExhausted(
-		&Account{ID: 702, Platform: PlatformZhipu}, cnFrequencyLimitQuotaGuardPercent))
-	require.True(t, cnProviderQuotaSnapshotNearExhausted(nil, cnFrequencyLimitQuotaGuardPercent))
+		&Account{ID: 702, Platform: PlatformZhipu}, cnFrequencyLimitQuotaGuardPercent, now))
+	require.True(t, cnProviderQuotaSnapshotNearExhausted(nil, cnFrequencyLimitQuotaGuardPercent, now))
+}
+
+func TestCNProviderQuotaGuardExpiredAndUnknownWindows(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name        string
+		used, reset any
+		missing     bool
+		want        bool
+	}{
+		{name: "expired_high", used: 100.0, reset: now.Add(-time.Second), want: false},
+		{name: "exact_reset", used: 100.0, reset: now, want: false},
+		{name: "future_high", used: 100.0, reset: now.Add(time.Hour), want: true},
+		{name: "unknown_reset", used: 100.0, want: true},
+		{name: "invalid_reset", used: 100.0, reset: "invalid", want: true},
+		{name: "low_usage_unknown_reset", used: 12.0, want: true},
+		{name: "low_usage_invalid_reset", used: 12.0, reset: "invalid", want: true},
+		{name: "missing_used", missing: true, reset: now.Add(-time.Hour), want: true},
+		{name: "nan", used: math.NaN(), reset: now.Add(-time.Hour), want: true},
+		{name: "infinity", used: math.Inf(1), reset: now.Add(-time.Hour), want: true},
+		{name: "negative", used: -1.0, reset: now.Add(-time.Hour), want: true},
+		{name: "unknown_usage", used: "invalid", reset: now.Add(-time.Hour), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newZhipuCodingPlanAccount(12, 4, time.Hour)
+			key := cnExtraKey(a.Platform, cnExtraSuffix5hUsed)
+			if tc.missing {
+				delete(a.Extra, key)
+			} else {
+				a.Extra[key] = tc.used
+			}
+			a.Extra[cnExtraKey(a.Platform, cnExtraSuffix5hReset)] = tc.reset
+			require.Equal(t, tc.want, cnProviderQuotaSnapshotNearExhausted(a, 90, now))
+		})
+	}
+	for _, platform := range []string{PlatformOpenCodeGo, PlatformCommandCode} {
+		a := newZhipuCodingPlanAccount(12, 4, time.Hour)
+		a.Platform = platform
+		a.Extra = map[string]any{}
+		for _, suffix := range []string{cnExtraSuffix5hUsed, cnExtraSuffixWeeklyUsed, cnExtraSuffixMonthlyUsed} {
+			a.Extra[cnExtraKey(platform, suffix)] = 12.0
+		}
+		for _, suffix := range []string{cnExtraSuffix5hReset, cnExtraSuffixWeeklyReset} {
+			a.Extra[cnExtraKey(platform, suffix)] = now.Add(time.Hour)
+		}
+		a.Extra[cnExtraKey(platform, cnExtraSuffixMonthlyUsed)] = 100.0
+		a.Extra[cnExtraKey(platform, cnExtraSuffixMonthlyReset)] = now
+		require.False(t, cnProviderQuotaSnapshotNearExhausted(a, 90, now))
+		a.Extra[cnExtraKey(platform, cnExtraSuffixMonthlyReset)] = now.Add(time.Hour)
+		require.True(t, cnProviderQuotaSnapshotNearExhausted(a, 90, now))
+	}
+}
+
+func TestHandleUpstreamErrorZhipuUnknownResetPreservesQuotaCooldown(t *testing.T) {
+	for _, reset := range []any{nil, "invalid"} {
+		repo := &rateLimitAccountRepoStub{}
+		svc := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+		a := newZhipuCodingPlanAccount(12, 4, time.Hour)
+		a.Extra[cnExtraKey(a.Platform, cnExtraSuffix5hReset)] = reset
+		runZhipu429(svc, a, zhipuFrequencyLimitedBody)
+		require.Zero(t, repo.rateLimitedCalls, "429 from one upstream must not cool down an aggregate API key")
+		a.Type = AccountTypeOAuth
+		runZhipu429(svc, a, zhipuFrequencyLimitedBody)
+		require.Equal(t, 1, repo.rateLimitedCalls)
+		require.True(t, repo.lastRateLimitedAt.After(time.Now().Add(3*24*time.Hour)), "未知窗口不能借另一窗口的未来reset被判为短时限频")
+	}
+}
+
+func TestHandleUpstreamErrorZhipuExpiredHighQuotaUsesShortCooldown(t *testing.T) {
+	repo := &rateLimitAccountRepoStub{}
+	svc := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+	a := newZhipuCodingPlanAccount(100, 4, time.Hour)
+	a.Extra[cnExtraKey(a.Platform, cnExtraSuffix5hReset)] = time.Now().Add(-time.Second)
+	runZhipu429(svc, a, zhipuFrequencyLimitedBody)
+	require.Zero(t, repo.rateLimitedCalls, "expired usage windows do not override the API key 429 exemption")
+	a.Type = AccountTypeOAuth
+	runZhipu429(svc, a, zhipuFrequencyLimitedBody)
+	require.Equal(t, 1, repo.rateLimitedCalls)
+	require.WithinDuration(t, time.Now().Add(defaultRateLimit429CooldownSeconds*time.Second), repo.lastRateLimitedAt, 30*time.Second)
 }

@@ -395,10 +395,12 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 
 	// 5. Get access token
-	token, _, err := s.getRequestCredential(ctx, c, account)
+	responsesBody = ollamaCloudClampResponsesMaxOutputTokensBody(account, upstreamModel, responsesBody)
+	token, _, err := s.GetRequestCredential(ctx, c, account)
 	if err != nil {
 		return nil, fmt.Errorf("get access token: %w", err)
 	}
+	ctx = withOpenAICredentialOwnerFromGin(ctx, c, account)
 
 	// 6. Build upstream request
 	if account.UsesOpenAICodexProtocol() && account.Platform != PlatformGrok {
@@ -1617,6 +1619,17 @@ func copyOpenAIUsageFromResponsesUsage(usage *apicompat.ResponsesUsage, observed
 	}
 	if len(observed) > 0 {
 		result.cacheReadMediaObserved = observed[0].cacheReadMediaObserved
+		// The typed Responses DTO retains the write total but not its lifetime
+		// breakdown. Keep a validated breakdown from the same raw terminal usage
+		// instead of silently charging a 12h write at the legacy write rate.
+		previous := observed[0]
+		if result.CacheCreationInputTokens > 0 && previous.CacheCreationInputTokens == result.CacheCreationInputTokens &&
+			previous.CacheCreation30mInputTokens >= 0 && previous.CacheCreation12hInputTokens >= 0 &&
+			previous.CacheCreation30mInputTokens <= result.CacheCreationInputTokens &&
+			previous.CacheCreation12hInputTokens == result.CacheCreationInputTokens-previous.CacheCreation30mInputTokens {
+			result.CacheCreation30mInputTokens = previous.CacheCreation30mInputTokens
+			result.CacheCreation12hInputTokens = previous.CacheCreation12hInputTokens
+		}
 	}
 	if usage.InputTokensDetails != nil {
 		result.CacheReadInputTokens = max(usage.InputTokensDetails.CachedTokens, 0)

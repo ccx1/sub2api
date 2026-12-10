@@ -55,6 +55,10 @@ const (
 	PlatformCline       = domain.PlatformCline
 	PlatformMistral     = domain.PlatformMistral
 	PlatformQwen        = domain.PlatformQwen
+	PlatformMiMo        = domain.PlatformMiMo
+	PlatformDoubao      = domain.PlatformDoubao
+	PlatformHunyuan     = domain.PlatformHunyuan
+	PlatformOllamaCloud = domain.PlatformOllamaCloud
 	PlatformComposite   = domain.PlatformComposite
 	// PlatformKiro is retained for unsupported-platform threshold tests and legacy
 	// account rows. Scheduling-threshold evaluation never pauses kiro accounts.
@@ -67,6 +71,8 @@ const (
 	AccountModeCoding = domain.AccountModeCoding
 	AccountModeZen    = domain.AccountModeZen
 	AccountModeGo     = domain.AccountModeGo
+	AccountModeOllamaLegacy = domain.AccountModeOllamaLegacy
+	AccountModeOllamaCredits = domain.AccountModeOllamaCredits
 )
 
 // 上游 API 协议（国产供应商）：决定转发端点与格式，与接入模式正交。
@@ -143,6 +149,7 @@ var AllowedQuotaPlatforms = domain.ConcretePlatformIDs()
 // 5h/weekly 滚动窗口，纳入阈值评估。deepseek 为余额型，走余额检测而非阈值。
 // OpenCode Go 与 Command Code 的订阅套餐另有月度窗口。
 var AllowedSchedulingThresholdPlatforms = []string{
+	PlatformOllamaCloud,
 	PlatformOpenAI,
 	PlatformAnthropic,
 	PlatformGrok,
@@ -224,6 +231,8 @@ const OIDCConnectSyntheticEmailDomain = "@oidc-connect.invalid"
 // WeChatConnectSyntheticEmailDomain 是 WeChat Connect 用户的合成邮箱后缀（RFC 保留域名）。
 const WeChatConnectSyntheticEmailDomain = "@wechat-connect.invalid"
 
+const QQConnectSyntheticEmailDomain = "@qq-connect.invalid"
+
 // DingTalkConnectSyntheticEmailDomain 是 DingTalk Connect 用户的合成邮箱后缀（RFC 保留域名）。
 const DingTalkConnectSyntheticEmailDomain = "@dingtalk-connect.invalid"
 
@@ -242,6 +251,7 @@ const (
 	SettingKeyFrontendURL                         = "frontend_url"                          // 前端基础URL，用于生成邮件中的重置密码链接
 	SettingKeyInvitationCodeEnabled               = "invitation_code_enabled"               // 是否启用邀请码注册
 	SettingKeyAffiliateEnabled                    = "affiliate_enabled"                     // 邀请返利功能总开关
+	SettingKeyAgentResellerEnabled                = "agent_reseller_enabled"                // 代理商消费分润功能总开关
 	SettingKeyAffiliateRebateRate                 = "affiliate_rebate_rate"                 // 邀请返利比例（百分比，0-100）
 	SettingKeyAffiliateRebateFreezeHours          = "affiliate_rebate_freeze_hours"         // 返利冻结期（小时，0=不冻结）
 	SettingKeyAffiliateRebateDurationDays         = "affiliate_rebate_duration_days"        // 返利有效期（天，0=永久）
@@ -316,6 +326,12 @@ const (
 	SettingKeyLinuxDoConnectClientID     = "linuxdo_connect_client_id"
 	SettingKeyLinuxDoConnectClientSecret = "linuxdo_connect_client_secret"
 	SettingKeyLinuxDoConnectRedirectURL  = "linuxdo_connect_redirect_url"
+
+	SettingKeyQQConnectEnabled             = "qq_connect_enabled"
+	SettingKeyQQConnectAppID               = "qq_connect_app_id"
+	SettingKeyQQConnectAppKey              = "qq_connect_app_key"
+	SettingKeyQQConnectRedirectURL         = "qq_connect_redirect_url"
+	SettingKeyQQConnectFrontendRedirectURL = "qq_connect_frontend_redirect_url"
 
 	// DingTalk Connect OAuth 登录设置
 	SettingKeyDingTalkConnectEnabled                 = "dingtalk_connect_enabled"

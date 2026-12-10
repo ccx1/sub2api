@@ -115,6 +115,19 @@ func (r *tokenRefreshAccountRepo) ClearTempUnschedulable(ctx context.Context, id
 	return nil
 }
 
+func (r *tokenRefreshAccountRepo) ClearTempUnschedulableIfMatch(_ context.Context, id int64, until time.Time, reason string) (bool, error) {
+	a := r.accountsByID[id]
+	if a == nil || a.TempUnschedulableUntil == nil || !a.TempUnschedulableUntil.Equal(until) || a.TempUnschedulableReason != reason {
+		return false, nil
+	}
+	updated := snapshotOAuthRefreshAccount(a)
+	updated.TempUnschedulableUntil = nil
+	updated.TempUnschedulableReason = ""
+	r.accountsByID[id] = updated
+	r.clearTempCalls++
+	return true, nil
+}
+
 func (r *tokenRefreshAccountRepo) SetTempUnschedulable(ctx context.Context, id int64, until time.Time, reason string) error {
 	r.setTempUnschedCalls++
 	r.lastTempUnschedReason = reason
@@ -397,7 +410,19 @@ func (s *tempUnschedCacheStub) SetTempUnsched(ctx context.Context, accountID int
 }
 
 func (s *tempUnschedCacheStub) GetTempUnsched(ctx context.Context, accountID int64) (*TempUnschedState, error) {
-	return nil, nil
+	if s.lastState == nil {
+		return nil, nil
+	}
+	snapshot := *s.lastState
+	return &snapshot, nil
+}
+
+func (s *tempUnschedCacheStub) DeleteTempUnschedIfMatch(_ context.Context, _ int64, expected *TempUnschedState) error {
+	if reflect.DeepEqual(s.lastState, expected) {
+		s.deleteCalls++
+		s.lastState = nil
+	}
+	return nil
 }
 
 func (s *tempUnschedCacheStub) DeleteTempUnsched(ctx context.Context, accountID int64) error {
@@ -589,7 +614,7 @@ func TestAntigravityTokenRefresher_NeedsRefresh_NormalExpiryRulesUnchanged(t *te
 }
 
 func TestTokenRefreshService_RefreshWithRetry_AntigravityClearsForceRefreshOnSuccess(t *testing.T) {
-	repo := &tokenRefreshAccountRepo{}
+	repo := &tokenRefreshAccountRepo{snapshotReads: true}
 	cfg := &config.Config{
 		TokenRefresh: config.TokenRefreshConfig{
 			MaxRetries:          1,
@@ -614,6 +639,7 @@ func TestTokenRefreshService_RefreshWithRetry_AntigravityClearsForceRefreshOnSuc
 			"access_token": "new-ag-token",
 		},
 	}
+	repo.accountsByID = map[int64]*Account{account.ID: snapshotOAuthRefreshAccount(account)}
 
 	err := service.refreshWithRetry(context.Background(), account, refresher, refresher, time.Hour)
 	require.NoError(t, err)
@@ -623,6 +649,7 @@ func TestTokenRefreshService_RefreshWithRetry_AntigravityClearsForceRefreshOnSuc
 	require.Equal(t, "", repo.lastExtraUpdates[antigravityForceTokenRefreshReasonExtraKey])
 	require.Equal(t, false, account.Extra[antigravityForceTokenRefreshExtraKey])
 	require.Equal(t, 1, repo.clearTempCalls, "successful refresh should restore schedulability")
+	require.Nil(t, repo.accountsByID[account.ID].TempUnschedulableUntil)
 }
 
 func TestTokenRefreshService_RefreshWithRetry_AntigravityForceRefreshInvalidGrantSetsError(t *testing.T) {
@@ -858,7 +885,7 @@ func TestTokenRefreshService_RefreshWithRetry_AntigravityNonRetryableError(t *te
 
 // TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable 测试刷新成功后清除临时不可调度（DB + Redis）
 func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing.T) {
-	repo := &tokenRefreshAccountRepo{}
+	repo := &tokenRefreshAccountRepo{snapshotReads: true}
 	invalidator := &tokenCacheInvalidatorStub{}
 	tempCache := &tempUnschedCacheStub{}
 	cfg := &config.Config{
@@ -875,6 +902,8 @@ func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing
 		Type:                   AccountTypeOAuth,
 		TempUnschedulableUntil: &until,
 	}
+	repo.accountsByID = map[int64]*Account{account.ID: snapshotOAuthRefreshAccount(account)}
+	tempCache.lastState = &TempUnschedState{StatusCode: 401, UntilUnix: until.Unix()}
 	refresher := &tokenRefresherStub{
 		credentials: map[string]any{
 			"access_token": "new-token",
@@ -886,6 +915,8 @@ func TestTokenRefreshService_RefreshWithRetry_ClearsTempUnschedulable(t *testing
 	require.Equal(t, 1, repo.updateCalls)
 	require.Equal(t, 1, repo.clearTempCalls)   // DB 清除
 	require.Equal(t, 1, tempCache.deleteCalls) // Redis 缓存也应清除
+	require.Nil(t, repo.accountsByID[account.ID].TempUnschedulableUntil)
+	require.Nil(t, tempCache.lastState)
 }
 
 // TestTokenRefreshService_RefreshWithRetry_NonRetryableErrorAllPlatforms 测试所有平台不可重试错误都 SetError

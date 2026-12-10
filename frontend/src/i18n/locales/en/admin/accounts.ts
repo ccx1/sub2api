@@ -4,6 +4,51 @@ import codexTicketVault from '../codexTicketVault'
 
 export default {
     accounts: {
+      grokSkipServerErrorPause: {
+        title: 'Keep scheduling after Grok upstream 5xx',
+        hint: 'Off by default. When enabled, a sporadic Grok upstream 5xx server error (for example "Internal error during token generation") skips the default 2-minute account-wide pause; the request still fails over to another account. Empty output, model capacity/overload, rate limits, billing/quota, credential errors and admin rules keep their existing handling.'
+      },
+      costGuard: {
+        invalid: 'Enter valid rate, quote age and recovery hysteresis',
+  "title": "Upstream declared rate guard",
+  "hint": "Compare this Sub2API account’s declared effective multiplier (including peak periods) with your explicit ceiling. Off by default; never falls back to the account accounting multiplier.",
+  "enabled": "Enable declared rate ceiling",
+  "threshold": "Effective multiplier ceiling (×)",
+  "age": "Maximum quote age (seconds)",
+  "hysteresis": "Recovery hysteresis (%)",
+  "resume": "Release this guard after the rate falls below the ceiling minus hysteresis",
+  "applied": "Current guard record",
+  "held": "Scheduling held by this guard",
+  "notHeld": "No guard hold",
+  "rate": "Current effective multiplier",
+  "source": "Source",
+  "observed": "Quote received",
+  "boundary": "This is not a profit or unit-price guard. Missing, stale, unknown-provider or ambiguous multi-group quotes cannot add or release a hold. Disabling releases only this guard; manual, balance, authentication and quality restrictions remain effective.",
+  "save": "Save guard settings separately",
+  "reload": "Reload",
+  "failed": "Read or save failed. The account may have changed; reload before retrying.",
+  "states": {
+    "disabled": "Disabled",
+    "inconclusive": "Unknown",
+    "blocked": "Over ceiling or awaiting recovery",
+    "clear": "Within ceiling"
+  },
+  "reasons": {
+    "disabled": "Not enabled",
+    "invalid_config": "Invalid configuration",
+    "missing_quote": "No quote",
+    "unsupported_account": "Unsupported account type",
+    "probe_disabled": "Billing probe disabled",
+    "unknown_provider": "Unrecognized Sub2API source",
+    "probe_failed": "Billing probe failed",
+    "stale_quote": "Stale quote or invalid timestamp",
+    "scope_unknown": "Ambiguous groups or billing scope",
+    "unknown_rate": "Unknown or zero rate",
+    "exceeded_threshold": "Effective multiplier exceeds ceiling",
+    "awaiting_recovery": "Recovery conditions not met",
+    "within_threshold": "Comparable multiplier within ceiling"
+  }
+},
       statsRead: {
         failed: 'Unable to load usage. Please retry.',
         missing: 'Some account usage was not returned. Please retry.',
@@ -15,6 +60,8 @@ export default {
         lifetimeUnknown: 'Lifetime usage is unavailable'
       },
       modelCapabilities: {
+        chatSessionID: 'Isolated Chat Completions session ID',
+        chatSessionIDHint: 'Off by default. For OpenAI API keys only, send a session ID scoped to the calling API key to avoid sharing sessions between users.',
         title: 'Model input and output capabilities', imageModels: 'Change image-input models',
         imageHint: 'One model per line or separated by commas. Matches upstream model names case-insensitively. Saving an empty list clears the declaration; unchecked keeps the existing value. Applies to OpenAI, DeepSeek, OpenCode Go and Command Code.',
         reasoningContent: 'Return reasoning_content in Chat Completions',
@@ -289,6 +336,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
       },
       cnProviders: {
         accountMode: {
@@ -327,6 +375,7 @@ export default {
             example: 'Example: …/organization/org-0610bE2D…/projects/proj_0798F20…/api_keys → org-0610bE2D… goes into "Organization ID", proj_0798F20… into "Project ID"',
           },
         },
+        schedulingThresholdCreateHint: 'Optional: override the platform auto-pause threshold for this account (upstream usage-window percent). Leave unchecked to follow the system setting.',
         balance: 'Balance --',
         window5h: '5h',
         windowWeekly: '7d',
@@ -402,6 +451,9 @@ export default {
       antigravityProjectIdHint:
         'Antigravity standard-tier accounts that do not receive an automatic project_id need a user-owned GCP project.',
       accountSchedulingThresholdOverride: 'Account Auto-Pause Threshold Override',
+      schedulingThresholdSystem: 'Use the platform threshold',
+      schedulingThresholdCustom: 'Set an account threshold',
+      schedulingThresholdDefaultsHint: 'Preserve keeps explicit file/account values; platform clears the account override. Applies only to supported platforms.',
       accountSchedulingThresholdOverrideHint:
         'Override the platform auto-pause threshold for this account only. Disable to use platform settings.',
       accountSchedulingThresholdOverrideValue: 'Account threshold percent',
@@ -619,6 +671,16 @@ export default {
       usageWindowsHint: '"5h / 7d" are the upstream account\'s official rolling usage windows (e.g. OpenAI ChatGPT, Claude). They are imposed by the upstream provider on the account itself — not configured by sub2api, and unrelated to the models you map. Usage resets automatically once each window rolls over, and the limit cannot be lifted from within sub2api.',
       ollamaCloud: {
         title: 'Ollama Cloud usage',
+        accountMode: {
+          title: 'Account mode',
+          legacy: 'Legacy (rolling window)',
+          legacyDesc: 'Metered and monitored via the official 5h / 7d rolling windows',
+          credits: 'Credits (monthly pool)',
+          creditsDesc: 'Metered and monitored via a monthly USD credit pool',
+          monthlyCreditUsd: 'Monthly credit (USD)',
+          monthlyCreditUsdPlaceholder: 'e.g. 60',
+          monthlyCreditUsdInvalid: 'Monthly credit must be a positive number'
+        },
         sessionSecurityHint: 'The browser session is encrypted at rest and sent only to the fixed official settings URL.',
         configured: 'Configured',
         notConfigured: 'Not configured',
@@ -638,6 +700,7 @@ export default {
         sevenDay: '7 day',
         sevenDayShort: '7d',
         balance: 'Balance',
+        monthlyPoolShort: 'Pool',
         models: 'Models',
         status: 'Status',
         updatedAt: 'Updated',
@@ -645,6 +708,11 @@ export default {
         unauthorized: 'Session expired',
         failed: 'Refresh failed',
         windowWithReset: '{percent} used, resets {reset}',
+        eligibleReason: {
+          platform_not_eligible: 'Platform is not in the Ollama Cloud usage allowlist',
+          wrong_account_type: 'Only API key accounts support usage queries',
+          unsupported_base_url: 'base_url is not the official ollama.com host; usage is unavailable'
+        },
         loadFailed: 'Failed to load Ollama Cloud usage settings',
         sessionSaved: 'Ollama browser session saved',
         sessionSaveFailed: 'Failed to save Ollama browser session',
@@ -1168,6 +1236,9 @@ export default {
         codexCLIOnlyAppServer: 'Allow Codex app-server clients',
         codexCLIOnlyAppServerDesc:
           "Effective only when the switch above is on. When enabled, this account also allows third-party clients that embed the Codex engine over the app-server protocol (e.g. Claude Code's codex plugin); they still pass the global engine-fingerprint gate. OR-combined with the global app-server toggle.",
+        codexRequestCompression: 'Compress Codex requests (zstd)',
+        codexRequestCompressionDesc:
+          'Compresses HTTP request bodies sent to the ChatGPT Codex Responses endpoint with zstd, as the official Codex client does when signed in with ChatGPT. Greatly reduces upload traffic for long conversations. WebSocket traffic and /compact are not affected.',
         codexFingerprintMode: 'Codex fingerprint convergence',
         codexFingerprintModeDesc: 'When multiple users share the same OAuth account, converge device/session identifiers to account-level stable values to reduce upstream-visible device and session count. Off by default (client identifiers pass through as-is); opt in explicitly when needed. Some accounts reported quota shrinkage after enabling convergence, so choose based on your own measurements.',
         codexFingerprintOff: 'Off (passthrough, default)',
@@ -1374,6 +1445,8 @@ export default {
         noResponseBody: 'No response body from server'
       },
       anthropic: {
+        rawPayloadTitle: 'Raw Anthropic request payload',
+        rawPayloadHint: 'Off by default. Requires existing API key pass-through on a local Anthropic account. Preserves the raw body; conflicting model mapping, identity stripping and cache TTL rewrites are rejected, without retries. This option does not enable the existing pass-through switch.',
         apiKeyPassthrough: 'Auto passthrough (auth only)',
         apiKeyPassthroughDesc:
           'Only applies to Anthropic API Key accounts. When enabled, messages/count_tokens are forwarded in passthrough mode with auth replacement only, while billing/concurrency/audit and safety filtering are preserved. Disable to roll back immediately.',
@@ -1430,6 +1503,12 @@ export default {
       modelMappingConflict: 'A mapping already exists for {from} → {to}. Modify or remove it under Model Mapping before adding this whitelist model',
       modelCount: '{count} models',
       poolMode: 'Pool Mode',
+      poolErrorGuard: {
+        title: 'Error-rate threshold', threshold_percent: 'Error rate (%)', window_minutes: 'Window (minutes)', min_samples: 'Minimum samples',
+        hint: 'Stops new scheduling in every group once the threshold and minimum sample count are reached. Combines upstream HTTP outcomes across this site, including recognized stream errors, excluding client cancellations and explicit request rejections. In-flight requests continue without replay. Clear the account error to start a new window. Native WebSocket, Bedrock, compressed bodies and plugins bypassing the shared transport are not covered.',
+        preserveHint: 'Preserving pool mode applies this protection only to accounts already using pool mode. You can explicitly enable or disable pool mode; disabling it also disables this guard.',
+        invalid: 'Error rate must be 0.01–100 with at most two decimal places, window 1–60 minutes, and minimum samples an integer from 2 to 10000.'
+      },
       poolModeHint: 'Enable when upstream is an account pool; errors won\'t mark local account status',
       poolModeInfo:
         'When enabled, upstream 429/403/401 errors will auto-retry without marking the account as rate-limited or errored. Suitable for upstream pointing to another sub2api instance.',
@@ -1654,6 +1733,9 @@ export default {
       autoResetCredit: {
 	    title: 'Automatically use reset credits',
 	    hint: 'Uses the earliest-expiring available credit only when actual usage reaches a threshold. Off by default; the account remains paused if no credit is available or reset fails.',
+	    condition5h: 'Trigger on 5h',
+	    condition7d: 'Trigger on 7d',
+	    conditionRequired: 'Select at least one automatic reset condition.',
 	    threshold5h: '5h auto-reset threshold (%)',
 	    threshold7d: '7d auto-reset threshold (%)',
 	    thresholdHint: 'Set 0 to ignore a window. Any enabled window reaching its threshold triggers a reset. Enter 0 or 0.1–100; both default to 100. For example, 5h = 0 and 7d = 90 uses credits only at 90% weekly usage. Normal auto-pause rules still apply.',
@@ -2506,6 +2588,8 @@ export default {
       copyLink: 'Copy Link',
       linkCopied: 'Link Copied',
       needsReauth: 'Re-auth Required',
+      accessTokenExpired: 'Access Token Expired',
+      usageAuthenticationFailed: 'Quota Authentication Failed',
       rateLimited: 'Rate Limited',
       usageError: 'Fetch Error'
     },

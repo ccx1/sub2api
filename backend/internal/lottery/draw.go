@@ -64,6 +64,12 @@ func (s *Service) insertDraw(ctx context.Context, userID int64, email string, cf
 	if err != nil {
 		return record, err
 	}
+	// 券发放与次数、库存及结果同事务，限领或停发时不能留下无法兑现的中奖记录。
+	if prize.Type == PrizeCoupon {
+		if err = s.grantDraw(ctx, &record, 0, false); err != nil {
+			return record, err
+		}
+	}
 	if prize.Type == PrizeFragment {
 		id, name := fragmentIdentity(prize.FragmentID, prize.FragmentName)
 		if id != DefaultFragmentID {

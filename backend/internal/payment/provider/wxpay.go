@@ -3,6 +3,7 @@ package provider
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -471,14 +472,26 @@ func (w *Wxpay) Refund(ctx context.Context, req payment.RefundRequest) (*payment
 	rs := refunddomestic.RefundsApiService{Client: c}
 	cur := wxpayCurrency
 	outRefundNo := wxpayRefundID(req.OrderID, req.Amount)
-	res, _, err := rs.Create(ctx, refunddomestic.CreateRequest{
+	refundCtx, classify := payment.ObserveRefundRequest(ctx)
+	res, _, err := rs.Create(refundCtx, refunddomestic.CreateRequest{
 		OutTradeNo:  core.String(req.OrderID),
 		OutRefundNo: core.String(outRefundNo),
 		Reason:      core.String(req.Reason),
 		Amount:      &refunddomestic.AmountReq{Refund: core.Int64(rf), Total: core.Int64(tf), Currency: &cur},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("wxpay refund: %w", err)
+		var apiErr *core.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 && apiErr.StatusCode != 408 && apiErr.StatusCode != 409 {
+			return nil, fmt.Errorf("wxpay refund: %w", err)
+		}
+		err = classify(fmt.Errorf("wxpay refund: %w", err))
+		if payment.IsRefundOutcomeUnknown(err) {
+			return &payment.RefundResponse{RefundID: outRefundNo, Status: payment.ProviderStatusPending}, err
+		}
+		return nil, err
+	}
+	if res == nil {
+		return &payment.RefundResponse{RefundID: outRefundNo, Status: payment.ProviderStatusPending}, payment.MarkRefundOutcomeUnknown(fmt.Errorf("wxpay refund: empty response"))
 	}
 	st := payment.ProviderStatusPending
 	if res.Status != nil && *res.Status == refunddomestic.STATUS_SUCCESS {

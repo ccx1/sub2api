@@ -7,11 +7,15 @@
   >
     <form id="bulk-edit-account-form" class="space-y-5" @submit.prevent="() => handleSubmit()">
       <section v-if="targetSelectedPlatforms.length === 1 && targetSelectedTypes.length === 1" class="space-y-2">
-        <label class="text-sm"><input v-model="participateAdoptedOptions" type="checkbox" data-testid="bulk-adopted-options" /> {{ t('common.edit') }} {{ t('ranxiManagement.domesticProbe') }} / {{ t('ranxiManagement.clientTTL') }} / Videos</label>
-        <AccountAdoptedOptions v-if="participateAdoptedOptions" v-model="adoptedOptions" :platform="targetSelectedPlatforms[0]" :type="targetSelectedTypes[0]" :disabled="submitting" />
+        <label class="text-sm"><input v-model="participateAdoptedOptions" type="checkbox" data-testid="bulk-adopted-options" /> {{ t('common.edit') }} {{ t('ranxiManagement.domesticProbe') }} / {{ t('ranxiManagement.clientTTL') }} / Videos / {{ t('admin.accounts.poolErrorGuard.title') }}</label>
+        <AccountAdoptedOptions v-if="participateAdoptedOptions" v-model="adoptedOptions" :platform="targetSelectedPlatforms[0]" :type="targetSelectedTypes[0]" :pool-enabled="null" :user-id="authStore.user?.id" :disabled="submitting" />
       </section>
       <BatchWhitelistSync :account-ids="targetAccountIds" :disabled="submitting" />
       <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="imageInputModelsEligible" :allow-reasoning="allOpenAIAPIKey" :disabled="submitting" />
+      <section v-if="allSchedulingThresholdEligible" class="space-y-2">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableSchedulingThreshold" type="checkbox" :disabled="submitting" data-testid="bulk-scheduling-threshold-participate" />{{ t('common.edit') }} {{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
+        <AccountSchedulingThresholdFields v-if="enableSchedulingThreshold" v-model="schedulingThreshold" :allow-preserve="false" :disabled="submitting" />
+      </section>
       <AccountGatewayOptionsFields
         v-if="gatewaySearchEligible || gatewayCacheEligible" v-model="gatewayOptions"
         :allow-search="gatewaySearchEligible" :allow-cache="gatewayCacheEligible" :disabled="submitting"
@@ -1202,6 +1206,14 @@
         </div>
       </div>
 
+      <div v-if="allOpenAIOAuth" class="space-y-2 border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="flex items-center gap-2">
+          <input v-model="applyCodexCompression" type="checkbox" data-testid="bulk-apply-codex-compression" />
+          {{ t('admin.accounts.openai.codexRequestCompression') }}
+        </label>
+        <Toggle v-if="applyCodexCompression" v-model="codexCompression" :aria-label="t('admin.accounts.openai.codexRequestCompression')" data-testid="bulk-codex-compression" />
+      </div>
+
       <!-- OpenAI OAuth Codex CLI only -->
       <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1805,7 +1817,12 @@
 </template>
 
 <script setup lang="ts">
+import Toggle from '@/components/common/Toggle.vue'
+import { costGuardConfigValid } from '@/utils/upstreamCostGuard'
+import type { CostGuardConfig } from '@/api/admin/costGuard'
 import TempUnschedRulesFields from '@/components/account/TempUnschedRulesFields.vue'
+import AccountSchedulingThresholdFields from './AccountSchedulingThresholdFields.vue'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import QwenCacheSettings from './QwenCacheSettings.vue'
 import OpenAIRPMSettings from './OpenAIRPMSettings.vue'
 import { validOpenAIRPM } from '@/utils/openaiRPM'
@@ -1823,7 +1840,7 @@ import BatchWhitelistSync from './BatchWhitelistSync.vue'
 import AccountAdoptedOptions from './AccountAdoptedOptions.vue'
 import ModelCapabilitiesFields from './ModelCapabilitiesFields.vue'
 import { applyModelCapabilitiesPatch, supportsImageInputModels, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
-import { applyAdoptedOptions } from '@/utils/accountAdoptedOptions'
+import { adoptedOptionsValidationError, applyAdoptedOptions } from '@/utils/accountAdoptedOptions'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
@@ -1953,6 +1970,10 @@ const targetMode = computed(() => props.target?.mode ?? 'selected')
 const targetAccountIds = computed(() => props.target?.mode === 'selected' ? props.target.accountIds ?? props.accountIds : props.accountIds)
 const targetPreviewCount = computed(() => props.target?.previewCount ?? props.accountIds.length)
 const targetSelectedPlatforms = computed(() => props.target?.selectedPlatforms ?? props.selectedPlatforms)
+const enableSchedulingThreshold = ref(false)
+const schedulingThreshold = ref<number | null | undefined>(null)
+const allSchedulingThresholdEligible = computed(() => targetSelectedPlatforms.value.length > 0 &&
+  targetSelectedPlatforms.value.every(platform => (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(platform)))
 const imageInputModelsEligible = computed(() => targetSelectedPlatforms.value.length > 0 && targetSelectedPlatforms.value.every(supportsImageInputModels))
 const targetSelectedTypes = computed(() => props.target?.selectedTypes ?? props.selectedTypes)
 const targetSelectedPlanTypes = computed(() => props.target?.selectedPlanTypes ?? props.selectedPlanTypes ?? [])
@@ -2100,6 +2121,8 @@ const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
+const applyCodexCompression = ref(false)
+const codexCompression = ref(false)
 const enableCodexCLIOnly = ref(false)
 const enableCodexCLIOnlyAppServer = ref(false)
 const enableOpenAICompactMode = ref(false)
@@ -2403,6 +2426,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   const updates: Record<string, unknown> = {}
   const credentials: Record<string, unknown> = {}
   let credentialsChanged = false
+  if (enableSchedulingThreshold.value && allSchedulingThresholdEligible.value) {
+    credentials.account_scheduling_threshold = schedulingThreshold.value ?? null
+    credentialsChanged = true
+  }
   if (qwenCacheEligible.value && Object.keys(qwenCacheOptions.value).length > 0) {
     applyQwenCacheSettings(credentials, qwenCacheOptions.value)
     credentialsChanged = true
@@ -2433,6 +2460,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
   if (allOpenAIAPIKey.value && modelCapabilities.value.openai_chat_reasoning_content !== undefined) {
     applyModelCapabilitiesPatch('openai', 'apikey', { openai_chat_reasoning_content: modelCapabilities.value.openai_chat_reasoning_content }, ensureExtra())
+  }
+  if (allOpenAIAPIKey.value && modelCapabilities.value.openai_chat_session_id !== undefined) {
+    applyModelCapabilitiesPatch('openai', 'apikey', { openai_chat_session_id: modelCapabilities.value.openai_chat_session_id }, ensureExtra())
   }
   if (props.target?.selectedOpenAIRPMEligible && openAIRPMLimit.value !== null) ensureExtra().base_rpm = openAIRPMLimit.value
   if (gatewaySearchEligible.value && gatewayOptions.value.web_search_emulation !== undefined) {
@@ -2498,6 +2528,14 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     const baseUrlValue = baseUrl.value.trim()
     if (baseUrlValue) {
       credentials.base_url = baseUrlValue
+      if (props.selectedPlatforms.length > 0 && props.selectedPlatforms.every((p) => p === 'ollama_cloud')) {
+        const anthropicBase = baseUrlValue.replace(/\/v1\/?$/, '') || baseUrlValue
+        credentials.api_base_urls = {
+          chat_completions: baseUrlValue,
+          responses: baseUrlValue,
+          anthropic: anthropicBase
+        }
+      }
       credentialsChanged = true
     }
   }
@@ -2615,6 +2653,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       credentials.model_mapping = modelMapping ?? {}
       credentialsChanged = true
     }
+    if (props.selectedPlatforms.includes('ollama_cloud')) {
+      ensureExtra().allowed_models = null
+    }
   }
 
   if (enableCustomErrorCodes.value) {
@@ -2663,6 +2704,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     if (enabled) updates.upstream_billing_probe_enabled = true
   }
 
+  if (applyCodexCompression.value && allOpenAIOAuth.value) ensureExtra().codex_request_compression = codexCompression.value
   if (enableCodexCLIOnly.value) {
     const extra = ensureExtra()
     extra.codex_cli_only = codexCLIOnlyEnabled.value
@@ -2791,6 +2833,9 @@ const preCheckMixedChannelRisk = async (built: Record<string, unknown>): Promise
 }
 
 const handleSubmit = async () => {
+  const adoptedError = participateAdoptedOptions.value && adoptedOptionsValidationError(adoptedOptions.value)
+  if (adoptedError) { appStore.showError(t(adoptedError)); return }
+  if (participateAdoptedOptions.value && adoptedOptions.value.upstream_cost_guard_modified === true && !costGuardConfigValid(adoptedOptions.value.upstream_cost_guard as CostGuardConfig)) { appStore.showError(t('admin.accounts.costGuard.invalid')); return }
   if (!validOpenAIRPM(openAIRPMLimit.value)) { appStore.showError(t('common.openaiRPM.invalid')); return }
   if (enableQuota.value) {
     const error = !allQuotaEligible.value || accountQuotaPatchError(quotaPatch.value)
@@ -2836,6 +2881,7 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
+    (enableSchedulingThreshold.value && allSchedulingThresholdEligible.value) ||
     (participateAdoptedOptions.value && Object.keys(adoptedOptions.value).length > 0) || Object.keys(modelCapabilities.value).length > 0 ||
     (enableQuota.value && allQuotaEligible.value && Object.keys(quotaPatch.value).length > 0) ||
     enableExecution.value ||
@@ -2875,6 +2921,7 @@ const handleSubmit = async () => {
     enableOpenAIWSMode.value ||
     enableOpenAIAPIKeyWSMode.value ||
     enableUpstreamBillingAutoProbe.value ||
+    (applyCodexCompression.value && allOpenAIOAuth.value) ||
     enableCodexCLIOnly.value ||
     enableCodexCLIOnlyAppServer.value ||
     enableCodexFingerprintMode.value ||
@@ -3016,6 +3063,8 @@ watch(
   () => props.show,
   (newShow) => {
     if (!newShow) {
+      enableSchedulingThreshold.value = false
+      schedulingThreshold.value = null
       enableExecution.value = false
       execution.value = readAccountExecution()
       // Reset all enable flags
@@ -3060,6 +3109,8 @@ watch(
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
       enableUpstreamBillingAutoProbe.value = false
+      applyCodexCompression.value = false
+      codexCompression.value = false
       enableCodexCLIOnly.value = false
       enableCodexCLIOnlyAppServer.value = false
       enableCodexFingerprintMode.value = false

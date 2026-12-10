@@ -54,10 +54,10 @@ func TestAPIContracts(t *testing.T) {
 					"email": "alice@example.com",
 					"email_bound": true,
 					"username": "alice",
-						"role": "user",
-						"balance": 12.5,
-						"frozen_balance": 0,
-						"concurrency": 5,
+					"role": "user",
+					"balance": 12.5,
+					"frozen_balance": 0,
+					"concurrency": 5,
 					"rpm_limit": 0,
 					"status": "active",
 					"allowed_groups": null,
@@ -117,6 +117,14 @@ func TestAPIContracts(t *testing.T) {
 							"can_bind": true,
 							"can_unbind": false,
 							"bind_start_path": "/api/v1/auth/oauth/dingtalk/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"qq": {
+							"provider": "qq",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/qq/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
 						}
 					},
 					"identity_bindings": {
@@ -163,6 +171,14 @@ func TestAPIContracts(t *testing.T) {
 							"can_bind": true,
 							"can_unbind": false,
 							"bind_start_path": "/api/v1/auth/oauth/dingtalk/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"qq": {
+							"provider": "qq",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/qq/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
 						}
 					},
 					"auth_bindings": {
@@ -209,9 +225,71 @@ func TestAPIContracts(t *testing.T) {
 							"can_bind": true,
 							"can_unbind": false,
 							"bind_start_path": "/api/v1/auth/oauth/dingtalk/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"qq": {
+							"provider": "qq",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/qq/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
 						}
 					},
-					"run_mode": "standard"
+					"run_mode": "standard",
+					"auth_binding_details": {
+						"email": {
+							"provider": "email",
+							"provider_key": "email",
+							"bound": true,
+							"bound_count": 1,
+							"can_bind": false,
+							"can_unbind": false,
+							"display_name": "alice@example.com",
+							"subject_hint": "a***e@example.com",
+							"note_key": "profile.authBindings.notes.emailManagedFromProfile",
+							"note": "Primary account email is managed from the profile form."
+						},
+						"linuxdo": {
+							"provider": "linuxdo",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/linuxdo/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"oidc": {
+							"provider": "oidc",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/oidc/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"wechat": {
+							"provider": "wechat",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/wechat/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"dingtalk": {
+							"provider": "dingtalk",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/dingtalk/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						},
+						"qq": {
+							"provider": "qq",
+							"bound": false,
+							"bound_count": 0,
+							"can_bind": true,
+							"can_unbind": false,
+							"bind_start_path": "/api/v1/auth/oauth/qq/bind/start?intent=bind_current_user&redirect=%2Fsettings%2Fprofile"
+						}
+					}
 				}
 			}`,
 		},
@@ -233,6 +311,7 @@ func TestAPIContracts(t *testing.T) {
 					"key": "sk_custom_1234567890",
 					"name": "Key One",
 					"group_id": null,
+					"group_ids": [],
 					"status": "active",
 					"ip_whitelist": null,
 					"ip_blacklist": null,
@@ -289,6 +368,7 @@ func TestAPIContracts(t *testing.T) {
 							"key": "sk_custom_1234567890",
 							"name": "Key One",
 							"group_id": null,
+							"group_ids": [],
 							"status": "active",
 							"ip_whitelist": null,
 							"ip_blacklist": null,
@@ -742,34 +822,50 @@ func TestAPIContracts(t *testing.T) {
 					"registration_email_domain_quota_enabled": false,
 					"promo_code_enabled": true,
 					"password_reset_enabled": false,
-						"frontend_url": "",
-						"totp_enabled": false,
-						"totp_encryption_key_configured": false,
-						"passkey_enabled": false,
-						"passkey_configured": false,
-						"passkey_rp_id": "",
-						"passkey_rp_origins": [],
-						"session_binding_enabled": false,
-						"step_up_enabled": false,
-						"audit_log_retention_days": 180,
-						"login_agreement_enabled": false,
-						"login_agreement_mode": "modal",
-						"login_agreement_updated_at": "2026-03-31",
-						"login_agreement_documents": [
-							{"id": "terms", "title": "服务条款", "content_md": ""},
-							{"id": "usage-policy", "title": "使用政策", "content_md": ""},
-							{"id": "supported-regions", "title": "支持的国家和地区", "content_md": ""},
-							{"id": "service-specific-terms", "title": "服务特定条款", "content_md": ""}
-						],
-						"smtp_host": "smtp.example.com",
-						"smtp_port": 587,
-						"smtp_username": "user",
+					"frontend_url": "",
+					"totp_enabled": false,
+					"totp_encryption_key_configured": false,
+					"passkey_enabled": false,
+					"passkey_configured": false,
+					"passkey_rp_id": "",
+					"passkey_rp_origins": [],
+					"session_binding_enabled": false,
+					"step_up_enabled": false,
+					"audit_log_retention_days": 180,
+					"login_agreement_enabled": false,
+					"login_agreement_mode": "modal",
+					"login_agreement_updated_at": "2026-03-31",
+					"login_agreement_documents": [
+						{
+							"id": "terms",
+							"title": "服务条款",
+							"content_md": ""
+						},
+						{
+							"id": "usage-policy",
+							"title": "使用政策",
+							"content_md": ""
+						},
+						{
+							"id": "supported-regions",
+							"title": "支持的国家和地区",
+							"content_md": ""
+						},
+						{
+							"id": "service-specific-terms",
+							"title": "服务特定条款",
+							"content_md": ""
+						}
+					],
+					"smtp_host": "smtp.example.com",
+					"smtp_port": 587,
+					"smtp_username": "user",
 					"smtp_password_configured": true,
 					"smtp_from_email": "no-reply@example.com",
 					"smtp_from_name": "Sub2API",
 					"smtp_use_tls": true,
-						"email_provider": "smtp",
-						"resend_api_key_configured": false,
+					"email_provider": "smtp",
+					"resend_api_key_configured": false,
 					"turnstile_enabled": true,
 					"turnstile_site_key": "site-key",
 					"turnstile_secret_key_configured": true,
@@ -785,70 +881,77 @@ func TestAPIContracts(t *testing.T) {
 					"aliyun_captcha_scene_id": "",
 					"aliyun_captcha_prefix": "",
 					"aliyun_captcha_region": "cn",
-						"linuxdo_connect_enabled": false,
-						"linuxdo_connect_client_id": "",
-						"linuxdo_connect_client_secret_configured": false,
-						"linuxdo_connect_redirect_url": "",
-						"dingtalk_connect_enabled": false,
-						"dingtalk_connect_bypass_registration": false,
-						"dingtalk_connect_client_id": "",
-						"dingtalk_connect_client_secret_configured": false,
-						"dingtalk_connect_redirect_url": "",
-						"dingtalk_connect_internal_corp_id": "",
-						"dingtalk_connect_corp_restriction_policy": "",
-						"dingtalk_connect_sync_corp_email": false,
-						"dingtalk_connect_sync_corp_email_attr_key": "dingtalk_email",
-						"dingtalk_connect_sync_corp_email_attr_name": "钉钉企业邮箱",
-						"dingtalk_connect_sync_dept": false,
-						"dingtalk_connect_sync_dept_attr_key": "dingtalk_department",
-						"dingtalk_connect_sync_dept_attr_name": "钉钉部门",
-						"dingtalk_connect_sync_display_name": false,
-						"dingtalk_connect_sync_display_name_attr_key": "dingtalk_name",
-						"dingtalk_connect_sync_display_name_attr_name": "钉钉姓名",
-						"oidc_connect_enabled": false,
-						"oidc_connect_provider_name": "OIDC",
-						"oidc_connect_client_id": "",
-						"oidc_connect_client_secret_configured": false,
-						"oidc_connect_issuer_url": "",
-						"oidc_connect_discovery_url": "",
-						"oidc_connect_authorize_url": "",
-						"oidc_connect_token_url": "",
-						"oidc_connect_userinfo_url": "",
-						"oidc_connect_jwks_url": "",
-						"oidc_connect_scopes": "openid email profile",
-						"oidc_connect_redirect_url": "",
-						"oidc_connect_frontend_redirect_url": "/auth/oidc/callback",
-						"oidc_connect_token_auth_method": "client_secret_post",
-						"oidc_connect_use_pkce": true,
-						"oidc_connect_validate_id_token": true,
-						"oidc_connect_allowed_signing_algs": "RS256,ES256,PS256",
-						"oidc_connect_clock_skew_seconds": 120,
-						"oidc_connect_require_email_verified": false,
-						"oidc_connect_userinfo_email_path": "",
-						"oidc_connect_userinfo_id_path": "",
-						"oidc_connect_userinfo_username_path": "",
-						"github_oauth_enabled": false,
-						"github_oauth_client_id": "",
-						"github_oauth_client_secret_configured": false,
-						"github_oauth_redirect_url": "",
-						"github_oauth_frontend_redirect_url": "/auth/oauth/callback",
-						"google_oauth_enabled": false,
-						"google_oauth_client_id": "",
-						"google_oauth_client_secret_configured": false,
-						"google_oauth_redirect_url": "",
-						"google_oauth_frontend_redirect_url": "/auth/oauth/callback",
-						"ops_monitoring_enabled": false,
-						"ops_realtime_monitoring_enabled": true,
-						"ops_query_mode_default": "auto",
-						"ops_metrics_interval_seconds": 60,
-						"site_name": "Sub2API",
-						"site_logo": "",
-						"site_subtitle": "Subtitle",
-						"api_base_url": "https://api.example.com",
-						"api_key_acl_trust_forwarded_ip": false,
+					"linuxdo_connect_enabled": false,
+					"linuxdo_connect_client_id": "",
+					"linuxdo_connect_client_secret_configured": false,
+					"linuxdo_connect_redirect_url": "",
+					"dingtalk_connect_enabled": false,
+					"dingtalk_connect_bypass_registration": false,
+					"dingtalk_connect_client_id": "",
+					"dingtalk_connect_client_secret_configured": false,
+					"dingtalk_connect_redirect_url": "",
+					"dingtalk_connect_internal_corp_id": "",
+					"dingtalk_connect_corp_restriction_policy": "",
+					"dingtalk_connect_sync_corp_email": false,
+					"dingtalk_connect_sync_corp_email_attr_key": "dingtalk_email",
+					"dingtalk_connect_sync_corp_email_attr_name": "钉钉企业邮箱",
+					"dingtalk_connect_sync_dept": false,
+					"dingtalk_connect_sync_dept_attr_key": "dingtalk_department",
+					"dingtalk_connect_sync_dept_attr_name": "钉钉部门",
+					"dingtalk_connect_sync_display_name": false,
+					"dingtalk_connect_sync_display_name_attr_key": "dingtalk_name",
+					"dingtalk_connect_sync_display_name_attr_name": "钉钉姓名",
+					"oidc_connect_enabled": false,
+					"oidc_connect_provider_name": "OIDC",
+					"oidc_connect_client_id": "",
+					"oidc_connect_client_secret_configured": false,
+					"oidc_connect_issuer_url": "",
+					"oidc_connect_discovery_url": "",
+					"oidc_connect_authorize_url": "",
+					"oidc_connect_token_url": "",
+					"oidc_connect_userinfo_url": "",
+					"oidc_connect_jwks_url": "",
+					"oidc_connect_scopes": "openid email profile",
+					"oidc_connect_redirect_url": "",
+					"oidc_connect_frontend_redirect_url": "/auth/oidc/callback",
+					"oidc_connect_token_auth_method": "client_secret_post",
+					"oidc_connect_use_pkce": true,
+					"oidc_connect_validate_id_token": true,
+					"oidc_connect_allowed_signing_algs": "RS256,ES256,PS256",
+					"oidc_connect_clock_skew_seconds": 120,
+					"oidc_connect_require_email_verified": false,
+					"oidc_connect_userinfo_email_path": "",
+					"oidc_connect_userinfo_id_path": "",
+					"oidc_connect_userinfo_username_path": "",
+					"github_oauth_enabled": false,
+					"github_oauth_client_id": "",
+					"github_oauth_client_secret_configured": false,
+					"github_oauth_redirect_url": "",
+					"github_oauth_frontend_redirect_url": "/auth/oauth/callback",
+					"google_oauth_enabled": false,
+					"google_oauth_client_id": "",
+					"google_oauth_client_secret_configured": false,
+					"google_oauth_redirect_url": "",
+					"google_oauth_frontend_redirect_url": "/auth/oauth/callback",
+					"ops_monitoring_enabled": false,
+					"ops_realtime_monitoring_enabled": true,
+					"ops_query_mode_default": "auto",
+					"ops_metrics_interval_seconds": 60,
+					"site_name": "Sub2API",
+					"site_logo": "",
+					"site_subtitle": "Subtitle",
+					"api_base_url": "https://api.example.com",
+					"api_key_acl_trust_forwarded_ip": false,
+					"api_key_multi_group_enabled": false,
 					"forwarded_client_ip_headers": [],
 					"contact_info": "support",
-					"credit_display": {"scope": "users", "mode": "usd", "name": "美元", "symbol": "$", "position": "prefix"},
+					"credit_display": {
+						"scope": "users",
+						"mode": "usd",
+						"name": "美元",
+						"symbol": "$",
+						"position": "prefix"
+					},
 					"doc_url": "https://docs.example.com",
 					"auth_source_default_email_balance": 0,
 					"auth_source_default_email_concurrency": 5,
@@ -889,21 +992,101 @@ func TestAPIContracts(t *testing.T) {
 					"default_concurrency": 5,
 					"default_balance": 1.25,
 					"default_platform_quotas": {
-						"anthropic":{"daily":null,"weekly":null,"monthly":null},
-						"antigravity":{"daily":null,"weekly":null,"monthly":null},
-						"cline":{"daily":null,"weekly":null,"monthly":null},
-						"command_code":{"daily":null,"weekly":null,"monthly":null},
-						"deepseek":{"daily":null,"weekly":null,"monthly":null},
-						"gemini":{"daily":null,"weekly":null,"monthly":null},
-						"grok":{"daily":null,"weekly":null,"monthly":null},
-						"kimi":{"daily":null,"weekly":null,"monthly":null},
-						"minimax":{"daily":null,"weekly":null,"monthly":null},
-						"mistral":{"daily":null,"weekly":null,"monthly":null},
-						"openai":{"daily":null,"weekly":null,"monthly":null},
-						"opencode_go":{"daily":null,"weekly":null,"monthly":null},
-						"qwen":{"daily":null,"weekly":null,"monthly":null},
-						"typesafe":{"daily":null,"weekly":null,"monthly":null},
-						"zhipu":{"daily":null,"weekly":null,"monthly":null}
+						"anthropic": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"antigravity": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"cline": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"command_code": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"deepseek": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"gemini": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"grok": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"kimi": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"minimax": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"mistral": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"openai": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"opencode_go": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"qwen": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"typesafe": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"zhipu": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"mimo": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"doubao": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"hunyuan": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"ollama_cloud": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						}
 					},
 					"auth_source_default_email_platform_quotas": null,
 					"auth_source_default_github_platform_quotas": null,
@@ -922,28 +1105,27 @@ func TestAPIContracts(t *testing.T) {
 					"enable_model_fallback": false,
 					"excel_bps_image_mode": "native",
 					"excel_bps_image_base_url": "",
- "excel_bps_image_max_image_mib": 20,
- "excel_bps_image_max_images": 20,
- "excel_bps_image_max_total_mib": 32,
- "excel_bps_image_storage_mib": 1024,
- "excel_bps_image_storage_entries": 512,
- "excel_bps_image_ttl_minutes": 30,
-
+					"excel_bps_image_max_image_mib": 20,
+					"excel_bps_image_max_images": 20,
+					"excel_bps_image_max_total_mib": 32,
+					"excel_bps_image_storage_mib": 1024,
+					"excel_bps_image_storage_entries": 512,
+					"excel_bps_image_ttl_minutes": 30,
 					"excel_bps_image_body_limit_mib": 64,
 					"excel_bps_image_budget_mib": 1024,
 					"excel_bps_image_max_requests": 128,
- "request_capture_enabled": false,
- "request_capture_quota_mib": 1024,
- "request_capture_retention_days": 7,
+					"request_capture_enabled": false,
+					"request_capture_quota_mib": 1024,
+					"request_capture_retention_days": 7,
 					"excel_bps_image_relay_enabled": true,
 					"fallback_model_anthropic": "claude-3-5-sonnet-20241022",
 					"fallback_model_antigravity": "gemini-2.5-pro",
 					"fallback_model_gemini": "gemini-2.5-pro",
-						"fallback_model_openai": "gpt-4o",
-						"enable_identity_patch": true,
-						"identity_patch_prompt": "",
-						"invitation_code_enabled": false,
-						"home_content": "",
+					"fallback_model_openai": "gpt-4o",
+					"enable_identity_patch": true,
+					"identity_patch_prompt": "",
+					"invitation_code_enabled": false,
+					"home_content": "",
 					"hide_ccs_import_button": false,
 					"grok_default_text_model": "grok-4.6",
 					"grok_default_base_url_mode": "cli",
@@ -951,7 +1133,12 @@ func TestAPIContracts(t *testing.T) {
 					"purchase_subscription_enabled": false,
 					"purchase_subscription_url": "",
 					"table_default_page_size": 20,
-						"table_page_size_options": [10, 20, 50, 100],
+					"table_page_size_options": [
+						10,
+						20,
+						50,
+						100
+					],
 					"min_claude_code_version": "",
 					"max_claude_code_version": "",
 					"openai_codex_ticket_enabled": false,
@@ -1013,8 +1200,8 @@ func TestAPIContracts(t *testing.T) {
 					"openai_advanced_scheduler_effective_weight_upstream_cost": "0",
 					"openai_advanced_scheduler_effective_weight_previous_response": "5",
 					"openai_advanced_scheduler_effective_weight_session_sticky": "3",
-					"openai_codex_user_agent":           "",
-					"openai_codex_client_version":       "",
+					"openai_codex_user_agent": "",
+					"openai_codex_client_version": "",
 					"openai_codex_client_version_synced": "",
 					"openai_codex_version_auto_sync_enabled": true,
 					"claude_code_client_version": "",
@@ -1053,7 +1240,11 @@ func TestAPIContracts(t *testing.T) {
 					"payment_alipay_mobile_precreate_deep_link": false,
 					"balance_low_notify_enabled": false,
 					"account_quota_notify_enabled": false,
-					"account_scheduling_thresholds": {"anthropic":100,"grok":100,"openai":100},
+					"account_scheduling_thresholds": {
+						"anthropic": 100,
+						"grok": 100,
+						"openai": 100
+					},
 					"subscription_expiry_notify_enabled": true,
 					"balance_low_notify_threshold": 0,
 					"balance_low_notify_recharge_url": "",
@@ -1066,7 +1257,12 @@ func TestAPIContracts(t *testing.T) {
 					"channel_monitor_default_interval_seconds": 60,
 					"available_channels_enabled": false,
 					"pelican_showcase_enabled": false,
-					"pelican_showcase_config": {"group_ids": [], "max_items": 20, "auto_cleanup": true, "retention_days": 7},
+					"pelican_showcase_config": {
+						"group_ids": [],
+						"max_items": 20,
+						"auto_cleanup": true,
+						"retention_days": 7
+					},
 					"subscription_enabled": true,
 					"shared_pool_enabled": true,
 					"model_plaza_enabled": false,
@@ -1094,11 +1290,17 @@ func TestAPIContracts(t *testing.T) {
 					"prism_browser_api_key_configured": false,
 					"prism_browser_base_url": "http://127.0.0.1:8319/v1",
 					"prism_browser_enabled": false,
-					"upstream_error_retry": {"enabled": false, "errors": "", "max_retries": 3, "delay_ms": 1000},
+					"upstream_error_retry": {
+						"enabled": false,
+						"errors": "",
+						"max_retries": 3,
+						"delay_ms": 1000
+					},
 					"usage_show_cache_rate": true,
 					"usage_show_cache_rate_to_users": false,
 					"affiliate_enabled": false,
 					"wechat_connect_enabled": false,
+					"agent_reseller_enabled": false,
 					"wechat_connect_app_id": "",
 					"wechat_connect_app_secret_configured": false,
 					"wechat_connect_mode": "open",
@@ -1115,7 +1317,11 @@ func TestAPIContracts(t *testing.T) {
 					"wechat_connect_frontend_redirect_url": "/auth/wechat/callback",
 					"wechat_connect_scopes": "snsapi_login",
 					"allow_user_view_error_requests": false,
-					"usage_show_long_context_badge": true
+					"usage_show_long_context_badge": true,
+					"qq_connect_enabled": false,
+					"qq_connect_app_id": "",
+					"qq_connect_app_key_configured": false,
+					"qq_connect_redirect_url": ""
 				}
 			}`,
 		},
@@ -1167,34 +1373,50 @@ func TestAPIContracts(t *testing.T) {
 					"promo_code_enabled": true,
 					"password_reset_enabled": false,
 					"frontend_url": "",
-						"invitation_code_enabled": false,
-						"totp_enabled": false,
-						"totp_encryption_key_configured": false,
-						"passkey_enabled": false,
-						"passkey_configured": false,
-						"passkey_rp_id": "",
-						"passkey_rp_origins": [],
-						"session_binding_enabled": false,
-						"step_up_enabled": false,
-						"audit_log_retention_days": 180,
-						"login_agreement_enabled": false,
-						"login_agreement_mode": "modal",
-						"login_agreement_updated_at": "2026-03-31",
-						"login_agreement_documents": [
-							{"id": "terms", "title": "服务条款", "content_md": ""},
-							{"id": "usage-policy", "title": "使用政策", "content_md": ""},
-							{"id": "supported-regions", "title": "支持的国家和地区", "content_md": ""},
-							{"id": "service-specific-terms", "title": "服务特定条款", "content_md": ""}
-						],
-						"smtp_host": "",
-						"smtp_port": 587,
-						"smtp_username": "",
+					"invitation_code_enabled": false,
+					"totp_enabled": false,
+					"totp_encryption_key_configured": false,
+					"passkey_enabled": false,
+					"passkey_configured": false,
+					"passkey_rp_id": "",
+					"passkey_rp_origins": [],
+					"session_binding_enabled": false,
+					"step_up_enabled": false,
+					"audit_log_retention_days": 180,
+					"login_agreement_enabled": false,
+					"login_agreement_mode": "modal",
+					"login_agreement_updated_at": "2026-03-31",
+					"login_agreement_documents": [
+						{
+							"id": "terms",
+							"title": "服务条款",
+							"content_md": ""
+						},
+						{
+							"id": "usage-policy",
+							"title": "使用政策",
+							"content_md": ""
+						},
+						{
+							"id": "supported-regions",
+							"title": "支持的国家和地区",
+							"content_md": ""
+						},
+						{
+							"id": "service-specific-terms",
+							"title": "服务特定条款",
+							"content_md": ""
+						}
+					],
+					"smtp_host": "",
+					"smtp_port": 587,
+					"smtp_username": "",
 					"smtp_password_configured": false,
 					"smtp_from_email": "",
 					"smtp_from_name": "",
 					"smtp_use_tls": false,
-						"email_provider": "smtp",
-						"resend_api_key_configured": false,
+					"email_provider": "smtp",
+					"resend_api_key_configured": false,
 					"turnstile_enabled": false,
 					"turnstile_site_key": "",
 					"turnstile_secret_key_configured": false,
@@ -1267,9 +1489,16 @@ func TestAPIContracts(t *testing.T) {
 					"site_subtitle": "Subscription to API Conversion Platform",
 					"api_base_url": "",
 					"api_key_acl_trust_forwarded_ip": false,
+					"api_key_multi_group_enabled": false,
 					"forwarded_client_ip_headers": [],
 					"contact_info": "",
-					"credit_display": {"scope": "users", "mode": "usd", "name": "美元", "symbol": "$", "position": "prefix"},
+					"credit_display": {
+						"scope": "users",
+						"mode": "usd",
+						"name": "美元",
+						"symbol": "$",
+						"position": "prefix"
+					},
 					"doc_url": "",
 					"home_content": "",
 					"hide_ccs_import_button": false,
@@ -1279,23 +1508,107 @@ func TestAPIContracts(t *testing.T) {
 					"purchase_subscription_enabled": false,
 					"purchase_subscription_url": "",
 					"table_default_page_size": 20,
-					"table_page_size_options": [10, 20, 50],
+					"table_page_size_options": [
+						10,
+						20,
+						50
+					],
 					"default_platform_quotas": {
-						"anthropic":{"daily":null,"weekly":null,"monthly":null},
-						"antigravity":{"daily":null,"weekly":null,"monthly":null},
-						"cline":{"daily":null,"weekly":null,"monthly":null},
-						"command_code":{"daily":null,"weekly":null,"monthly":null},
-						"deepseek":{"daily":null,"weekly":null,"monthly":null},
-						"gemini":{"daily":null,"weekly":null,"monthly":null},
-						"grok":{"daily":null,"weekly":null,"monthly":null},
-						"kimi":{"daily":null,"weekly":null,"monthly":null},
-						"minimax":{"daily":null,"weekly":null,"monthly":null},
-						"mistral":{"daily":null,"weekly":null,"monthly":null},
-						"openai":{"daily":null,"weekly":null,"monthly":null},
-						"opencode_go":{"daily":null,"weekly":null,"monthly":null},
-						"qwen":{"daily":null,"weekly":null,"monthly":null},
-						"typesafe":{"daily":null,"weekly":null,"monthly":null},
-						"zhipu":{"daily":null,"weekly":null,"monthly":null}
+						"anthropic": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"antigravity": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"cline": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"command_code": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"deepseek": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"gemini": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"grok": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"kimi": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"minimax": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"mistral": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"openai": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"opencode_go": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"qwen": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"typesafe": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"zhipu": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"mimo": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"doubao": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"hunyuan": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						},
+						"ollama_cloud": {
+							"daily": null,
+							"weekly": null,
+							"monthly": null
+						}
 					},
 					"auth_source_default_email_platform_quotas": null,
 					"auth_source_default_github_platform_quotas": null,
@@ -1318,19 +1631,18 @@ func TestAPIContracts(t *testing.T) {
 					"enable_model_fallback": false,
 					"excel_bps_image_mode": "native",
 					"excel_bps_image_base_url": "",
- "excel_bps_image_max_image_mib": 20,
- "excel_bps_image_max_images": 20,
- "excel_bps_image_max_total_mib": 32,
- "excel_bps_image_storage_mib": 1024,
- "excel_bps_image_storage_entries": 512,
- "excel_bps_image_ttl_minutes": 30,
-
+					"excel_bps_image_max_image_mib": 20,
+					"excel_bps_image_max_images": 20,
+					"excel_bps_image_max_total_mib": 32,
+					"excel_bps_image_storage_mib": 1024,
+					"excel_bps_image_storage_entries": 512,
+					"excel_bps_image_ttl_minutes": 30,
 					"excel_bps_image_body_limit_mib": 64,
 					"excel_bps_image_budget_mib": 1024,
 					"excel_bps_image_max_requests": 128,
- "request_capture_enabled": false,
- "request_capture_quota_mib": 1024,
- "request_capture_retention_days": 7,
+					"request_capture_enabled": false,
+					"request_capture_quota_mib": 1024,
+					"request_capture_retention_days": 7,
 					"excel_bps_image_relay_enabled": true,
 					"fallback_model_anthropic": "claude-3-5-sonnet-20241022",
 					"fallback_model_openai": "gpt-4o",
@@ -1403,8 +1715,8 @@ func TestAPIContracts(t *testing.T) {
 					"openai_advanced_scheduler_effective_weight_upstream_cost": "0",
 					"openai_advanced_scheduler_effective_weight_previous_response": "5",
 					"openai_advanced_scheduler_effective_weight_session_sticky": "3",
-					"openai_codex_user_agent":           "",
-					"openai_codex_client_version":       "",
+					"openai_codex_user_agent": "",
+					"openai_codex_client_version": "",
 					"openai_codex_client_version_synced": "",
 					"openai_codex_version_auto_sync_enabled": true,
 					"claude_code_client_version": "",
@@ -1441,7 +1753,11 @@ func TestAPIContracts(t *testing.T) {
 					"payment_alipay_mobile_precreate_deep_link": false,
 					"balance_low_notify_enabled": false,
 					"account_quota_notify_enabled": false,
-					"account_scheduling_thresholds": {"anthropic":100,"grok":100,"openai":100},
+					"account_scheduling_thresholds": {
+						"anthropic": 100,
+						"grok": 100,
+						"openai": 100
+					},
 					"subscription_expiry_notify_enabled": true,
 					"balance_low_notify_threshold": 0,
 					"balance_low_notify_recharge_url": "",
@@ -1454,7 +1770,12 @@ func TestAPIContracts(t *testing.T) {
 					"channel_monitor_default_interval_seconds": 60,
 					"available_channels_enabled": false,
 					"pelican_showcase_enabled": false,
-					"pelican_showcase_config": {"group_ids": [], "max_items": 20, "auto_cleanup": true, "retention_days": 7},
+					"pelican_showcase_config": {
+						"group_ids": [],
+						"max_items": 20,
+						"auto_cleanup": true,
+						"retention_days": 7
+					},
 					"subscription_enabled": true,
 					"shared_pool_enabled": true,
 					"model_plaza_enabled": false,
@@ -1482,11 +1803,17 @@ func TestAPIContracts(t *testing.T) {
 					"prism_browser_api_key_configured": false,
 					"prism_browser_base_url": "http://127.0.0.1:8319/v1",
 					"prism_browser_enabled": false,
-					"upstream_error_retry": {"enabled": false, "errors": "", "max_retries": 3, "delay_ms": 1000},
+					"upstream_error_retry": {
+						"enabled": false,
+						"errors": "",
+						"max_retries": 3,
+						"delay_ms": 1000
+					},
 					"usage_show_cache_rate": true,
 					"usage_show_cache_rate_to_users": false,
 					"affiliate_enabled": false,
 					"wechat_connect_enabled": true,
+					"agent_reseller_enabled": false,
 					"wechat_connect_app_id": "wx-open-config",
 					"wechat_connect_app_secret_configured": true,
 					"wechat_connect_mode": "open",
@@ -1539,7 +1866,11 @@ func TestAPIContracts(t *testing.T) {
 					"auth_source_default_dingtalk_grant_on_first_bind": false,
 					"force_email_on_third_party_signup": false,
 					"allow_user_view_error_requests": false,
-					"usage_show_long_context_badge": true
+					"usage_show_long_context_badge": true,
+					"qq_connect_enabled": false,
+					"qq_connect_app_id": "",
+					"qq_connect_app_key_configured": false,
+					"qq_connect_redirect_url": ""
 				}
 			}`,
 		},

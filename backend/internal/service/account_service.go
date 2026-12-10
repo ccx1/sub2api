@@ -226,6 +226,16 @@ type UpdateAccountRequest struct {
 type AccountService struct {
 	accountRepo AccountRepository
 	groupRepo   GroupRepository
+	pricing     accountModelPricingLookup
+}
+
+// NewAccountServiceWithPricing enables validation of billable Ollama account changes.
+func NewAccountServiceWithPricing(accountRepo AccountRepository, groupRepo GroupRepository, pricing *BillingService) *AccountService {
+	s := NewAccountService(accountRepo, groupRepo)
+	if pricing != nil {
+		s.pricing = pricing
+	}
+	return s
 }
 
 type groupExistenceBatchChecker interface {
@@ -242,7 +252,7 @@ func NewAccountService(accountRepo AccountRepository, groupRepo GroupRepository)
 
 // Create 创建账号
 func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (*Account, error) {
-	if (req.Platform == PlatformTypeSafe || req.Platform == PlatformMistral || req.Platform == PlatformQwen) && req.Type != AccountTypeAPIKey {
+	if (req.Platform == PlatformOllamaCloud || req.Platform == PlatformTypeSafe || req.Platform == PlatformMistral || req.Platform == PlatformQwen || req.Platform == PlatformMiMo || req.Platform == PlatformDoubao || req.Platform == PlatformHunyuan) && req.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("%s accounts only support apikey credentials", req.Platform)
 	}
 	if req.Platform == PlatformQwen {
@@ -278,6 +288,9 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 	}
 
 	if err := validateOpenAIRPMExtra(account, account.Extra); err != nil {
+		return nil, err
+	}
+	if err := validateOllamaCloudAccountModelPricingGate(s.pricing, account); err != nil {
 		return nil, err
 	}
 	if err := s.accountRepo.Create(ctx, account); err != nil {
@@ -353,6 +366,8 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	}
 
 	// 更新字段
+	previousModels := ollamaCloudOutboundModelNames(account)
+	previousSchedulable := ollamaCloudSchedulableBySave(account)
 	if req.Name != nil {
 		account.Name = *req.Name
 	}
@@ -416,6 +431,11 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	}
 	if account.Platform == PlatformQwen {
 		if err := validateQwenCacheCredentials(account.Credentials); err != nil {
+			return nil, err
+		}
+	}
+	if ollamaCloudPricingGateRevalidationNeeded(account.Platform, previousModels, previousSchedulable, account) {
+		if err := validateOllamaCloudAccountModelPricingGate(s.pricing, account); err != nil {
 			return nil, err
 		}
 	}
@@ -510,8 +530,14 @@ func (s *AccountService) UpdateStatus(ctx context.Context, id int64, status stri
 		return fmt.Errorf("get account: %w", err)
 	}
 
+	wasSchedulable := ollamaCloudSchedulableBySave(account)
 	account.Status = status
 	account.ErrorMessage = errorMessage
+	if !wasSchedulable && ollamaCloudSchedulableBySave(account) {
+		if err := validateOllamaCloudAccountModelPricingGate(s.pricing, account); err != nil {
+			return err
+		}
+	}
 
 	if err := s.accountRepo.Update(ctx, account); err != nil {
 		return fmt.Errorf("update account: %w", err)

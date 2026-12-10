@@ -1,5 +1,5 @@
 <template>
-  <fieldset v-if="allowImage || allowReasoning" :disabled="disabled" class="min-w-0 space-y-3">
+  <fieldset v-if="allowImage || allowReasoning || sessionAllowed" :disabled="disabled" class="min-w-0 space-y-3">
     <legend class="input-label">{{ t('admin.accounts.modelCapabilities.title') }}</legend>
     <div v-if="allowImage" class="space-y-2">
       <label class="flex items-center gap-2 text-sm">
@@ -19,6 +19,15 @@
       </select>
       <span class="input-hint">{{ t(reasoningDisabled ? 'admin.accounts.modelCapabilities.reasoningVMHint' : 'admin.accounts.modelCapabilities.reasoningHint') }}</span>
     </label>
+    <label v-if="sessionAllowed" class="block">
+      <span class="input-label">{{ t('admin.accounts.modelCapabilities.chatSessionID') }}</span>
+      <select v-model="sessionMode" class="input" data-testid="model-chat-session-id" :disabled="disabled || reasoningDisabled">
+        <option value="preserve">{{ t('admin.accounts.gatewayOptions.preserve') }}</option>
+        <option value="enabled">{{ t('common.enabled') }}</option>
+        <option value="disabled">{{ t('common.disabled') }}</option>
+      </select>
+      <span class="input-hint">{{ t('admin.accounts.modelCapabilities.chatSessionIDHint') }}</span>
+    </label>
   </fieldset>
 </template>
 
@@ -31,11 +40,24 @@ const props = withDefaults(defineProps<{
   modelValue: AccountModelCapabilitiesPatch
   allowImage?: boolean
   allowReasoning?: boolean
+  allowSession?: boolean
   disabled?: boolean
   reasoningDisabled?: boolean
-}>(), { allowImage: true, allowReasoning: true, disabled: false, reasoningDisabled: false })
+}>(), { allowImage: true, allowReasoning: true, allowSession: undefined, disabled: false, reasoningDisabled: false })
 const emit = defineEmits<{ 'update:modelValue': [value: AccountModelCapabilitiesPatch] }>()
 const { t } = useI18n()
+const sessionAllowed = computed(() => props.allowSession ?? props.allowReasoning)
+const sessionMode = computed({
+  get: () => props.modelValue.openai_chat_session_id === undefined ? 'preserve'
+    : props.modelValue.openai_chat_session_id ? 'enabled' : 'disabled',
+  set: mode => {
+    if (props.disabled || props.reasoningDisabled) return
+    const next = { ...props.modelValue }
+    if (mode === 'preserve') delete next.openai_chat_session_id
+    else next.openai_chat_session_id = mode === 'enabled'
+    emit('update:modelValue', next)
+  }
+})
 const imageText = ref('')
 watch(() => props.modelValue.image_input_models, models => {
   if (JSON.stringify(normalizeImageInputModels(imageText.value)) !== JSON.stringify(models ?? [])) {

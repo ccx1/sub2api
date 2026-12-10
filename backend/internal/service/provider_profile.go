@@ -33,6 +33,7 @@ type ProviderProfile struct {
 	Platform string
 	// DefaultMode 在 credentials.account_mode 缺失或不在 Modes 中时使用。
 	DefaultMode string
+	DefaultAPIProtocol string
 	Modes       map[string]ProviderEndpoints
 	// Routing 为空时按 ProviderRoutingByInbound 处理。
 	Routing ProviderRouting
@@ -88,6 +89,32 @@ func (p *ProviderProfile) SupportsProtocol(mode, protocol string) bool {
 // 上游协议分流方式、Responses 路径约定与 IsMultiProtocolAPIKeyProvider 归属。
 // 默认端点需与前端 credentialsBuilder.ts 的预设保持一致。
 var providerProfiles = map[string]*ProviderProfile{
+	PlatformOllamaCloud: {
+		Platform: PlatformOllamaCloud, DefaultMode: AccountModeOllamaLegacy,
+		DefaultAPIProtocol: APIProtocolAdaptive, Routing: ProviderRoutingByInbound,
+		Modes: map[string]ProviderEndpoints{
+			AccountModeOllamaLegacy: {BaseURLs: map[string]string{APIProtocolChatCompletions: "https://ollama.com/v1", APIProtocolResponses: "https://ollama.com/v1", APIProtocolAnthropic: "https://ollama.com"}},
+			AccountModeOllamaCredits: {BaseURLs: map[string]string{APIProtocolChatCompletions: "https://ollama.com/v1", APIProtocolResponses: "https://ollama.com/v1", APIProtocolAnthropic: "https://ollama.com"}},
+		},
+	},
+	PlatformMiMo: {
+		Platform: PlatformMiMo, DefaultMode: AccountModePayG,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {BaseURLs: map[string]string{APIProtocolChatCompletions: "https://api.xiaomimimo.com/v1"}},
+		},
+	},
+	PlatformDoubao: {
+		Platform: PlatformDoubao, DefaultMode: AccountModePayG,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {BaseURLs: map[string]string{APIProtocolChatCompletions: "https://ark.cn-beijing.volces.com/api/v3"}},
+		},
+	},
+	PlatformHunyuan: {
+		Platform: PlatformHunyuan, DefaultMode: AccountModePayG,
+		Modes: map[string]ProviderEndpoints{
+			AccountModePayG: {BaseURLs: map[string]string{APIProtocolChatCompletions: "https://api.hunyuan.cloud.tencent.com/v1"}},
+		},
+	},
 	PlatformQwen: {
 		Platform:         PlatformQwen,
 		DefaultMode:      AccountModePayG,

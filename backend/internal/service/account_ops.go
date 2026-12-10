@@ -217,6 +217,9 @@ func (s *AccountOpsService) start(deliverNotifications bool) {
 					s.failures.Add(1)
 				}
 			case <-ticker.C:
+				if deliverNotifications {
+					s.runOAuthPoolPolicy(ctx)
+				}
 				if s.refreshConfig(ctx) && deliverNotifications {
 					s.scanBalances(ctx)
 					s.deliver(ctx)

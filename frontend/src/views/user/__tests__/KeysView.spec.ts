@@ -335,6 +335,137 @@ describe('user KeysView column settings', () => {
     isCurrentStep.mockReturnValue(false)
   })
 
+  describe('primary and additional group editing', () => {
+    const groups = [
+      { id: 1, name: 'Primary', platform: 'openai', rate_multiplier: 1 },
+      { id: 2, name: 'Claude', platform: 'anthropic', rate_multiplier: 0.3 },
+      { id: 3, name: 'DeepSeek', platform: 'deepseek', rate_multiplier: 0.2 },
+    ] as Group[]
+    const multiKey = () => ({ ...createApiKey(), group_id: 1, group_ids: [1, 2], group: groups[0] })
+    const openEdit = async () => {
+      const wrapper = await mountView()
+      await wrapper.get('[data-test="key-group"] button').trigger('click')
+      await flushPromises()
+      return wrapper
+    }
+
+    beforeEach(() => {
+      setKeys(multiKey())
+      getAvailableGroups.mockResolvedValue(groups)
+      getPublicSettings.mockResolvedValue({ api_key_multi_group_enabled: true })
+      updateKey.mockResolvedValue(multiKey())
+    })
+
+    it('opens the complete editor for multiple bindings and does not rewrite an untouched collection', async () => {
+      const wrapper = await openEdit()
+      expect(wrapper.find('[data-testid="key-additional-groups"]').exists()).toBe(true)
+      expect(wrapper.get<HTMLInputElement>('input[value="2"]').element.checked).toBe(true)
+      await wrapper.get('[data-tour="key-form-name"]').setValue('rename only')
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(updateKey).toHaveBeenCalledWith(1, expect.objectContaining({ name: 'rename only', group_id: 1 }))
+      expect(updateKey.mock.calls[0][1]).not.toHaveProperty('group_ids')
+    })
+
+    it('submits a primary-first unique collection after changing an additional selection', async () => {
+      const wrapper = await openEdit()
+      await wrapper.get<HTMLInputElement>('input[value="3"]').setValue(true)
+      await wrapper.getComponent('[data-tour="key-form-group"]').vm.$emit('update:modelValue', 2)
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(updateKey).toHaveBeenCalledWith(1, expect.objectContaining({ group_id: 2, group_ids: [2, 3] }))
+    })
+
+    it('clears additional groups only through an explicit collection edit', async () => {
+      const wrapper = await openEdit()
+      await wrapper.get('[data-testid="clear-additional-groups"]').trigger('click')
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(updateKey).toHaveBeenCalledWith(1, expect.objectContaining({ group_id: 1, group_ids: [1] }))
+    })
+
+    it.each([{}, { api_key_multi_group_enabled: false }])('preserves saved bindings when site settings are %j', async settings => {
+      getPublicSettings.mockResolvedValue(settings)
+      const wrapper = await openEdit()
+      expect(wrapper.find('[data-testid="key-additional-groups"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="key-single-group-hint"]').exists()).toBe(true)
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(updateKey.mock.calls[0][1]).not.toHaveProperty('group_ids')
+    })
+
+    it('keeps additional bindings out of the payload when public settings fail', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      getPublicSettings.mockRejectedValue(new Error('unavailable'))
+      const wrapper = await openEdit()
+      expect(wrapper.find('[data-testid="key-additional-groups"]').exists()).toBe(false)
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(updateKey.mock.calls[0][1]).not.toHaveProperty('group_ids')
+    })
+
+    it('creates with the selected primary and keeps hidden additional selections across provider changes', async () => {
+      const wrapper = await mountView()
+      await wrapper.get('[data-tour="keys-create-btn"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-tour="key-form-name"]').setValue('multi key')
+      await wrapper.getComponent('[data-tour="key-form-group"]').vm.$emit('update:modelValue', 1)
+      await wrapper.get<HTMLInputElement>('[data-testid="key-additional-groups"] input[value="2"]').setValue(true)
+      await wrapper.get('input[name="key-provider"][value="domestic"]').setValue()
+      await wrapper.getComponent('[data-tour="key-form-group"]').vm.$emit('update:modelValue', 3)
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(vi.mocked(keysAPI.create).mock.calls[0][9]).toEqual([3, 2])
+    })
+  })
+
+  it.each([
+    { platform: 'openai', choice: 'codexHttp', app: 'codex', webSocket: false },
+    { platform: 'openai', choice: 'codexWebSocket', app: 'codex', webSocket: true },
+    { platform: 'antigravity', choice: 'geminiCli', app: 'gemini', webSocket: undefined },
+  ])('imports a $platform key to CC Switch after choosing $choice', async ({ platform, choice, app, webSocket }) => {
+    listKeys.mockResolvedValueOnce({
+      items: [{ ...createApiKey(), group_id: 1, group: { id: 1, name: 'Test group', platform } }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = await mountView()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+
+    try {
+      const importButton = getButtonByText(wrapper, 'keys.importToCcSwitch')
+      await importButton.trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+      await wrapper.get('[data-test="close-dialog"]').trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(open).not.toHaveBeenCalled()
+
+      await importButton.trigger('click')
+      await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
+      const params = new URL(open.mock.calls[0][0] as string).searchParams
+      expect(params.get('app')).toBe(app)
+
+      if (webSocket === undefined) {
+        expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
+        expect(params.has('config')).toBe(false)
+      } else {
+        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
+        const [, provider] = config.split('[model_providers.sub2api]\n')
+        expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
+        expect(provider).toContain(`base_url = "${window.location.origin}"`)
+        expect(provider).toContain('experimental_bearer_token = "sk-test-key"')
+      }
+    } finally {
+      open.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
   it.each([
     { initialStatus: 'quota_exhausted', status: 'active', formStatus: 'active' },
     { initialStatus: 'inactive', status: 'inactive', formStatus: 'inactive' },
@@ -940,6 +1071,21 @@ describe('user KeysView column settings', () => {
       expect(wrapper.get('[data-test="usage"]').text()).toContain('—')
       expect(wrapper.get('[data-test="usage"]').text()).not.toContain('$0.0000')
       expect(showError).toHaveBeenCalledWith('keys.failedToLoadUsage')
+      const usage = () => wrapper.get('[data-test="usage"]').text()
+      expect(usage()).not.toContain('$')
+      expect(usage()).toContain('—')
+
+      getDashboardApiKeysUsage.mockResolvedValueOnce({
+        stats: { 1: { api_key_id: 1, today_actual_cost: 0, total_actual_cost: 12 } },
+      })
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(usage()).toContain('$0.0000')
+      expect(usage()).toContain('$12.0000')
+
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(usage()).not.toContain('$')
       consoleError.mockRestore()
     })
   })

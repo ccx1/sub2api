@@ -255,20 +255,22 @@ type UpstreamBillingProbeService struct {
 	accountRepo        AccountRepository
 	accountTestService *AccountTestService
 	settingService     *SettingService
+	cnBalance          *CNProviderBalanceService
 
-	parentCtx    context.Context
-	parentCancel context.CancelFunc
-	wg           sync.WaitGroup
-	mu           sync.Mutex
-	started      bool
-	stopped      bool
-	cycleMu      sync.Mutex
-	probeGroup   singleflight.Group
-	probeSlots   chan struct{}
-	now          func() time.Time
-	lockCache    LeaderLockCache
-	db           *sql.DB
-	instanceID   string
+	parentCtx       context.Context
+	parentCancel    context.CancelFunc
+	wg              sync.WaitGroup
+	mu              sync.Mutex
+	started         bool
+	stopped         bool
+	cycleMu         sync.Mutex
+	probeGroup      singleflight.Group
+	probeSlots      chan struct{}
+	now             func() time.Time
+	lockCache       LeaderLockCache
+	db              *sql.DB
+	instanceID      string
+	costGuardCursor int64
 }
 
 type upstreamBillingProbeSnapshotWriter interface {
@@ -315,10 +317,12 @@ func ProvideUpstreamBillingProbeService(
 	cfg *config.Config,
 	newAPIRepo NewAPIAuthorizationRepository,
 	encryptor SecretEncryptor,
+	cnBalance *CNProviderBalanceService,
 ) *UpstreamBillingProbeService {
 	svc := NewUpstreamBillingProbeService(accountRepo, accountTestService, settingService)
 	svc.SetLeaderLock(lockCache, db)
 	svc.SetNewAPIAuthorization(newAPIRepo, encryptor, cfg != nil && cfg.Totp.EncryptionKeyConfigured)
+	svc.SetCNBalanceService(cnBalance)
 	startBackgroundService(cfg, svc)
 	return svc
 }
@@ -382,9 +386,6 @@ func (s *UpstreamBillingProbeService) RunDue(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !settings.Enabled {
-		return nil
-	}
 	runRelease, acquired, lockErr := s.tryAcquireLeaderLock(ctx, upstreamBillingProbeLeaderLockKey)
 	if lockErr != nil {
 		return fmt.Errorf("acquire upstream billing probe leader lock: %w", lockErr)
@@ -403,6 +404,12 @@ func (s *UpstreamBillingProbeService) RunDue(ctx context.Context) error {
 		return nil
 	}
 	defer releaseUpstreamBillingProbeLeaderLock(cadenceRelease, lockNow.Truncate(upstreamBillingProbeCycleInterval).Add(upstreamBillingProbeCycleInterval))
+	if err := s.runCostGuard(ctx); err != nil {
+		logger.LegacyPrintf("service.upstream_billing_probe", "evaluate_cost_guards_failed: err=%v", err)
+	}
+	if !settings.Enabled {
+		return nil
+	}
 
 	now := s.currentTime()
 	accounts, err := s.listDueAccounts(ctx, now)
@@ -412,7 +419,7 @@ func (s *UpstreamBillingProbeService) RunDue(ctx context.Context) error {
 	due := make([]Account, 0, len(accounts))
 	for i := range accounts {
 		account := accounts[i]
-		if !isUpstreamBillingProbeAccount(&account) || !account.IsActive() || !upstreamBillingProbeEnabled(&account) {
+		if !isUpstreamBillingProbeAccount(&account) || !upstreamBillingProbeCollectible(&account) || !upstreamBillingProbeEnabled(&account) {
 			continue
 		}
 		snapshot := decodeUpstreamBillingProbeSnapshot(account.Extra)
@@ -518,7 +525,7 @@ func (s *UpstreamBillingProbeService) probeAccountWithMode(ctx context.Context, 
 			return nil, ErrUpstreamBillingProbeAccountInvalid
 		}
 		if requireEnabled {
-			if !account.IsActive() || !upstreamBillingProbeEnabled(account) {
+			if !upstreamBillingProbeCollectible(account) || !upstreamBillingProbeEnabled(account) {
 				return nil, nil
 			}
 			if snapshot := decodeUpstreamBillingProbeSnapshot(account.Extra); snapshot != nil &&
@@ -1022,6 +1029,11 @@ func (s *UpstreamBillingProbeService) updateSnapshot(
 }
 
 func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
+	groups := gjson.GetBytes(body, "groups")
+	if gjson.GetBytes(body, "billing_mode").String() == "multi_group" ||
+		(groups.Exists() && groups.Type != gjson.Null && (!groups.IsArray() || len(groups.Array()) > 0)) {
+		return nil, fmt.Errorf("ambiguous multi-group billing scope")
+	}
 	var response upstreamBillingProbeResponse
 	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, err
@@ -1098,6 +1110,7 @@ func parseUpstreamBillingProbeResponse(body []byte) (map[string]any, error) {
 	if !equalBillingMultiplier(*response.EffectiveRateMultiplier, *response.ResolvedRateMultiplier*appliedPeak) {
 		return nil, fmt.Errorf("inconsistent effective billing multiplier")
 	}
+	data["cost_guard_scope_verified"] = true
 	return data, nil
 }
 
@@ -1269,6 +1282,7 @@ var upstreamBillingProbeOfficialAPIDomains = []string{
 	"openai.com",
 	"ollama.com",
 	"moonshot.cn",
+	"moonshot.ai",
 	"kimi.com",
 	"bigmodel.cn",
 	"deepseek.com",

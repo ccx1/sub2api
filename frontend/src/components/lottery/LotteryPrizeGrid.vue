@@ -25,10 +25,11 @@ import type { PublicPrize } from '@/features/lottery/types'
 import { fragmentPrizeText } from '@/features/lottery/fragmentText'
 defineProps<{ prizes: PublicPrize[] }>()
 const { t } = useI18n()
-const marks = computed(() => ({ balance: creditSymbol(), subscription: '◈', fragment: '✦', custom: '◇', none: '✧' }))
+const marks = computed(() => ({ balance: creditSymbol(), subscription: '◈', coupon: '▤', fragment: '✦', custom: '◇', none: '✧' }))
 function description(prize: PublicPrize) {
   if (prize.type === 'balance') return t('lottery.user.balancePrize', { amount: prize.amount })
   if (prize.type === 'subscription') return t('lottery.user.subscriptionPrize', { group: prize.group_name, days: prize.days })
+  if (prize.type === 'coupon') return t('lottery.user.couponPrize', { name: prize.coupon_name || prize.name })
   if (prize.type === 'fragment') return fragmentPrizeText(prize, t)
   return prize.type === 'custom' ? prize.description : t('lottery.status.none')
 }

@@ -137,6 +137,15 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		return result
 	}
 
+	proxy := resolveAccountProxyURL(account)
+	boundProxy, requiredProxy, err := requiredOAuthMaintenanceProxy(ctx, account, s.proxyRepo)
+	if err != nil || (requiredProxy && strings.TrimSpace(boundProxy) == "") {
+		result.fail(OpenAICodexStateFailureAccountError, "账号绑定代理不可用，无法发起探针", "")
+		return result
+	}
+	if requiredProxy {
+		proxy = boundProxy
+	}
 	token, authMode, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，无法取得访问令牌", SanitizeUpstreamErrorMessage(truncateString(err.Error(), openAICodexStateProbeMaxDetailByte)))
@@ -150,8 +159,6 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，访问令牌为空", "")
 		return result
 	}
-	proxy := resolveAccountProxyURL(account)
-
 	runOpenAICodexStateProbe(ctx, result, "", func(state, cookie string) (openAICodexStateShot, error) {
 		return s.fireOpenAICodexStateShot(ctx, account, token, upstreamModel, proxy, state, cookie)
 	})
@@ -335,6 +342,9 @@ func (s *OpenAIGatewayService) fireOpenAICodexStateShot(ctx context.Context, acc
 	}
 	s.applyOpenAICodexTicketHarvestIdentity(headers, account, model)
 	return fireOpenAICodexStateShotRequest(ctx, headers, model, turnState, cookie, func(req *http.Request) (*http.Response, error) {
+		if err := applyOpenAIOAuthRequestAddress(s.settingService, account, req); err != nil {
+			return nil, err
+		}
 		return s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
 	})
 }

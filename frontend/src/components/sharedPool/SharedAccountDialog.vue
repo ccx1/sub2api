@@ -81,9 +81,15 @@
         </div>
         <label v-if="form.platform === 'openai'" class="block"><span class="input-label">{{ t('admin.accounts.requestTimezone') }}</span><input v-model="openaiRequestTimezone" class="input" placeholder="Asia/Shanghai" data-testid="shared-request-timezone" /><span class="input-hint">{{ t('admin.accounts.requestTimezoneHint') }}</span></label>
         <OpenAIImageSizeTiersField v-if="form.platform === 'openai'" v-model="imageSizeTiers" :disabled="saving" test-id-prefix="shared-image-size-tier" />
-        <ModelCapabilitiesFields v-if="form.platform === 'openai'" v-model="modelCapabilities" :allow-reasoning="false" :disabled="saving" />
+        <label v-if="form.platform === 'openai' && form.type === 'oauth'" class="flex items-center gap-2 text-sm">
+          <input v-model="codexCompression" type="checkbox" data-testid="shared-codex-compression" />
+          {{ t('admin.accounts.openai.codexRequestCompression') }}
+        </label>
+        <ModelCapabilitiesFields v-if="form.platform === 'openai'" v-model="modelCapabilities" :allow-reasoning="false" :allow-session="form.type === 'apikey'" :disabled="saving" />
+        <AccountSchedulingThresholdFields v-if="schedulingThresholdEligible" v-model="schedulingThreshold" :allow-preserve="!account" :disabled="saving" />
         <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="saving" @update:model-value="openAIRPMTouched = true" />
         <AccountGatewayOptionsFields v-if="form.type === 'apikey' && (form.platform === 'openai' || form.platform === 'anthropic')" v-model="gatewayOptions" :allow-cache="false" :disabled="saving" />
+        <CostGuardSettingsFields v-if="execution.mode !== 'vm2api'" v-model="costGuard" :disabled="saving || (!!account && !account.upstream_cost_guard_revision)" @update:model-value="costGuardTouched = true" />
         <SharedCredentialsForm v-if="!account" :platform="form.platform" :type="form.type" :proxy-url="form.proxy_url" :editing="false" :disabled="saving" @change="credentials = $event" @valid="credentialsValid = $event" @busy="authorizing = $event" />
         <p v-if="error" role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       </fieldset>
@@ -118,6 +124,11 @@ import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vu
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import ModelCapabilitiesFields from '@/components/account/ModelCapabilitiesFields.vue'
+import CostGuardSettingsFields from '@/components/account/CostGuardSettingsFields.vue'
+import { costGuardConfigValid } from '@/utils/upstreamCostGuard'
+import type { CostGuardConfig } from '@/api/admin/costGuard'
+import AccountSchedulingThresholdFields from '@/components/account/AccountSchedulingThresholdFields.vue'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/constants/schedulingThreshold'
 import { readModelCapabilities, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
 import { validOpenAIRPM } from '@/utils/openaiRPM'
@@ -150,7 +161,26 @@ const platformColors: Record<SharedPlatform, string> = {
   gemini: 'text-blue-600 dark:text-blue-400', antigravity: 'text-purple-600 dark:text-purple-400'
 }
 const importDefaults = resolveSharedAccountImportDefaults(props.account ? undefined : props.config.import_defaults)
-const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: props.account?.image_input_models ?? importDefaults.image_input_models }))
+const costGuard = ref<CostGuardConfig | undefined>(props.account?.upstream_cost_guard ?? importDefaults.upstream_cost_guard)
+const initialCostGuardRevision = props.account?.upstream_cost_guard_revision
+const costGuardTouched = ref(false)
+const costGuardInput = () => execution.value.mode !== 'vm2api' && (costGuardTouched.value || (!props.account && costGuard.value !== undefined))
+  ? { upstream_cost_guard: costGuard.value, ...(props.account ? { upstream_cost_guard_revision: initialCostGuardRevision } : {}) } : {}
+const initialSchedulingThreshold = props.account
+  ? props.account.account_scheduling_threshold : importDefaults.account_scheduling_threshold
+const schedulingThreshold = ref<number | null | undefined>(initialSchedulingThreshold)
+const schedulingThresholdEligible = computed(() => (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(form.platform))
+const schedulingThresholdInput = () => schedulingThresholdEligible.value && schedulingThreshold.value !== undefined
+  ? { account_scheduling_threshold: schedulingThreshold.value } : {}
+const initialCompression = props.account ? props.account.codex_request_compression : importDefaults.codex_request_compression
+const codexCompression = ref(initialCompression)
+const compressionInput = () => form.platform === 'openai' && form.type === 'oauth' && codexCompression.value !== undefined &&
+  (!props.account || initialCompression !== codexCompression.value) ? { codex_request_compression: codexCompression.value } : {}
+const initialChatSessionID = props.account ? props.account.openai_chat_session_id : importDefaults.openai_chat_session_id
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: props.account?.image_input_models ?? importDefaults.image_input_models, openai_chat_session_id: initialChatSessionID }))
+const sessionInput = () => form.platform === 'openai' && form.type === 'apikey' &&
+  modelCapabilities.value.openai_chat_session_id !== undefined && (!props.account || modelCapabilities.value.openai_chat_session_id !== initialChatSessionID)
+  ? { openai_chat_session_id: modelCapabilities.value.openai_chat_session_id } : {}
 const imageInput = () => form.platform === 'openai' && modelCapabilities.value.image_input_models !== undefined
   ? { image_input_models: [...modelCapabilities.value.image_input_models] } : {}
 const initialRPMLimit = props.account?.openai_rpm_limit ?? importDefaults.openai_rpm_limit ?? null
@@ -215,6 +245,8 @@ const saving = ref(false)
 const error = ref('')
 function close() { if (!saving.value) emit('close') }
 function validateCooldown() {
+  if (costGuardTouched.value && props.account && !props.account.upstream_cost_guard_revision) { error.value = t('admin.accounts.costGuard.failed'); return false }
+  if (costGuard.value && !costGuardConfigValid(costGuard.value)) { error.value = t('admin.accounts.costGuard.invalid'); return false }
   if (form.platform === 'openai' && openaiRequestTimezone.value.trim()) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: openaiRequestTimezone.value.trim() }).format() }
     catch { error.value = t('admin.accounts.requestTimezoneInvalid'); return false }
@@ -226,7 +258,7 @@ function validateCooldown() {
 function openImport() {
   if (saving.value || authorizing.value) return
   error.value = ''
-  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...timezoneInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput() })
+  if (validateCooldown()) emit('import', { ...form, ...sharingInput(), ...costGuardInput(), ...excelBPSInput(), ...prismInput(), ...cooldownInput(), ...compressionInput(), ...timezoneInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput(), ...schedulingThresholdInput(), ...sessionInput() })
 }
 function importInput<T extends SharedImportDefaults>(input: T): T {
   const result = applyExecutionSelection(input, execution.value, true)
@@ -254,6 +286,8 @@ async function save() {
   try {
     if (props.account) {
       const input: SharedAccountUpdateInput = {
+        ...sessionInput(), ...costGuardInput(),
+        ...(schedulingThreshold.value !== initialSchedulingThreshold ? schedulingThresholdInput() : {}),
         ...(openAIRPMLimit.value !== initialRPMLimit ? { openai_rpm_limit: openAIRPMLimit.value ?? 0 } : {}),
         ...gatewayInput(),
         ...imageInput(),
@@ -262,12 +296,12 @@ async function save() {
         enabled: props.account.enabled, protection_enabled: props.account.protection_enabled,
         concurrency: form.concurrency, ...(changeProxy.value ? { proxy_url: form.proxy_url } : {}), ...cooldownInput(),
         ...(supportsExcelBPS.value && excelBPSChanged.value ? excelBPSInput() : {}),
-        ...(supportsPrism.value && prismChanged.value ? prismInput() : {}), ...timezoneInput()
+        ...(supportsPrism.value && prismChanged.value ? prismInput() : {}), ...compressionInput(), ...timezoneInput()
       }
       await sharedPoolAPI.update(props.account.id, input)
     } else {
-      await sharedPoolAPI.create(importInput({ ...form, ...sharingInput(), ...cooldownInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
-        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...timezoneInput() }))
+      await sharedPoolAPI.create(importInput({ ...form, ...sharingInput(), ...costGuardInput(), ...cooldownInput(), ...imageSizeInput(), ...gatewayInput(), ...rpmInput(), ...imageInput(), ...schedulingThresholdInput(), ...sessionInput(), name: form.name.trim(), credentials: credentials.value, confirm_disable: false,
+        ...(isOpenAIOAuth.value ? { ...excelBPSInput(), ...prismInput() } : {}), ...compressionInput(), ...timezoneInput() }))
     }
     emit('saved')
   } catch (e: unknown) { error.value = (e as Error).message || t('sharedPool.actionFailed') }

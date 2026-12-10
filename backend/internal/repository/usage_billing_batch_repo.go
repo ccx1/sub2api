@@ -92,6 +92,11 @@ func (r *usageBillingRepository) ApplyBatch(ctx context.Context, cmds []*service
 		return nil, err
 	}
 	for i, cmd := range cmds {
+		if applied[i] && cmd.AgentPricing != nil {
+			if err := insertAgentSettlement(ctx, tx, cmd); err != nil {
+				return nil, err
+			}
+		}
 		if outcomes[i].Err == nil {
 			if err := settleAtomicBillingUsage(ctx, tx, cmd, outcomes[i].Result); err != nil {
 				return nil, err

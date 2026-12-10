@@ -45,7 +45,7 @@ func TestAstraSchedulingProxyTargetSkipsEmptyPoolWithoutDisabling(t *testing.T) 
 	account.Proxy = &Proxy{ID: 12, Host: "old-target.example"}
 	account.ProxyID = &account.Proxy.ID
 	ctx := withAstraSchedulingProxyRequest(t.Context(), "gpt-6-astra", true)
-	selection, err := svc.newSelectionResult(ctx, account, false, nil, nil)
+	selection, err := svc.newSelectionResult(ctx, nil, account, false, nil, nil)
 	require.NoError(t, err)
 	require.True(t, selection.Account.astraBorrowingRequired)
 	require.Nil(t, selection.Account.Proxy)
@@ -93,7 +93,7 @@ func TestAstraSchedulingProxyKeepsNormalModelSourceAndProtocolPolicies(t *testin
 			if !allowed {
 				ctx = withAstraSchedulingProxyRequest(ctx, model, true)
 			}
-			selection, err := svc.newSelectionResult(ctx, account, false, nil, nil)
+			selection, err := svc.newSelectionResult(ctx, nil, account, false, nil, nil)
 			require.ErrorIs(t, err, ErrRandomProxyUnavailable)
 			require.Nil(t, selection)
 			require.Equal(t, 1, repo.calls)

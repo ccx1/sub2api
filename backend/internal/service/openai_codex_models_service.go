@@ -110,9 +110,12 @@ func codexProviderQualifiedModelID(modelID string) string {
 // OpenAIModelsResponse carries either an OpenAI model list or a Codex manifest
 // together with upstream and client caching metadata.
 type OpenAIModelsResponse struct {
-	Body                         []byte
-	ETag                         string
-	upstreamETag                 string
+	Body         []byte
+	ETag         string
+	upstreamETag string
+	// sourceETags lists the upstream catalog ETags of every manifest merged
+	// into this one; empty when the manifest comes from a single upstream.
+	sourceETags                  []string
 	upstreamSourceBody           []byte
 	convertedFromOpenAIModelList bool
 	NotModified                  bool
@@ -156,6 +159,7 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 		nil,
 		group.ModelAllowlist.Models,
 		group.ModelAllowlistEnabled(),
+		false,
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("build group configured Codex models: %w", err)
@@ -201,6 +205,7 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 		configuredModels,
 		group.ModelAllowlist.Models,
 		group.ModelAllowlistEnabled(),
+		group.CodexModelsManifestConfig.KeepHiddenAutoModes,
 	)
 	if err != nil {
 		return fmt.Errorf("merge group configured Codex models: %w", err)
@@ -1217,7 +1222,7 @@ func groupCodexModelSupportsImageInput(
 		}
 	}
 	switch platform {
-	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen:
+	case PlatformOpenAI, PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen, PlatformOllamaCloud:
 	default:
 		return false
 	}
@@ -1388,7 +1393,7 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		return false
 	}
 	switch account.Platform {
-	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen:
+	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral, PlatformQwen, PlatformOllamaCloud:
 		if accountDeclaresImageInputModel(account, upstreamModel) {
 			return true
 		}
@@ -1478,11 +1483,17 @@ func BuildDeepSeekCodexModelsManifest(modelIDs []string) ([]byte, error) {
 	return BuildCodexModelsManifest(modelIDs)
 }
 
+// mergeConfiguredCodexModelsManifest applies the group's picker policy to a
+// Codex manifest. keepHiddenAutoModes keeps automatic modes (codex-auto-*) that
+// the group did not explicitly select, provided the source already hides them
+// from the picker, byte-for-byte as they appear in body. Visible automatic
+// modes are still removed unless selected.
 func mergeConfiguredCodexModelsManifest(
 	body []byte,
 	configuredModels []string,
 	selectedModels []string,
 	filterBySelection bool,
+	keepHiddenAutoModes bool,
 ) ([]byte, bool, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {
@@ -1530,7 +1541,15 @@ func mergeConfiguredCodexModelsManifest(
 			_, explicitlyEnabled := selected[descriptor.Slug]
 			explicitlyEnabled = filterBySelection && explicitlyEnabled
 			if !explicitlyEnabled {
-				changed = true
+				if !keepHiddenAutoModes || !codexModelHidden(rawModel) {
+					changed = true
+					continue
+				}
+				// Codex resolves its approval reviewer from this catalog, and
+				// upstream already hides the entry from the picker; forward it
+				// untouched so the manifest can keep the upstream ETag.
+				seen[descriptor.Slug] = struct{}{}
+				merged = append(merged, rawModel)
 				continue
 			}
 			visibleModel, visibilityChanged, err := codexModelWithVisibility(rawModel, "list")
@@ -1581,6 +1600,17 @@ func mergeConfiguredCodexModelsManifest(
 		return nil, false, err
 	}
 	return mergedBody, true, nil
+}
+
+// codexModelHidden reports whether a manifest entry is hidden from the picker.
+func codexModelHidden(rawModel json.RawMessage) bool {
+	var descriptor struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.Unmarshal(rawModel, &descriptor); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(descriptor.Visibility), "hide")
 }
 
 func codexModelWithVisibility(rawModel json.RawMessage, visibility string) (json.RawMessage, bool, error) {
@@ -1812,6 +1842,9 @@ func (c *openAIModelsCache) set(key string, manifest *OpenAIModelsResponse, now 
 // passed through verbatim. Custom API key manifests receive only the narrowly
 // scoped compatibility adjustments required by custom-provider Codex clients.
 func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, account *Account, clientVersion, ifNoneMatch string) (*OpenAIModelsResponse, error) {
+	if _, _, err := requiredOAuthMaintenanceProxy(ctx, account, s.proxyRepo); err != nil {
+		return nil, err
+	}
 	if account != nil && account.IsExcelOAuth() && (!account.IsExcelBPSEnabled() || !s.excelBPSGloballyEnabled(ctx)) {
 		return nil, errExcelOAuthRouteUnavailable
 	}
@@ -1828,6 +1861,10 @@ func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Contex
 	credAccount, err := resolveCredentialAccount(ctx, s.accountRepo, account)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusInternalServerError, "OPENAI_CODEX_MODELS_CREDENTIALS_FAILED", "resolve credential account: %v", err)
+	}
+	requiredProxyURL, requiredProxy, proxyPolicyErr := requiredOAuthMaintenanceProxy(ctx, credAccount, s.proxyRepo)
+	if proxyPolicyErr != nil {
+		return nil, proxyPolicyErr
 	}
 
 	clientVersion = strings.TrimSpace(clientVersion)
@@ -1908,6 +1945,9 @@ func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Contex
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
+	if requiredProxy {
+		proxyURL = requiredProxyURL
+	}
 
 	request := openAIModelsRequest{
 		url:                  requestURL.String(),
@@ -1986,6 +2026,7 @@ func (s *OpenAIGatewayService) handleCodexModelsManifestAccountAuthError(ctx con
 	if headers == nil {
 		headers = http.Header{}
 	}
+	ctx = context.WithValue(ctx, openAICredentialHealthOwnerKey{}, frozenOpenAICredentialOwner(account.ID, credAccount))
 	s.handleOpenAIAccountUpstreamError(ctx, account, upstreamErr.statusCode, headers, upstreamErr.body)
 }
 
@@ -2078,6 +2119,12 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstreamForRequest(reques
 }
 
 func (s *OpenAIGatewayService) fetchOpenAIModelsUpstream(ctx context.Context, request openAIModelsRequest, ifNoneMatch string) (*OpenAIModelsResponse, error) {
+	// 缓存后台刷新也必须重新核对持久绑定，不能沿用已失效的代理快照。
+	if proxyURL, required, err := requiredOAuthMaintenanceProxy(ctx, request.credentialAccount, s.proxyRepo); err != nil {
+		return nil, err
+	} else if required {
+		request.proxyURL = proxyURL
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, codexModelsManifestRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, request.url, nil)
@@ -2240,13 +2287,17 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 	return manifest, nil
 }
 
+// codexModelsManifestBodyETag returns a weak ETag for a gateway-built catalog.
+// The tag only needs semantic equivalence, and a weak tag survives reverse
+// proxies that compress responses: they rewrite strong tags to weak ones, which
+// would otherwise stop matching the value echoed in x-models-etag.
 func codexModelsManifestBodyETag(body []byte) string {
 	sum := sha256.Sum256(body)
-	return fmt.Sprintf(`"%x"`, sum)
+	return fmt.Sprintf(`W/"%x"`, sum)
 }
 
-// CodexModelsManifestETag returns the strong ETag for a generated client
-// catalog. It is based on the final JSON body after local filtering.
+// CodexModelsManifestETag returns the ETag for a generated client catalog. It
+// is based on the final JSON body after local filtering.
 func CodexModelsManifestETag(body []byte) string {
 	return codexModelsManifestBodyETag(body)
 }
@@ -2778,6 +2829,9 @@ func cloneOpenAIModelsResponse(manifest *OpenAIModelsResponse) *OpenAIModelsResp
 	}
 	if manifest.upstreamSourceBody != nil {
 		cloned.upstreamSourceBody = append([]byte(nil), manifest.upstreamSourceBody...)
+	}
+	if manifest.sourceETags != nil {
+		cloned.sourceETags = append([]string(nil), manifest.sourceETags...)
 	}
 	return &cloned
 }

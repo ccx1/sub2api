@@ -27,6 +27,12 @@ func isOpenAIDeterministicClientError(statusCode int) bool {
 	return statusCode == http.StatusBadRequest
 }
 
+func writeOpenAIContextLengthExceededError(c *gin.Context, statusCode int, message string) {
+	c.JSON(statusCode, gin.H{"error": gin.H{
+		"type": "invalid_request_error", "code": "context_length_exceeded", "message": message,
+	}})
+}
+
 // writeOpenAIUpstreamClientError 以 OpenAI 错误体形状回写确定性客户端错误。
 //
 // 保留上游的 type/code/param：客户端靠 param 定位是哪个字段非法（上游会给出形如

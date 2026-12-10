@@ -93,6 +93,10 @@ type SystemSettings struct {
 	LinuxDoConnectClientSecretConfigured bool   `json:"linuxdo_connect_client_secret_configured"`
 	LinuxDoConnectRedirectURL            string `json:"linuxdo_connect_redirect_url"`
 
+	QQConnectEnabled                       bool   `json:"qq_connect_enabled"`
+	QQConnectAppID                         string `json:"qq_connect_app_id"`
+	QQConnectAppKeyConfigured              bool   `json:"qq_connect_app_key_configured"`
+	QQConnectRedirectURL                   string `json:"qq_connect_redirect_url"`
 	DingTalkConnectEnabled                 bool   `json:"dingtalk_connect_enabled"`
 	DingTalkConnectClientID                string `json:"dingtalk_connect_client_id"`
 	DingTalkConnectClientSecretConfigured  bool   `json:"dingtalk_connect_client_secret_configured"`
@@ -375,7 +379,9 @@ type SystemSettings struct {
 	CyberSessionTranscriptFallbackEnabled bool   `json:"cyber_session_transcript_fallback_enabled"`
 
 	// Affiliate (邀请返利) feature switch
-	AffiliateEnabled bool `json:"affiliate_enabled"`
+	AffiliateEnabled     bool `json:"affiliate_enabled"`
+	AgentResellerEnabled bool `json:"agent_reseller_enabled"`
+	APIKeyMultiGroupEnabled bool `json:"api_key_multi_group_enabled"`
 
 	// OpenAI fast/flex policy
 	OpenAIFastPolicySettings *OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"`
@@ -457,6 +463,8 @@ type PublicSettings struct {
 	TablePageSizeOptions                []int                    `json:"table_page_size_options"`
 	CustomMenuItems                     []CustomMenuItem         `json:"custom_menu_items"`
 	CustomEndpoints                     []CustomEndpoint         `json:"custom_endpoints"`
+	QQOAuthEnabled                      bool                     `json:"qq_oauth_enabled"`
+	QQConnectEnabled                    bool                     `json:"qq_connect_enabled"`
 	DingTalkOAuthEnabled                bool                     `json:"dingtalk_oauth_enabled"`
 	LinuxDoOAuthEnabled                 bool                     `json:"linuxdo_oauth_enabled"`
 	WeChatOAuthEnabled                  bool                     `json:"wechat_oauth_enabled"`
@@ -502,6 +510,8 @@ type PublicSettings struct {
 	PluginManagementEnabled bool `json:"plugin_management_enabled"`
 
 	AffiliateEnabled bool `json:"affiliate_enabled"`
+	AgentResellerEnabled bool `json:"agent_reseller_enabled"`
+	APIKeyMultiGroupEnabled bool `json:"api_key_multi_group_enabled"`
 
 	RiskControlEnabled bool `json:"risk_control_enabled"`
 

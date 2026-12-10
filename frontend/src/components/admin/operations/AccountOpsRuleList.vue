@@ -69,6 +69,7 @@
             <td class="px-4 py-4">
               <p v-if="row.balanceValue" class="font-mono text-xs">{{ row.balanceValue }}</p>
               <p v-if="row.quotaValue" class="mt-1 font-mono text-xs">{{ row.quotaValue }}</p>
+              <AccountOpsBalanceRefresh v-for="account in row.balanceAccounts" :key="account.account_id" :account="account" :disabled="busy || loading" @updated="emit('refresh-balances')" />
               <span class="mt-1 inline-block text-xs" :class="row.state === 'warning' ? 'text-amber-700 dark:text-amber-400' : row.state === 'normal' ? 'text-emerald-700 dark:text-emerald-400' : 'text-gray-500'">{{ t(`accountOps.ruleStates.${row.state}`) }}</span>
             </td>
             <td class="px-4 py-4">
@@ -100,6 +101,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AccountOpsBalanceRefresh from './AccountOpsBalanceRefresh.vue'
 import type { AccountOpsConfig, AccountOpsGroup, AccountOpsThresholdAccount } from '@/api/admin/accountOps'
 
 interface GroupRow {
@@ -117,7 +119,7 @@ interface GroupRow {
 }
 
 const props = withDefaults(defineProps<{ accounts: AccountOpsThresholdAccount[]; groups?: AccountOpsGroup[]; config: AccountOpsConfig; loading: boolean; ready: boolean; error: string; busy?: boolean }>(), { groups: () => [] })
-const emit = defineEmits<{ (event: 'batch-edit', accounts: AccountOpsThresholdAccount[]): void; (event: 'edit-group', group: AccountOpsGroup): void; (event: 'toggle', group: AccountOpsGroup, accounts: AccountOpsThresholdAccount[], enabled: boolean): void }>()
+const emit = defineEmits<{ (event: 'batch-edit', accounts: AccountOpsThresholdAccount[]): void; (event: 'edit-group', group: AccountOpsGroup): void; (event: 'toggle', group: AccountOpsGroup, accounts: AccountOpsThresholdAccount[], enabled: boolean): void; (event: 'refresh-balances'): void }>()
 const { t } = useI18n()
 const search = ref(''), type = ref('all'), state = ref('all'), selectedIds = ref(new Set<string>())
 const states = ['warning', 'normal', 'unknown', 'unconfigured', 'disabled']

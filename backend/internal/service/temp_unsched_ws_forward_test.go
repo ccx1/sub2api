@@ -125,15 +125,8 @@ func TestTempUnschedWSForwardAfterOutputSemantic429(t *testing.T) {
 					} else {
 						tempUnschedWSForwardIngress(t, gateway, account)
 					}
-					wantHits, wantCooldowns := 0, 0
-					if timing == TempUnschedStreamAfter {
-						wantHits = attempt
-						if attempt == 3 {
-							wantCooldowns = 1
-						}
-					}
-					require.Equal(t, wantHits, counter.hits, "semantic429 must respect the real output phase and count each response once")
-					require.Len(t, repo.modelReasons, wantCooldowns, "pending matches cannot cool before the third independent failure")
+					require.Zero(t, counter.hits, "API-key semantic429 must not count toward temporary cooldown")
+					require.Empty(t, repo.modelReasons, "API-key semantic429 must not cool a model after repeated failures")
 					require.Zero(t, repo.errors, "pending model failures cannot permanently disable the account")
 					require.Empty(t, repo.scheduling, "semantic429 cannot change permanent scheduling for an API key")
 					require.EqualValues(t, attempt, peers.Load(), "each attempt must reach the real upstream")

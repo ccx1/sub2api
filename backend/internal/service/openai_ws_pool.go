@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	openAIWSConnMaxAge          = 60 * time.Minute
+	openAIWSConnMaxAge          = 50 * time.Minute
 	openAIWSConnHealthCheckIdle = 90 * time.Second
 	// 仅对没有常驻读循环的连接实现生效：这类连接空闲时无人应答上游 ping，须在
 	// 上游保活窗口到期前回收。coder/websocket 连接由池常驻读循环应答 ping，不受此阈值约束。
@@ -1166,8 +1166,17 @@ func (p *openAIWSConnPool) Acquire(ctx context.Context, req openAIWSAcquireReque
 		requestcapture.FromContext(ctx).BindAccount(req.Account.ID)
 	}
 	queueWait := &openAIWSAcquireQueueWait{}
-	lease, err := p.acquire(ctx, cloneOpenAIWSAcquireRequest(req), 0, queueWait)
-	if lease != nil && lease.conn != nil {
+	var lease *openAIWSConnLease
+	var err error
+	for {
+		lease, err = p.acquire(ctx, cloneOpenAIWSAcquireRequest(req), 0, queueWait)
+		if lease != nil && ctx.Err() != nil {
+			lease.Release()
+			return nil, ctx.Err()
+		}
+		if err != nil || lease == nil || lease.conn == nil {
+			break
+		}
 		if routeErr := validateOpenAIWSRouteRequest(req, time.Now()); routeErr != nil {
 			lease.MarkBroken()
 			lease.Release()
@@ -1177,6 +1186,21 @@ func (p *openAIWSConnPool) Acquire(ctx context.Context, req openAIWSAcquireReque
 			lease.MarkBroken()
 			lease.Release()
 			return nil, ticketErr
+		}
+		if req.CheckBinding != nil {
+			if checkErr := req.CheckBinding(ctx, lease.conn.turnBinding); checkErr != nil {
+				lease.MarkBroken()
+				lease.Release()
+				return nil, checkErr
+			}
+		}
+		if !p.retireAgedLease(lease, time.Now()) {
+			break
+		}
+		lease = nil
+		if req.ForcePreferredConn && !req.ForceNewConn {
+			err = errOpenAIWSPreferredConnUnavailable
+			break
 		}
 	}
 	if err != nil && req.Account != nil {
@@ -1200,19 +1224,38 @@ func (p *openAIWSConnPool) Acquire(ctx context.Context, req openAIWSAcquireReque
 		p.metrics.acquireQueueWaitMs.Add(queueWait.total.Milliseconds())
 	}
 	if lease != nil && lease.conn != nil {
-		if req.CheckBinding != nil {
-			if checkErr := req.CheckBinding(ctx, lease.conn.turnBinding); checkErr != nil {
-				lease.MarkBroken()
-				lease.Release()
-				return nil, checkErr
-			}
-		}
 		now := time.Now()
 		lease.conn.leasedBefore.Store(true)
 		lease.idleBefore = lease.conn.idleDuration(now)
 		lease.ageBefore = lease.conn.age(now)
 	}
 	return lease, err
+}
+
+// 只在借出且尚未发送请求时淘汰过龄连接，不中断执行中的 turn。
+func (p *openAIWSConnPool) retireAgedLease(lease *openAIWSConnLease, now time.Time) bool {
+	if lease == nil || lease.conn == nil || p.maxConnAge() <= 0 {
+		return false
+	}
+	ap, ok := p.getAccountPool(lease.accountID)
+	if !ok {
+		return false
+	}
+	conn := lease.conn
+	ap.mu.Lock()
+	retire := ap.conns[conn.id] == conn && conn.age(now) >= p.maxConnAge() &&
+		!p.isConnPinnedLocked(ap, conn.id) && now.UnixNano() >= conn.anchorUntilNano.Load()
+	if retire {
+		delete(ap.conns, conn.id)
+		p.metrics.scaleDownTotal.Add(1)
+		ap.signalChangedLocked()
+	}
+	ap.mu.Unlock()
+	if retire {
+		conn.close()
+		lease.Release()
+	}
+	return retire
 }
 
 func (p *openAIWSConnPool) acquire(ctx context.Context, req openAIWSAcquireRequest, retry int, queueWait *openAIWSAcquireQueueWait) (*openAIWSConnLease, error) {
@@ -1803,7 +1846,7 @@ func (p *openAIWSConnPool) cleanupAccountLocked(ap *openAIWSAccountPool, now tim
 			p.metrics.scaleDownTotal.Add(1)
 			continue
 		}
-		if maxAge > 0 && !conn.isLeased() && conn.age(now) > maxAge {
+		if maxAge > 0 && conn.age(now) >= maxAge && conn.tryAcquire() {
 			delete(ap.conns, id)
 			if len(ap.pinnedConns) > 0 {
 				delete(ap.pinnedConns, id)
@@ -2357,6 +2400,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 			Err:             errors.New("openai ws dialer returned nil connection"),
 		}
 	}
+	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
 	id := p.nextConnID(req.Account.ID)
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders)
 	pooledConn.agentRecoveryHeaders = cloneHeader(headers)

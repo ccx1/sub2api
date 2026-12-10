@@ -21,18 +21,20 @@ type AccountOpsUsageWindow struct {
 	ResetsAt    *time.Time `json:"resets_at,omitempty"`
 }
 type AccountOpsBalanceAccount struct {
-	AccountID     int64                   `json:"account_id"`
-	AccountName   string                  `json:"account_name"`
-	GroupID       string                  `json:"group_id"`
-	GroupName     string                  `json:"group_name"`
-	GroupMode     string                  `json:"group_mode"`
-	Platform      string                  `json:"platform"`
-	Type          string                  `json:"type"`
-	Balance       *float64                `json:"balance"`
-	Unit          string                  `json:"unit"`
-	BalanceStatus string                  `json:"balance_status"`
-	ReceivedAt    *time.Time              `json:"received_at"`
-	UsageWindows  []AccountOpsUsageWindow `json:"usage_windows"`
+	AccountID        int64                   `json:"account_id"`
+	AccountName      string                  `json:"account_name"`
+	GroupID          string                  `json:"group_id"`
+	GroupName        string                  `json:"group_name"`
+	GroupMode        string                  `json:"group_mode"`
+	Platform         string                  `json:"platform"`
+	Type             string                  `json:"type"`
+	Balance          *float64                `json:"balance"`
+	Unit             string                  `json:"unit"`
+	BalanceStatus    string                  `json:"balance_status"`
+	ProbeEnabled     bool                    `json:"probe_enabled"`
+	LastKnownBalance *float64                `json:"last_known_balance,omitempty"`
+	ReceivedAt       *time.Time              `json:"received_at"`
+	UsageWindows     []AccountOpsUsageWindow `json:"usage_windows"`
 }
 
 func opsNumber(v any) (float64, bool) {
@@ -88,6 +90,7 @@ func opsBalanceAccount(a *Account, now time.Time) AccountOpsBalanceAccount {
 			}
 		}
 		if fallback, ok := opsCNBalanceAccount(a, now); ok {
+			fallback.ProbeEnabled = item.ProbeEnabled
 			return fallback
 		}
 	}
@@ -100,6 +103,7 @@ func opsBillingBalanceAccount(a *Account, now time.Time) AccountOpsBalanceAccoun
 		item.Unit = "%"
 		return item
 	}
+	item.ProbeEnabled = upstreamBillingProbeEnabled(a)
 	snap := decodeUpstreamBillingProbeSnapshot(a.Extra)
 	if snap == nil || snap.Balance == nil {
 		return item
@@ -110,10 +114,20 @@ func opsBillingBalanceAccount(a *Account, now time.Time) AccountOpsBalanceAccoun
 	if unit, ok := b.Data["unit"].(string); ok && unit != "" {
 		item.Unit = unit
 	}
+	if !item.ProbeEnabled && b.Status == "failed" {
+		item.BalanceStatus = "unknown"
+		if n, valid := opsNumber(b.Data["remaining"]); valid && b.ReceivedAt != nil && !b.ReceivedAt.IsZero() && !b.ReceivedAt.After(now) {
+			item.LastKnownBalance, item.BalanceStatus = &n, "stale"
+		}
+		return item
+	}
 	if b.Status != "ok" {
 		return item
 	}
 	if !opsFresh(b.ReceivedAt, b.FreshUntil, now) {
+		if n, valid := opsNumber(b.Data["remaining"]); valid && b.ReceivedAt != nil && !b.ReceivedAt.IsZero() && !b.ReceivedAt.After(now) {
+			item.LastKnownBalance = &n
+		}
 		item.BalanceStatus = "stale"
 		return item
 	}

@@ -53,6 +53,10 @@ func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
 		return
 	}
+	if len(apiKey.ConfiguredGroupIDs()) > 1 {
+		h.multiGroupKeyBilling(c, apiKey)
+		return
+	}
 
 	resolvedRate, ok := h.resolveKeyBillingRate(c, apiKey)
 	if !ok {
@@ -91,6 +95,15 @@ func keyBillingIncludes(c *gin.Context, section string) bool {
 
 func (h *GatewayHandler) resolveKeyBillingRate(c *gin.Context, apiKey *service.APIKey) (float64, bool) {
 	groupRate := apiKey.Group.RateMultiplier
+	if h.apiKeyService != nil {
+		terms, err := h.apiKeyService.CaptureAgentBillingTerms(c.Request.Context(), apiKey.UserID, *apiKey.GroupID)
+		if err != nil {
+			return 0, false
+		}
+		if terms != nil {
+			return terms.CustomerRateMultiplier * terms.SellMultiplier, true
+		}
+	}
 	switch apiKey.Group.Platform {
 	case service.PlatformOpenAI, service.PlatformGrok:
 		if h.openAIGatewayService == nil {

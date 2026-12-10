@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/bepusdt"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
@@ -89,6 +90,7 @@ func provideCleanup(
 	requestCaptures *requestcapture.Manager,
 	entClient *ent.Client,
 	rdb *redis.Client,
+	poolGuardUpstream service.HTTPUpstream,
 	opsMetricsCollector *service.OpsMetricsCollector,
 	opsAggregation *service.OpsAggregationService,
 	opsAlertEvaluator *service.OpsAlertEvaluatorService,
@@ -152,7 +154,9 @@ func provideCleanup(
 	pluginManager *service.PluginManager,
 	vm2apiService *service.VM2APIService,
 ) func() {
+	stopPoolGuards := repository.StartPoolErrorGuards(poolGuardUpstream)
 	return func() {
+		stopPoolGuards()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -163,6 +167,7 @@ func provideCleanup(
 
 		// 应用层清理步骤可并行执行，基础设施资源（Redis/Ent）最后按顺序关闭。
 		parallelSteps := []cleanupStep{
+			{"BEpusdtCollection", func() error { bepusdt.Stop(); return nil }},
 			{"KeyRiskService", func() error { adminSettings.StopKeyRisk(); return nil }},
 			{"AccountTokenGuardV2Service", func() error {
 				if accountTokenGuardV2 != nil {

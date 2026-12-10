@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -38,7 +39,15 @@ func isProxyConnectionFailure(err error) bool {
 }
 
 func reportProxyConnectionFailure(ctx context.Context, accountID int64, proxy *Proxy, source any, cause error) bool {
-	if ctx.Err() != nil || proxy == nil || proxy.ID <= 0 || !isProxyConnectionFailure(cause) {
+	if ctx.Err() != nil || proxy == nil || proxy.ID <= 0 {
+		return false
+	}
+	selectedTimeout := isSelectedProxyDialTimeout(proxy, cause)
+	var timeout net.Error
+	if !selectedTimeout && errors.As(cause, &timeout) && timeout.Timeout() {
+		return false
+	}
+	if !selectedTimeout && !isProxyConnectionFailure(cause) {
 		return false
 	}
 	reporter, ok := source.(proxyTransportFailureReporter)
@@ -52,6 +61,24 @@ func reportProxyConnectionFailure(ctx context.Context, accountID int64, proxy *P
 		return false
 	}
 	return true
+}
+
+func isSelectedProxyDialTimeout(proxy *Proxy, cause error) bool {
+	if errors.Is(cause, context.Canceled) {
+		return false
+	}
+	for cause != nil {
+		var op *net.OpError
+		if !errors.As(cause, &op) {
+			return false
+		}
+		if op.Timeout() && (op.Op == "proxyconnect" ||
+			(op.Op == "dial" && op.Addr != nil && op.Addr.String() == net.JoinHostPort(proxy.Host, fmt.Sprint(proxy.Port)))) {
+			return true
+		}
+		cause = op.Err
+	}
+	return false
 }
 
 func resolveFixedProxyTransportFallback(ctx context.Context, account *Account, source any) error {

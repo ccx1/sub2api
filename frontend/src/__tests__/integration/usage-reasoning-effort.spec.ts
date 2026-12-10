@@ -4,6 +4,7 @@ import { defineComponent } from 'vue'
 
 import UserUsageView from '@/views/user/UsageView.vue'
 import AdminUsageView from '@/views/admin/UsageView.vue'
+vi.mock('@/components/admin/usage/ErrorRequestInsights.vue', () => ({ default: { props: ['data', 'loading', 'failed'], template: '<div />' } }))
 
 const {
   userQuery,

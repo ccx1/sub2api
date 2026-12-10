@@ -8,6 +8,7 @@ import {
   formatMonitorRate,
   formatMonitorSuccessRate,
   formatMonitorSuccessRateFromError,
+  formatMonitorWindowRate,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
   healthScoreClass,
@@ -19,6 +20,14 @@ import {
 import type { MonitorHealth } from '@/api/channelMonitorV2'
 
 describe('monitorFormat accuracy', () => {
+  it('distinguishes missing, redacted and counted samples in summary rates', () => {
+    const older = { request_count: 0, rpm: 0, tpm: 0, error_rate: 0 }
+    expect(formatMonitorWindowRate(older)).toBe('-')
+    expect(formatMonitorWindowRate({ ...older, error_rate: 0.25 })).toBe('75.0%')
+    expect(formatMonitorWindowRate({ ...older, request_count: 1 })).toBe('100.0%')
+    expect(formatMonitorWindowRate({ ...older, has_samples: true })).toBe('100.0%')
+    expect(formatMonitorWindowRate({ ...older, has_samples: false }, 'error')).toBe('-')
+  })
   it('converts backend TPM (per minute) to tokens/sec for display', () => {
     expect(tokensPerSecondFromTpm(60)).toBe(1)
     expect(tokensPerSecondFromTpm(6000)).toBe(100)
@@ -105,6 +114,9 @@ describe('monitorFormat accuracy', () => {
     // Redacted user payloads have request_count=0 but keep score fields.
     expect(healthScoreClass(health, 'overall', 0)).toBe('health-score5')
     expect(healthScoreClass({ ...health, score: null }, 'overall', 0)).toBe('health-unknown')
+    expect(healthScoreClass({ ...health, score: null }, 'overall', 0, true)).toBe('health-warning')
+    expect(healthScoreClass({ ...health, score: null }, 'overall', 0, false)).toBe('health-unknown')
+    expect(healthScoreClass({ ...health, score: null, ttft_score: null }, 'ttft', 0, true)).toBe('health-unknown')
   })
 
   it('maps health states for status dots', () => {

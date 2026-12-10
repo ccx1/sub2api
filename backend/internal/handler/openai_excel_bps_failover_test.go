@@ -131,7 +131,7 @@ func newExcelBPSFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream,
 			grants.records[account.ID] = &service.OpenAIExcelGrantRecord{Revision: "fixture", Ciphertext: string(raw), AccountBinding: service.OpenAIExcelAccountBinding(account)}
 		}
 		grantService := service.NewOpenAIExcelOAuthService(grants, accountRepo, excelBPSFailoverGrantCipher{}, nil, nil)
-		options = service.ProvideOpenAIGatewayOptions(grantService, nil, nil)
+		options = service.ProvideOpenAIGatewayOptions(grantService, nil, nil, nil)
 	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	concurrencyService := service.NewConcurrencyService(nil)

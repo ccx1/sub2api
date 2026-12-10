@@ -575,6 +575,39 @@ func TestRedactChannelMonitorV2MetricKeepsRates(t *testing.T) {
 	require.InDelta(t, 0.1, m.ErrorRate, 0.0001)
 }
 
+func TestChannelMonitorV2SamplePresenceByViewer(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		measured := ChannelMonitorV2Metric{RequestCount: 7, SuccessRequests: 7}
+		empty := ChannelMonitorV2TrendPoint{}
+		repo := &channelMonitorV2RepoStub{config: ChannelMonitorV2Config{Enabled: true},
+			snap:   &ChannelMonitorV2Snapshot{Metrics: measured, Trend: []ChannelMonitorV2TrendPoint{empty}},
+			matrix: &ChannelMonitorV2Matrix{Items: []ChannelMonitorV2MatrixRow{{Metrics: measured, Buckets: []ChannelMonitorV2TrendPoint{empty}}}},
+		}
+		svc := NewChannelMonitorV2Service(repo)
+		snap, err := svc.Snapshot(context.Background(), ChannelMonitorV2Filter{}, admin)
+		require.NoError(t, err)
+		matrix, err := svc.Matrix(context.Background(), ChannelMonitorV2Filter{}, ChannelMonitorV2GroupByPlatform, admin)
+		require.NoError(t, err)
+		for _, m := range []ChannelMonitorV2Metric{snap.Metrics, matrix.Items[0].Metrics} {
+			if admin {
+				require.Equal(t, int64(7), m.RequestCount)
+			} else {
+				require.NotNil(t, m.HasSamples)
+				require.True(t, *m.HasSamples)
+				require.Zero(t, m.RequestCount)
+				require.Zero(t, m.SuccessRequests)
+			}
+		}
+		for _, m := range []ChannelMonitorV2Metric{snap.Trend[0].Metrics, matrix.Items[0].Buckets[0].Metrics} {
+			require.Zero(t, m.RequestCount)
+			if !admin {
+				require.NotNil(t, m.HasSamples)
+				require.False(t, *m.HasSamples)
+			}
+		}
+	}
+}
+
 func TestChannelMonitorV2HealthTTFTAtTargetIsHealthy(t *testing.T) {
 	p50 := int64(2500)
 	m := ChannelMonitorV2Metric{

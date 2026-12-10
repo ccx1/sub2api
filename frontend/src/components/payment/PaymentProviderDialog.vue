@@ -42,8 +42,8 @@
       <!-- Toggles + Payment mode + Supported types (single row) -->
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
         <ToggleSwitch :label="t('common.enabled')" :checked="form.enabled" @toggle="form.enabled = !form.enabled" />
-        <ToggleSwitch v-if="form.provider_key !== 'bepusdt'" :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
-        <ToggleSwitch v-if="form.provider_key !== 'bepusdt' && form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
+        <ToggleSwitch v-if="!refundUnsupported" :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
+        <ToggleSwitch v-if="!refundUnsupported && form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
         <div v-if="supportsPaymentMode" class="flex items-center gap-2">
           <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.paymentMode') }}</span>
           <div class="flex gap-1.5">
@@ -175,6 +175,7 @@
               rows="3"
               class="input font-mono text-xs"
               autocomplete="new-password"
+              :aria-label="field.label"
               data-1p-ignore
               data-lpignore="true"
               data-bwignore="true"
@@ -187,6 +188,8 @@
                 v-model="config[field.key]"
                 class="input pr-10"
                 autocomplete="new-password"
+                :aria-label="field.label"
+                @input="clearedConfigFields[field.key] = false"
                 data-1p-ignore
                 data-lpignore="true"
                 data-bwignore="true"
@@ -218,6 +221,10 @@
             <p v-if="field.hintKey" class="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
               {{ t(field.hintKey) }}
             </p>
+            <label v-if="field.clearable && field.sensitive && editing" class="mt-2 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+              <input v-model="clearedConfigFields[field.key]" type="checkbox" :data-testid="`clear-${field.key}`" />
+              {{ t('uidPayment.clearProxy') }}
+            </label>
           </div>
         </div>
 
@@ -420,6 +427,8 @@ const form = reactive({
   allow_user_refund: false,
 })
 const config = reactive<Record<string, string>>({})
+const clearedConfigFields = reactive<Record<string, boolean>>({})
+const refundUnsupported = computed(() => ['bepusdt', 'binance_pay', 'okx_pay'].includes(form.provider_key))
 const limits = reactive<Record<string, Record<string, number>>>({})
 const notifyBaseUrl = ref('')
 const returnBaseUrl = ref('')
@@ -484,10 +493,13 @@ const availableTypes = computed(() => {
 })
 
 const resolvedFields = computed(() => {
-  const fields = PROVIDER_CONFIG_FIELDS[form.provider_key] || []
+  const embedded = form.provider_key === 'bepusdt' && config.mode === 'embedded'
+  const fields = (PROVIDER_CONFIG_FIELDS[form.provider_key] || []).filter(field => !embedded || !['apiBase', 'apiToken'].includes(field.key))
+  const uidLabels: Record<string, string> = { orderTimeoutMinutes: 'uidPayment.timeout', proxyUrl: 'uidPayment.proxy', receiveLink: 'uidPayment.receiveLink', rateMode: 'uidPayment.chainRateMode', mode: 'uidPayment.collectionMode' }
   return fields.map(f => ({
     ...f,
-    label: f.label || t(`admin.settings.payment.field_${f.key}`),
+    label: f.label || t(uidLabels[f.key] || `admin.settings.payment.field_${f.key}`),
+    options: ['rateMode', 'mode'].includes(f.key) ? f.options?.map(option => ({ ...option, label: t(option.label) })) : f.options,
   }))
 })
 
@@ -604,7 +616,7 @@ function removeEasyPayCustomMethod(index: number) {
 }
 
 function onKeyChange() {
-  if (form.provider_key === 'bepusdt') { form.refund_enabled = false; form.allow_user_refund = false }
+  if (refundUnsupported.value) { form.refund_enabled = false; form.allow_user_refund = false }
   providerFeeInput.value = ''
   for (const key of Object.keys(methodFeeInputs)) delete methodFeeInputs[key]
   form.supported_types = getDefaultSupportedTypes(form.provider_key)
@@ -615,6 +627,7 @@ function onKeyChange() {
 
 function clearConfig() {
   Object.keys(config).forEach(k => delete config[k])
+  Object.keys(clearedConfigFields).forEach(k => delete clearedConfigFields[k])
   Object.keys(limits).forEach(k => delete limits[k])
   Object.keys(visibleFields).forEach(k => delete visibleFields[k])
   notifyBaseUrl.value = ''
@@ -624,7 +637,7 @@ function clearConfig() {
 }
 
 function applyDefaults() {
-  for (const f of PROVIDER_CONFIG_FIELDS[form.provider_key] || []) {
+  for (const f of resolvedFields.value) {
     if (f.defaultValue && !config[f.key]) config[f.key] = f.defaultValue
   }
 }
@@ -701,7 +714,7 @@ function handleSave() {
   // Validate required config fields — all non-optional fields must be filled.
   // In edit mode, sensitive fields may be left blank to preserve the stored
   // value (backend merges blanks by preserving the existing secret).
-  for (const f of PROVIDER_CONFIG_FIELDS[form.provider_key] || []) {
+  for (const f of resolvedFields.value) {
     if (f.optional) continue
     if (props.editing && f.sensitive) continue
     const val = (config[f.key] || '').trim()
@@ -720,12 +733,15 @@ function handleSave() {
   const filteredConfig: Record<string, string> = {}
   for (const [k, v] of Object.entries(config)) {
     if (!v || !v.trim()) {
-      if (clearableConfigKeys.has(k)) {
+      if (clearableConfigKeys.has(k) && !(PROVIDER_CONFIG_FIELDS[form.provider_key] || []).some(field => field.key === k && field.sensitive)) {
         filteredConfig[k] = ''
       }
       continue
     }
     filteredConfig[k] = v
+  }
+  for (const field of PROVIDER_CONFIG_FIELDS[form.provider_key] || []) {
+    if (field.clearable && clearedConfigFields[field.key]) filteredConfig[field.key] = ''
   }
   if (form.provider_key === 'easypay') {
     filteredConfig.customMethods = serializeEasyPayCustomMethods(normalizedEasyPayCustomMethods())
@@ -751,8 +767,8 @@ function handleSave() {
     supported_types: form.supported_types,
     enabled: form.enabled,
     payment_mode: supportsPaymentMode.value ? form.payment_mode : '',
-    refund_enabled: form.refund_enabled,
-    allow_user_refund: form.refund_enabled ? form.allow_user_refund : false,
+    refund_enabled: !refundUnsupported.value && form.refund_enabled,
+    allow_user_refund: !refundUnsupported.value && form.refund_enabled ? form.allow_user_refund : false,
     config: filteredConfig,
     limits: serializeLimits(),
   })

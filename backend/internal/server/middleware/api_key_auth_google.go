@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -118,6 +119,14 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			abortWithGoogleError(c, 401, "User account is not active")
 			return
 		}
+		apiKey, err = selectAPIKeyRequestGroup(c, apiKeyService, subscriptionService, cfg, apiKey, true)
+		if c.IsAborted() {
+			return
+		}
+		if err != nil {
+			abortWithGoogleError(c, infraerrors.Code(err), infraerrors.Message(err))
+			return
+		}
 		c.Request = c.Request.WithContext(service.WithHeaderOverrideRequestScope(
 			c.Request.Context(), apiKey.User.ID, apiKey.ID, apiKey.GroupID))
 		if code, message, ok := validateAPIKeyGroupAvailable(apiKey); !ok {
@@ -138,6 +147,10 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			return
 		}
 
+		if err := apiKeyService.PrepareGroupUsagePolicy(c.Request.Context(), apiKey); err != nil {
+			abortWithGoogleError(c, infraerrors.Code(err), infraerrors.Message(err))
+			return
+		}
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.UserID, apiKey.User.ID))
 		// 简易模式：跳过余额和订阅检查
 		if cfg.RunMode == config.RunModeSimple {
@@ -151,6 +164,21 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			_ = apiKeyService.TouchLastUsed(c.Request.Context(), apiKey.ID)
 			nextWithAPIKeyAdmissionOwner(c, apiKeyService, apiKeyString, ip.GetSecurityClientIP(c, cfg.TrustForwardedIPForAPIKeyACL()), apiKey, true)
 			return
+		}
+		if apiKey.GroupID != nil && apiKey.Group != nil && !apiKey.Group.IsSubscriptionType() {
+			terms := apiKey.AgentPricing
+			var termsErr error
+			if len(apiKey.ConfiguredGroupIDs()) < 2 {
+				terms, termsErr = apiKeyService.CaptureAgentBillingTerms(c.Request.Context(), apiKey.User.ID, *apiKey.GroupID)
+			}
+			if termsErr != nil {
+				abortWithGoogleError(c, 503, "Could not confirm the request price")
+				return
+			}
+			requestKey := *apiKey
+			requestKey.AgentPricing = terms
+			apiKey = &requestKey
+			c.Request = c.Request.WithContext(service.WithAgentBillingTerms(c.Request.Context(), terms))
 		}
 
 		// Key 状态检查（状态字段可能因后台异步刷新而滞后，故显式拦截）。

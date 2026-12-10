@@ -29,5 +29,21 @@ func resolveCredentialAccount(ctx context.Context, repo AccountRepository, accou
 	if !parent.IsOpenAIOAuth() {
 		return nil, fmt.Errorf("spark shadow parent %d is not OpenAI OAuth", parent.ID)
 	}
+	if HasUpstreamCostGuardHold(parent.Extra) {
+		return nil, fmt.Errorf("spark shadow parent %d is held by upstream cost guard", parent.ID)
+	}
+	if parent.RequireInitialProxy() {
+		if err := parent.ValidateInitialProxy(); err != nil {
+			return nil, err
+		}
+		account.ProxyID, account.Proxy = parent.ProxyID, parent.Proxy
+		next := make(map[string]any, len(account.Extra)+1)
+		for key, value := range account.Extra {
+			next[key] = value
+		}
+		next[OAuthInitialProxyRequiredExtraKey] = true
+		account.Extra = next
+		account.GuardInitialProxy()
+	}
 	return parent, nil
 }

@@ -51,8 +51,8 @@ func TestOpenAI429FastPath_KeepsOAuthAccountSchedulableDuringRetryWindow(t *test
 	require.False(t, shouldDisable)
 	require.False(t, apiKeyShouldDisable)
 	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(apiKeyAccount), "API-key 429 keeps the existing scheduler cooldown behavior")
-	require.Equal(t, 1, repo.setRateLimitedCalls, "only the API-key 429 should persist a scheduler block")
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(apiKeyAccount), "API-key 429 must not block scheduling")
+	require.Zero(t, repo.setRateLimitedCalls, "API-key 429 must not persist a scheduler block")
 	require.True(t, svc.shouldRetryOpenAIOAuth429OnSameAccount(account, http.StatusTooManyRequests, false))
 	require.True(t, svc.shouldRetryOpenAIOAuth429OnSameAccount(setupTokenAccount, http.StatusTooManyRequests, false))
 	require.False(t, svc.shouldRetryOpenAIOAuth429OnSameAccount(apiKeyAccount, http.StatusTooManyRequests, false))
@@ -367,7 +367,7 @@ func TestOpenAI429RetryDelayHonorsBoundedRetryAfter(t *testing.T) {
 	require.Equal(t, openAIOAuth429MaxRetryDelay, openAIOAuth429SameAccountRetryDelay(http.Header{"Retry-After": []string{"90"}}, deadline))
 }
 
-func TestOpenAI429FastPath_OpenCodeGoUsageLimitUsesMessageResetDuration(t *testing.T) {
+func TestOpenAI429FastPath_OpenCodeGoAPIKeySkipsMessageResetDuration(t *testing.T) {
 	repo := &rateLimit429AccountRepoStub{}
 	rateLimitService := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	svc := &OpenAIGatewayService{rateLimitService: rateLimitService}
@@ -376,7 +376,6 @@ func TestOpenAI429FastPath_OpenCodeGoUsageLimitUsesMessageResetDuration(t *testi
 	account := &Account{ID: 44, Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey}
 	body := []byte(`{"type":"error","error":{"type":"GoUsageLimitError","message":"5-hour usage limit reached. Resets in 4hr 59min. To continue using this model now, enable usage from your available balance: https://opencode.ai/workspace/wrk_test/go"},"metadata":{"workspace":"wrk_test","limitName":"5 hour"}}`)
 
-	before := time.Now()
 	shouldDisable := svc.handleOpenAIAccountUpstreamError(
 		context.Background(),
 		account,
@@ -384,17 +383,13 @@ func TestOpenAI429FastPath_OpenCodeGoUsageLimitUsesMessageResetDuration(t *testi
 		http.Header{},
 		body,
 	)
-	after := time.Now()
-
 	require.False(t, shouldDisable)
-	require.Equal(t, 1, repo.rateLimitCalls)
-	require.Equal(t, account.ID, repo.lastRateLimitID)
-	expectedResetAfter := 4*time.Hour + 59*time.Minute
-	require.False(t, repo.lastRateLimitReset.Before(before.Add(expectedResetAfter-time.Second)))
-	require.False(t, repo.lastRateLimitReset.After(after.Add(expectedResetAfter)))
-	require.Equal(t, []*Account{account}, blocker.accounts)
-	require.Equal(t, []string{"429"}, blocker.reasons)
-	require.Equal(t, []time.Time{repo.lastRateLimitReset}, blocker.until)
+	require.Zero(t, repo.rateLimitCalls)
+	require.Zero(t, repo.lastRateLimitID)
+	require.True(t, repo.lastRateLimitReset.IsZero())
+	require.Empty(t, blocker.accounts)
+	require.Empty(t, blocker.reasons)
+	require.Empty(t, blocker.until)
 }
 
 // TestOpenAI429FastPath_SkipsSparkShadow 外审第8轮 P1:spark 影子被选中后若 /responses 返回 429,

@@ -55,17 +55,22 @@ type ResumeTokenClaims struct {
 }
 
 type WeChatPaymentResumeClaims struct {
-	TokenType   string `json:"tk,omitempty"`
-	OpenID      string `json:"openid"`
-	PaymentType string `json:"pt,omitempty"`
-	Amount      string `json:"amt,omitempty"`
-	OrderType   string `json:"ot,omitempty"`
-	PlanID      int64  `json:"pid,omitempty"`
-	RenewalMode string `json:"rm,omitempty"`
-	RedirectTo  string `json:"rd,omitempty"`
-	Scope       string `json:"scp,omitempty"`
-	IssuedAt    int64  `json:"iat"`
-	ExpiresAt   int64  `json:"exp,omitempty"`
+	CouponInstanceID        string   `json:"coupon_instance_id,omitempty"`
+	ExpectedCouponPayAmount *float64 `json:"expected_coupon_pay_amount,omitempty"`
+	ExpectedCouponCredited  *float64 `json:"expected_coupon_credited,omitempty"`
+	ExpectedCouponCurrency  string   `json:"expected_coupon_currency,omitempty"`
+	CouponID                int64    `json:"coupon_id,omitempty"`
+	TokenType               string   `json:"tk,omitempty"`
+	OpenID                  string   `json:"openid"`
+	PaymentType             string   `json:"pt,omitempty"`
+	Amount                  string   `json:"amt,omitempty"`
+	OrderType               string   `json:"ot,omitempty"`
+	PlanID                  int64    `json:"pid,omitempty"`
+	RenewalMode             string   `json:"rm,omitempty"`
+	RedirectTo              string   `json:"rd,omitempty"`
+	Scope                   string   `json:"scp,omitempty"`
+	IssuedAt                int64    `json:"iat"`
+	ExpiresAt               int64    `json:"exp,omitempty"`
 }
 
 type PaymentResumeService struct {
@@ -421,7 +426,16 @@ func (s *PaymentResumeService) CreateWeChatPaymentResumeToken(claims WeChatPayme
 	if claims.OrderType == "" {
 		claims.OrderType = payment.OrderTypeBalance
 	}
+	if claims.CouponID < 0 {
+		return "", fmt.Errorf("invalid coupon identity")
+	}
+	if !validWeChatCouponQuote(claims) {
+		return "", fmt.Errorf("incomplete coupon quote")
+	}
 	claims.TokenType = wechatPaymentResumeTokenType
+	if claims.CouponID > 0 {
+		claims.TokenType += "_coupon"
+	}
 	return s.createSignedToken(claims)
 }
 
@@ -433,7 +447,11 @@ func (s *PaymentResumeService) ParseWeChatPaymentResumeToken(token string) (*WeC
 	if err := s.parseSignedToken(token, &claims); err != nil {
 		return nil, infraerrors.BadRequest("INVALID_WECHAT_PAYMENT_RESUME_TOKEN", "wechat payment resume token payload is invalid")
 	}
-	if claims.TokenType != wechatPaymentResumeTokenType {
+	expectedType := wechatPaymentResumeTokenType
+	if claims.CouponID > 0 {
+		expectedType += "_coupon"
+	}
+	if claims.CouponID < 0 || claims.TokenType != expectedType || !validWeChatCouponQuote(claims) {
 		return nil, infraerrors.BadRequest("INVALID_WECHAT_PAYMENT_RESUME_TOKEN", "wechat payment resume token type mismatch")
 	}
 	claims.OpenID = strings.TrimSpace(claims.OpenID)

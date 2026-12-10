@@ -50,7 +50,7 @@ func TestBalanceRejectionProviderWiresBothBoundaries(t *testing.T) {
 	notify, _, _, _ := balanceRejectionFixture(t)
 	svc := ProvideBillingCacheService(nil, nil, nil, nil, nil, nil, &config.Config{}, nil, notify)
 	defer svc.Stop()
-	api := ProvideAPIKeyService(nil, nil, nil, nil, nil, nil, &config.Config{}, svc, nil, nil)
+	api := ProvideAPIKeyService(nil, nil, nil, nil, nil, nil, &config.Config{}, svc, nil, nil, nil, nil)
 	require.Same(t, notify, svc.balanceRejectionNotifier)
 	require.Same(t, notify, api.balanceRejectionNotifier)
 }

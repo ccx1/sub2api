@@ -36,6 +36,7 @@ type Proxy struct {
 	BackupProxyID  *int64
 	ExpiryWarnDays int
 	RegionFallback bool `json:"-"`
+	RequireValid   bool `json:"-"`
 }
 
 func (p *Proxy) IsActive() bool {
@@ -48,6 +49,9 @@ func (p *Proxy) IsExpired(now time.Time) bool {
 }
 
 func (p *Proxy) URL() string {
+	if p.RequireValid && !IsInitialStaticProxy(p, time.Now()) {
+		return "invalid://oauth-static-proxy-required"
+	}
 	u := &url.URL{
 		Scheme: p.Protocol,
 		Host:   net.JoinHostPort(p.Host, strconv.Itoa(p.Port)),

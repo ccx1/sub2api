@@ -26,6 +26,9 @@ func NewLotteryRewards(client *ent.Client, groups GroupRepository, subscriptions
 }
 
 func (r *LotteryRewards) ValidatePrize(ctx context.Context, prize lottery.Prize) (lottery.Prize, error) {
+	if prize.Type == lottery.PrizeCoupon {
+		return r.validateCouponPrize(ctx, prize)
+	}
 	if prize.Type != lottery.PrizeSubscription {
 		return prize, nil
 	}
@@ -50,6 +53,8 @@ func (r *LotteryRewards) Grant(ctx context.Context, grant lottery.RewardGrant) e
 	switch grant.Prize.Type {
 	case lottery.PrizeBalance:
 		return r.addBalance(ctx, grant)
+	case lottery.PrizeCoupon:
+		return r.issueCoupon(ctx, grant)
 	case lottery.PrizeSubscription:
 		prize, err := r.ValidatePrize(ctx, grant.Prize)
 		if err != nil {

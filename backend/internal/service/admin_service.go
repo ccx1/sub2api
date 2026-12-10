@@ -782,6 +782,7 @@ type adminServiceImpl struct {
 	userSubRepo          UserSubscriptionRepository
 	privacyClientFactory PrivacyClientFactory
 	runtimeBlocker       AccountRuntimeBlocker
+	billingService       *BillingService
 	affiliateService     adminRechargeAffiliateAccruer
 	compositeRouteRepo   CompositeModelRouteRepository
 	compositeResolver    *CompositeRouteResolver
@@ -865,6 +866,7 @@ func NewAdminService(
 	}
 	if gateway, ok := runtimeBlocker.(*OpenAIGatewayService); ok {
 		svc.excelGrant = gateway.excelGrant
+		svc.billingService = gateway.billingService
 	}
 	return svc
 }

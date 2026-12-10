@@ -36,6 +36,7 @@ const (
 type BatchImageAccountSelectionRepository interface {
 	GetByID(ctx context.Context, id int64) (*Account, error)
 	ListSchedulableByPlatform(ctx context.Context, platform string) ([]Account, error)
+	ListSchedulableUngroupedByPlatform(ctx context.Context, platform string) ([]Account, error)
 	ListSchedulableByGroupIDAndPlatform(ctx context.Context, groupID int64, platform string) ([]Account, error)
 }
 
@@ -98,6 +99,7 @@ type batchImageExclusiveSnapshot struct {
 }
 
 type BatchImagePublicService struct {
+	UsagePolicy       *GroupUsagePolicyService
 	Repo              BatchImageRepository
 	AccountRepo       BatchImageAccountSelectionRepository
 	GroupRepo         BatchImageGroupPricingRepository
@@ -278,6 +280,9 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	}
 	exclusiveSnapshot, err := s.resolveExclusiveSnapshot(ctx, owner, account)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAccountModerationHook(ctx, account.ID); err != nil {
 		return nil, err
 	}
 	if req.BeforeGeneration != nil {
@@ -1131,6 +1136,9 @@ func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, gro
 	if groupID != nil && *groupID > 0 {
 		return s.AccountRepo.ListSchedulableByGroupIDAndPlatform(ctx, *groupID, platform)
 	}
+	if s.Config.SimpleModeGroupIsolationEnabled() {
+		return s.AccountRepo.ListSchedulableUngroupedByPlatform(ctx, platform)
+	}
 	return s.AccountRepo.ListSchedulableByPlatform(ctx, platform)
 }
 
@@ -1183,6 +1191,16 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 			if userRate != nil {
 				effectiveGroupMultiplier = *userRate
 			}
+		}
+		if s.UsagePolicy != nil {
+			state, err := s.UsagePolicy.State(ctx, owner.UserID, group.ID, effectiveGroupMultiplier)
+			if err != nil {
+				return nil, err
+			}
+			if state.Hidden {
+				return nil, ErrGroupUsageInactive
+			}
+			effectiveGroupMultiplier = state.RateMultiplier
 		}
 		groupMultiplier = effectiveGroupMultiplier
 		if group.ImageRateIndependent {

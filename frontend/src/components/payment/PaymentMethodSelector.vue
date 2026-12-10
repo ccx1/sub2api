@@ -39,11 +39,16 @@
         </span>
       </button>
     </div>
+    <div v-if="uidMethods.length" class="mt-3 flex flex-wrap gap-3">
+      <button v-for="method in uidMethods" :key="method.type" type="button" class="text-xs text-primary-600 dark:text-primary-400" @click="helpMethod = method.type as 'binance_pay' | 'okx_pay'">{{ t('uidPayment.help.open', { method: methodLabel(method) }) }}</button>
+    </div>
+    <UIDTransferHelpDialog :method="helpMethod" @close="helpMethod = null" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import UIDTransferHelpDialog from './UIDTransferHelpDialog.vue'
 import { useI18n } from 'vue-i18n'
 import { METHOD_ORDER, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from './providerConfig'
 import alipayIcon from '@/assets/icons/alipay.svg'
@@ -69,6 +74,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const helpMethod = ref<'binance_pay' | 'okx_pay' | null>(null)
+const uidMethods = computed(() => props.methods.filter(method => ['binance_pay', 'okx_pay'].includes(method.type)))
 
 const METHOD_ICONS: Record<string, string> = {
   alipay: alipayIcon,
@@ -95,6 +102,8 @@ function methodIcon(type: string): string {
 }
 
 function methodLabel(method: PaymentMethodOption): string {
+  if (method.type === 'binance_pay') return t('uidPayment.providerBinance')
+  if (method.type === 'okx_pay') return t('uidPayment.providerOKX')
   return method.display_name || t(`payment.methods.${method.type}`, method.type)
 }
 

@@ -132,6 +132,7 @@ func ProvideAdminHandlers(
 }
 
 func ProvideGatewayHandler(
+	openAIHandler *OpenAIGatewayHandler,
 	gatewayService *service.GatewayService,
 	openAIGatewayService *service.OpenAIGatewayService,
 	geminiCompatService *service.GeminiMessagesCompatService,
@@ -157,6 +158,7 @@ func ProvideGatewayHandler(
 	h.securityAuditCoordinator = coordinator
 	h.securityPolicyService = securityPolicyService
 	h.geminiCachedContentService = geminiCachedContentService
+	h.openAIHandler = openAIHandler
 	return h
 }
 

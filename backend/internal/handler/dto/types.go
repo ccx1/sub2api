@@ -64,6 +64,7 @@ type APIKey struct {
 	Key               string            `json:"key"`
 	Name              string            `json:"name"`
 	GroupID           *int64            `json:"group_id"`
+	GroupIDs          []int64           `json:"group_ids"`
 	Status            string            `json:"status"`
 	IPWhitelist       []string          `json:"ip_whitelist"`
 	IPBlacklist       []string          `json:"ip_blacklist"`
@@ -633,12 +634,13 @@ type BatchUpdateRedeemCodesRequest struct {
 
 // UsageLog 是普通用户接口使用的 usage log DTO（不包含管理员字段）。
 type UsageLog struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	APIKeyID  int64  `json:"api_key_id"`
-	AccountID int64  `json:"account_id"`
-	RequestID string `json:"request_id"`
-	Model     string `json:"model"`
+	ImageFailureReason string `json:"image_failure_reason,omitempty"`
+	ID                 int64  `json:"id"`
+	UserID             int64  `json:"user_id"`
+	APIKeyID           int64  `json:"api_key_id"`
+	AccountID          int64  `json:"account_id"`
+	RequestID          string `json:"request_id"`
+	Model              string `json:"model"`
 	// ResponseModel is the final model that actually answered the request. It is
 	// only populated for regular users when the record's channel enables
 	// features_config.expose_response_model and it differs from Model. The

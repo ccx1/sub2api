@@ -61,6 +61,7 @@ type videoLifecycleFixture struct {
 	logs          *imageSettlementUsageRepo
 	key           *service.APIKey
 	actor         string
+	createPath    string
 	upstreamCalls atomic.Int32
 }
 
@@ -73,7 +74,8 @@ func newVideoLifecycleFixture(t *testing.T) *videoLifecycleFixture {
 		require.Equal(t, "Bearer video-key", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos":
+		case r.Method == http.MethodPost && (r.URL.Path == "/v1/videos" || r.URL.Path == "/v1/videos/generations"):
+			f.createPath = r.URL.Path
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			require.Equal(t, int64(30), gjson.GetBytes(body, "seconds").Int())
@@ -126,6 +128,11 @@ func newVideoLifecycleFixture(t *testing.T) *videoLifecycleFixture {
 		c.Set(string(middleware.ContextKeyUser), subject)
 	})
 	f.engine.POST("/v1/videos", func(c *gin.Context) {
+		if !f.h.TryOpenAIVideoGeneration(c) {
+			c.AbortWithStatus(404)
+		}
+	})
+	f.engine.POST("/v1/videos/generations", func(c *gin.Context) {
 		if !f.h.TryOpenAIVideoGeneration(c) {
 			c.AbortWithStatus(404)
 		}
@@ -188,6 +195,27 @@ func TestOpenAIVideoHandlerLifecycleOwnershipAndSingleSettlement(t *testing.T) {
 	require.Equal(t, 409, w.Code, w.Body.String())
 	require.Equal(t, before, f.upstreamCalls.Load())
 	f.slots.assertReleased(t)
+}
+
+func TestOpenAIVideoHandlerAliasKeepsAccountPathAndSingleSettlement(t *testing.T) {
+	for _, alias := range []string{"/v1/videos", "/v1/videos/generations"} {
+		t.Run(alias, func(t *testing.T) {
+			f := newVideoLifecycleFixture(t)
+			f.accounts[0].Credentials["openai_video_create_path"] = "/v1/videos/generations"
+			w := f.request(http.MethodPost, alias, `{"model":"video-model","seconds":30}`)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Equal(t, "/v1/videos/generations", f.createPath)
+			id := gjson.Get(w.Body.String(), "id").String()
+			require.True(t, service.IsOpenAIVideoTaskID(id))
+			require.Zero(t, f.billing.settlement)
+			for range 2 {
+				w = f.request(http.MethodGet, "/v1/videos/"+id, "")
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			}
+			require.Equal(t, 1, f.billing.settlement)
+			f.slots.assertReleased(t)
+		})
+	}
 }
 
 func TestOpenAIVideoHandlerConcurrentCompletionAndFailedSettlementRetry(t *testing.T) {

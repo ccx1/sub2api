@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -23,6 +24,11 @@ import (
 
 func normalizeOpenAIResponsesNamespaces(c *gin.Context, account *Account, body []byte, transport OpenAIUpstreamTransport, passthroughEnabled, compactPath bool) ([]byte, error) {
 	var err error
+	if compactPath {
+		if err := ValidateOpenAICompactStandaloneInput(body); err != nil {
+			return nil, err
+		}
+	}
 	if shouldFlattenOpenAIResponsesNamespaces(account, transport, passthroughEnabled, compactPath) {
 		body, err = flattenOpenAIResponsesNamespaces(c, body)
 		if err != nil {
@@ -33,7 +39,12 @@ func normalizeOpenAIResponsesNamespaces(c *gin.Context, account *Account, body [
 	}
 	if shouldStripOpenAIResponsesInputNamespaces(account, transport, passthroughEnabled) {
 		keepToolCallNamespaces := shouldKeepOpenAIResponsesToolCallNamespaces(account, transport, passthroughEnabled, compactPath, body)
-		body, err = stripOpenAIResponsesInputNamespaces(body, keepToolCallNamespaces)
+		body, err = stripOpenAIResponsesInputNamespacesWithOptions(body, openAIResponsesInputNamespaceStripOptions{
+			keepStandaloneAgentNamespaces: true,
+			keepToolCallNamespaces:        keepToolCallNamespaces,
+			keepExternalMessageNamespaces: shouldKeepOpenAIResponsesExternalMessageNamespaces(account, transport, passthroughEnabled, compactPath),
+			compactPath:                   compactPath,
+		})
 		if err != nil {
 			setOpsUpstreamError(c, http.StatusBadRequest, err.Error(), "")
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error(), "param": "input"}})
@@ -239,6 +250,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// The SDK adapter owns Lite declarations, custom tools, replay item IDs,
 	// namespaces and compaction. Do not lower them to generic OpenAI API shapes.
 	if account.IsCopilotSDKEnabled() {
+		body, _ = apicompat.ApplyCodexLegacyContext(ctx, body)
 		view := newOpenAIRequestView(body)
 		SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
 		return s.forwardOpenAIPassthrough(ctx, c, account, body, body, view.Model, false,
@@ -252,7 +264,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if normalized {
 		body = normalizedBody
 	}
-	legacyIngressBody, legacyIngressChanged, legacyIngressErr := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
+	legacyIngressBody, legacyIngressChanged, legacyIngressErr := normalizeOpenAIResponsesLegacyIngressScanned(s.cfg, body, openAIIngressScan(c))
 	if legacyIngressErr != nil {
 		return nil, legacyIngressErr
 	}
@@ -877,11 +889,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// ollama.com 以 400 拒绝）。在 `!isCodexCLI` 归一化块之后独立调用：非 Codex 时
 	// 位于平台字段归一化之后，不跳过原有平台 switch（patch 按追加顺序应用，set 在
 	// 先前的 delete/set 之后生效）；Codex 请求不做归一化，直接按 body 现值判定。
-	if clampedCap, ok := ollamaCloudResponsesMaxOutputTokensClamp(account, upstreamModel, body); ok {
+	if clampedCap, ok, sourceField := ollamaCloudResponsesMaxOutputTokensClamp(account, upstreamModel, body); ok {
 		markPatchSet("max_output_tokens", clampedCap)
+		if sourceField == "max_tokens" {
+			markPatchDelete("max_tokens")
+		}
 	}
 	if wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 &&
-		!account.IsOpenAIApiKey() && !account.QwenSessionCacheEnabled() && gjson.GetBytes(body, "previous_response_id").Exists() {
+		!account.IsOpenAIApiKey() && !account.QwenSessionCacheEnabled() && !isPlainCompositeHTTPPointer(ctx) && gjson.GetBytes(body, "previous_response_id").Exists() {
 		markPatchDelete("previous_response_id")
 	}
 	if openAIRequestBodyMayContainEmptyBase64InputImage(body) {
@@ -1037,10 +1052,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	// Get access token. Non-WS attempts re-read the authoritative account and
 	// refresh this token immediately before building the request below.
-	token, _, err := s.GetAccessToken(ctx, account)
+	token, _, err := s.GetRequestCredential(ctx, c, account)
 	if err != nil {
 		return nil, err
 	}
+	ctx = withOpenAICredentialOwnerFromGin(ctx, c, account)
 	SetOpsUpstreamModel(c, upstreamModel)
 
 	// Native WS keeps its retry policy. HTTP SSE acceleration may fall back
@@ -1347,6 +1363,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	nativeHTTPAttempts := 0
 	compactModelFallbackRetried := false
 	agentTaskRecoveryTried := false
+	// #8933: the whole request gets at most one extra attempt after an upstream
+	// connection reset that happened before any byte reached the client. The
+	// retry stays on the same account and is invisible to failover accounting.
+	connectionResetRetryUsed := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	// HTTP 400 and pre-output SSE rejection share one same-account retry.
 	recoverInvalidEncryptedContentHTTP := func(resp *http.Response, rejection []byte) (bool, error) {
@@ -1389,10 +1409,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, admissionErr
 		}
 		account = latest
-		token, _, err = s.GetAccessToken(ctx, account)
+		token, _, err = s.GetRequestCredential(ctx, c, account)
 		if err != nil {
 			return nil, err
 		}
+		ctx = withOpenAICredentialOwnerFromGin(ctx, c, account)
 
 		// Build upstream request
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
@@ -1448,6 +1469,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if err := checkAPIKeyLongContextRequestBeforeForward(ctx, c, upstreamReq, upstreamModel, billingModel); err != nil {
 			return nil, err
 		}
+		attemptOutputSizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		resp, err := func() (*http.Response, error) {
 			stop := s.startOpenAIHeaderWaitKeepalive(c, reqStream)
 			defer stop()
@@ -1479,6 +1501,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			if headerGuard != nil {
 				headerGuard.close()
+			}
+			// #8933: a reset/EOF on the established upstream connection failed this
+			// request before the first client byte. The same account is still healthy
+			// (the shared connection died), so replay once on a fresh connection
+			// instead of turning the incident into an account failure / 502.
+			if terminal, handled := terminateOpenAIConsumedHTTP2PeerReset(ctx, c, account, err); handled {
+				return nil, terminal
+			}
+			if !connectionResetRetryUsed && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && openAIUpstreamResetRetryAllowed(
+				c, upstreamReq, ctx, attemptOutputSizeBefore, isOpenAIUpstreamConnectionResetError(err),
+			) {
+				connectionResetRetryUsed = true
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once on the same account after upstream connection reset before any client output (account: %s): %v", account.Name, err)
+				continue
 			}
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
 			// a failover so the handler switches to a healthy account, and temporarily
@@ -1630,6 +1666,29 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 
 			if err != nil {
+				// #8933: the upstream stream was reset after the connection was
+				// established but before any byte reached the client. Replay once on
+				// the same account; the reset is a transport incident, not an account
+				// failure, so no failover/health bookkeeping is involved.
+				var resetFailoverErr *UpstreamFailoverError
+				var consumedReset *openAIConsumedHTTP2ResetError
+				if errors.As(err, &consumedReset) {
+					partial := openAIStreamIdlePartialResult(c, streamResult, resp.Header, originalModel, billingModel, upstreamModel, serviceTier, reasoningEffort, startTime)
+					if partial != nil {
+						partial.ObservedUsageOnError = true
+					}
+					return partial, err
+				}
+				if !connectionResetRetryUsed && errors.As(err, &resetFailoverErr) && openAIUpstreamResetRetryAllowed(
+					c, upstreamReq, ctx, attemptOutputSizeBefore, resetFailoverErr.ConnectionResetBeforeOutput,
+				) {
+					connectionResetRetryUsed = true
+					if resp.Body != nil {
+						_ = resp.Body.Close()
+					}
+					logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once on the same account after upstream stream connection reset before any client output (account: %s): %v", account.Name, err)
+					continue
+				}
 				if errors.Is(err, errGatewayContextRejection) {
 					partial := openAIStreamIdlePartialResult(c, streamResult, resp.Header, originalModel, billingModel, upstreamModel, serviceTier, reasoningEffort, startTime)
 					if partial != nil {
@@ -1998,6 +2057,9 @@ func shouldAdaptDeepSeekResponsesClientTools(account *Account, body []byte, comp
 }
 
 func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token string, isStream bool, promptCacheKey string, isCodexCLI bool) (*http.Request, error) {
+	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
+		return nil, err
+	}
 	ctx = context.WithValue(ctx, openAIRecoverySendGinKey{}, c)
 	if account.IsSIWCEnabled() {
 		return s.buildSIWCRequest(ctx, c, body, token)
@@ -2037,10 +2099,14 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		targetURL = openaiPlatformAPIURL
 	}
 	targetURL = appendOpenAIResponsesRequestPathSuffix(targetURL, openAIResponsesRequestPathSuffix(c))
+	var addressErr error
+	targetURL, addressErr = resolveOpenAIOAuthAddress(ctx, s.settingService, account, targetURL)
+	if addressErr != nil {
+		return nil, addressErr
+	}
 
-	// DeepSeek / Kimi 原生 Responses 端点为无状态实现：强制 store=false、清除
-	// previous_response_id，避免携带状态字段被上游拒绝。
-	body = normalizeDeepSeekResponsesRequestBody(account, body)
+	// 已确认归属的原生续链必须保留原指针；无状态上游可明确拒绝，不能静默丢失历史。
+	body = normalizeCNResponsesRequestBody(account, body, isPlainCompositeHTTPPointer(ctx))
 	if err := validateMode1StagedRequest(c, account, body); err != nil {
 		return nil, err
 	}
@@ -2069,7 +2135,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	// Set headers specific to OAuth accounts (ChatGPT internal API)
 	if account.UsesOpenAICodexProtocol() {
 		// Required: set Host for ChatGPT API (must use req.Host, not Header.Set)
-		req.Host = "chatgpt.com"
+		req.Host = req.URL.Host
 		if err := resolveAndSetOpenAIChatGPTAccountHeaders(ctx, s.accountRepo, req.Header, account); err != nil {
 			return nil, fmt.Errorf("resolve chatgpt account headers: %w", err)
 		}
@@ -2193,6 +2259,10 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	}
 	if err := checkAPIKeyLongContextRequestBeforeForward(ctx, c, req); err != nil {
 		return nil, err
+	}
+	req = withDeepseekWireFiles(req, account, APIProtocolResponses, body)
+	if err := verifyDeepseekFileDestination(req.Context(), s.cache, account, req.URL); err != nil {
+		return nil, writeDeepseekReferenceError(c, err)
 	}
 	return req, nil
 }

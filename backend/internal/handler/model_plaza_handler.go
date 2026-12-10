@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -138,6 +139,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	var allowedGroups map[int64]struct{}
 	var restrictPublicGroups bool
 	var userRates map[int64]float64
+	var agentRates map[int64]float64
 	var deniedModels map[int64][]string
 	if authed {
 		allowedGroups, restrictPublicGroups, err = h.apiKeyService.GetUserGroupVisibility(c.Request.Context(), subject.UserID)
@@ -148,9 +150,14 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 		}
 		userRates, err = h.apiKeyService.GetUserGroupRates(c.Request.Context(), subject.UserID)
 		if err != nil {
-			// 专属倍率仅是展示增强，失败降级为分组默认倍率。
-			slog.Warn("model_plaza_user_rates_failed", "error", err, "user_id", subject.UserID)
-			userRates = nil
+			// A personalized price cannot be replaced with a public price on read failure.
+			response.ErrorFrom(c, err)
+			return
+		}
+		agentRates, err = h.apiKeyService.GetAgentSellingMultipliers(c.Request.Context(), subject.UserID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
 		deniedModels, err = h.apiKeyService.GetUserGroupDeniedModels(c.Request.Context(), subject.UserID)
 		if err != nil {
@@ -161,9 +168,49 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	}
 
 	visible := filterPlazaVisibleGroups(groups, allowedGroups, restrictPublicGroups)
+	if authed {
+		filtered := visible[:0]
+		for _, group := range visible {
+			state, policyErr := h.apiKeyService.CheckGroupUsagePolicy(c.Request.Context(), subject.UserID,
+				&service.Group{ID: group.ID, RateMultiplier: group.RateMultiplier})
+			if errors.Is(policyErr, service.ErrGroupUsageInactive) {
+				continue
+			}
+			if policyErr != nil {
+				response.ErrorFrom(c, policyErr)
+				return
+			}
+			if state.Qualified {
+				qualifiedRate := state.RateMultiplier
+				if factor, ok := agentRates[group.ID]; ok {
+					qualifiedRate *= factor
+				}
+				if userRates == nil {
+					userRates = make(map[int64]float64)
+				}
+				if rate, ok := userRates[group.ID]; !ok || qualifiedRate < rate {
+					userRates[group.ID] = qualifiedRate
+				}
+			}
+			filtered = append(filtered, group)
+		}
+		visible = filtered
+	}
 
 	c.Writer.Header().Add("Vary", "Accept-Language")
 	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"), deniedModels)
+	for i := range out {
+		if factor, ok := agentRates[out[i].ID]; ok {
+			out[i].ImageRateMultiplier *= factor
+			out[i].VideoRateMultiplier *= factor
+			for j := range out[i].Models {
+				if p := out[i].Models[j].Pricing; p != nil && p.ImageMinimumCharge != nil {
+					v := *p.ImageMinimumCharge * factor
+					p.ImageMinimumCharge = &v
+				}
+			}
+		}
+	}
 	response.Success(c, modelPlazaResponse{
 		Description:  rt.Description,
 		USDToCNYRate: rt.USDToCNYRate,

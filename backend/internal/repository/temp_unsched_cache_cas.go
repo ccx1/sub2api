@@ -17,6 +17,11 @@ var tempUnschedDeleteCAS = redis.NewScript(`
  return 1
 `)
 
+func (c *tempUnschedCache) DeleteTempUnschedIfMatch(ctx context.Context, id int64, expected *service.TempUnschedState) error {
+	_, err := c.DeleteTempUnschedIfUnchanged(ctx, id, expected)
+	return err
+}
+
 func (c *tempUnschedCache) DeleteTempUnschedIfUnchanged(ctx context.Context, id int64, expected *service.TempUnschedState) (bool, error) {
 	if id <= 0 || expected == nil {
 		return false, nil

@@ -58,6 +58,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // request capture manager
 		nil, // entClient
 		nil, // redis
+		nil, // poolGuardUpstream
 		&service.OpsMetricsCollector{},
 		&service.OpsAggregationService{},
 		&service.OpsAlertEvaluatorService{},

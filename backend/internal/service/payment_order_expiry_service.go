@@ -17,7 +17,7 @@ const (
 	// that only one instance issues the upstream payment-provider calls per cycle.
 	paymentOrderExpiryLeaderLockKey = "payment:order:expiry:leader"
 	// paymentOrderExpiryLeaderLockTTL must exceed the combined reconcile + expiry
-	// timeouts (2 * expiryCheckTimeout) so the lock never expires mid-run.
+	// timeouts (5 * expiryCheckTimeout) so the lock never expires mid-run.
 	paymentOrderExpiryLeaderLockTTL = 3 * time.Minute
 )
 
@@ -96,6 +96,28 @@ func (s *PaymentOrderExpiryService) runOnce() {
 		return
 	}
 	defer release()
+	rateCtx, rateCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	if err := s.paymentSvc.configService.syncDuePaymentRates(rateCtx); err != nil {
+		slog.Warn("[PaymentOrderExpiry] payment rate synchronization failed", "error", err)
+	}
+	rateCancel()
+	for _, reconcile := range []struct {
+		name string
+		run  func(context.Context) (int, error)
+	}{
+		{"Binance", s.paymentSvc.ReconcileBinancePaymentOrders},
+		{"OKX", s.paymentSvc.ReconcileOKXPaymentOrders},
+		{"BEpusdt", s.paymentSvc.ReconcileBEpusdtPaymentOrders},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+		recovered, err := reconcile.run(ctx)
+		cancel()
+		if err != nil {
+			slog.Warn("[PaymentOrderExpiry] failed to reconcile UID orders", "provider", reconcile.name, "error", err)
+		} else if recovered > 0 {
+			slog.Info("[PaymentOrderExpiry] reconciled UID orders", "provider", reconcile.name, "count", recovered)
+		}
+	}
 
 	reconcileCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
 	recovered, err := s.paymentSvc.ReconcilePendingPaymentOrders(reconcileCtx)

@@ -84,6 +84,9 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 	if err := accrueSharedPoolEarnings(ctx, tx, cmd, result); err != nil {
 		return nil, err
 	}
+	if err := insertAgentSettlement(ctx, tx, cmd); err != nil {
+		return nil, err
+	}
 	if len(cmd.SettlementReceipt) > 0 {
 		if err := writeUsageBillingSettlementReceipt(ctx, tx, cmd); err != nil {
 			return nil, err
@@ -186,6 +189,9 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 		}
 	}()
 
+	if err := guardBatchImageHoldTransition(ctx, tx, cmd); err != nil {
+		return nil, err
+	}
 	applied, err := r.claimUsageBillingRequest(ctx, tx, cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint)
 	if err != nil {
 		return nil, err

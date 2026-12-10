@@ -1,11 +1,14 @@
 export default {
   title: 'Lucky draw',
-  prizeTypes: { balance: 'Balance reward', subscription: 'Subscription days', fragment: 'Fragments', custom: 'Custom prize', none: 'Better luck next time' },
+  prizeTypes: { balance: 'Balance reward', subscription: 'Subscription days', coupon: 'Recharge coupon', fragment: 'Fragments', custom: 'Custom prize', none: 'Better luck next time' },
   status: { fulfilled: 'Delivered', pending: 'Pending delivery', none: 'No prize' },
   common: { save: 'Save all settings', saving: 'Saving…', cancel: 'Cancel', confirm: 'Confirm', edit: 'Edit', remove: 'Remove',
     reload: 'Reload settings', retry: 'Retry', refresh: 'Refresh', search: 'Search', loading: 'Loading…', failed: 'Operation failed. Please retry.',
     status: 'Status', actions: 'Actions', all: 'All', id: 'ID', time: 'Time', unlimited: 'Unlimited' },
   admin: {
+    couponTemplate: 'Coupon template', chooseCoupon: 'Choose a coupon template', couponUnavailable: 'Issuance unavailable',
+    couponsFailed: 'Could not load coupon templates', noCouponTemplates: 'No templates yet. Create one in Recharge coupons first.',
+    couponHint: 'Each win issues one coupon, valid from issuance. Template and lifetime user caps apply. Disabled or exhausted templates roll back the whole draw without spending chances, including all ten results in a batch.',
     guaranteeTitle: 'Guaranteed prizes', guaranteeEnabled: 'Enable guaranteed prizes', guaranteeMode: 'Guarantee mode', guaranteeThreshold: 'Draw threshold N',
     guaranteeInterval: 'Guarantee every N draws', guaranteeMiss: 'Guarantee after consecutive misses', guaranteePrizes: 'Guaranteed prize pool (select one or more)',
     guaranteeHint: 'A guarantee replaces the regular result and uses only that draw’s chance. Available selected prizes have equal chances, regardless of their regular draw odds.',
@@ -64,6 +67,7 @@ export default {
     manualConfirmHint: 'Complete delivery of this custom prize before marking the record as delivered.',
     retryHint: 'Retry the same winning record without drawing again or spending another chance.', fulfillSuccess: 'Prize delivery updated',
     errors: {
+      couponInvalid: 'Choose a coupon template available for issuance',
       guaranteeInvalid: 'Choose a valid guarantee mode and a whole draw threshold from 1 to 1000000',
       guaranteePrizesInvalid: 'Select 1–100 unique enabled participating prizes; no-prize outcomes cannot be selected',
       invitationInvalid: 'Use 1–10000 whole invitees and reward chances, and positive minimum recharge up to one trillion with at most two decimal places; zero is allowed when disabled',
@@ -83,6 +87,7 @@ export default {
     }
   },
   user: {
+    couponPrize: '{name} · 1 coupon', couponDelivered: 'The coupon is in your account and can be used for a recharge', myCoupons: 'View my coupons',
     guaranteed: 'Guaranteed win',
     prizePool: 'Prize pool', viewPrizePool: 'View prize pool', prizePoolEmpty: 'No prizes to display', previousPrizes: 'Previous prizes', nextPrizes: 'Next prizes',
     prizePage: 'Page {page} / {pages}', pausePrizes: 'Pause prize carousel', resumePrizes: 'Resume prize carousel', invitationEarnedCount: '{count} chances earned',

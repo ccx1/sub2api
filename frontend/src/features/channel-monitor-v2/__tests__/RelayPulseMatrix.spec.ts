@@ -82,6 +82,40 @@ function metrics(requestCount: number): MonitorMetric {
 }
 
 describe('RelayPulseMatrix', () => {
+  it('distinguishes empty windows from successful traffic when counts and throughput are private', () => {
+    const row = (hasSamples: boolean) => ({
+      platform: 'openai', model: hasSamples ? 'active' : 'empty',
+      metrics: { ...metrics(0), has_samples: hasSamples, rpm: 0, tpm: 0 },
+      health, buckets: [],
+    })
+    const wrapper = mount(RelayPulseMatrix, { props: {
+      rows: [row(false), row(true)], coverage: {
+        requested_start: '2026-08-01T00:00:00Z', requested_end: '2026-08-01T00:03:00Z',
+        coverage_start: '2026-08-01T00:00:00Z', data_through: '2026-08-01T00:03:00Z',
+        computed_at: '2026-08-01T00:03:00Z', aggregation_lag_seconds: 0, coverage_complete: true, bucket_seconds: 60,
+      }, healthMode: 'overall', showThroughput: false,
+    } })
+    const rates = wrapper.findAll('.matrix-row:not(.matrix-header)').map(item => item.find('.summary-value').text())
+    expect(rates).toHaveLength(2)
+    expect(rates[0]).not.toContain('100.0%')
+    expect(rates[1]).toContain('100.0%')
+  })
+
+  it('keeps the row state light aligned with coarse health when samples are private', () => {
+    const wrapper = mount(RelayPulseMatrix, { props: {
+      rows: [{
+        platform: 'openai', model: 'active',
+        metrics: { ...metrics(0), has_samples: true, rpm: 0, tpm: 0 },
+        health: { ...health, score: null, error_rate_score: null }, buckets: [],
+      }], coverage: {
+        requested_start: '2026-08-01T00:00:00Z', requested_end: '2026-08-01T00:03:00Z',
+        coverage_start: '2026-08-01T00:00:00Z', data_through: '2026-08-01T00:03:00Z',
+        computed_at: '2026-08-01T00:03:00Z', aggregation_lag_seconds: 0, coverage_complete: true, bucket_seconds: 60,
+      }, healthMode: 'overall', showThroughput: false,
+    } })
+    expect(wrapper.find('.status-dot').classes()).toContain('health-warning')
+  })
+
   it('shows privacy-safe hover tooltips and multi-band colors without click modal', async () => {
     const wrapper = mount(RelayPulseMatrix, {
       props: {

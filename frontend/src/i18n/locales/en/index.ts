@@ -30,12 +30,22 @@ import codexTicketSettings from './codexTicketSettings'
 import codexTicketCoverage from './codexTicketCoverage'
 import codexModelQuality from './codexModelQuality'
 import codexRequestStrategy from './codexRequestStrategy'
+import oauthAddressPolicy from './oauthAddressPolicy'
 import proxyGroups from './proxyGroups'
 import accountProxyGroups from './accountProxyGroups'
+import mediaGeneration from './mediaGeneration'
+import oauthOps from './oauthOps'
+import errorInsights from './errorInsights'
+import modelTrace from './modelTrace'
 
 import requestTiming from './requestTiming'
 
+import coupon from './coupon'
+import uidPayment from './uidPayment'
+
 export default {
+  uidPayment,
+  coupon,
   creditDisplay: defaultCreditDisplayMessages('en'),
   lottery,
   usageApi,
@@ -70,7 +80,12 @@ export default {
   codexTicketCoverage,
   codexModelQuality,
   codexRequestStrategy,
+  oauthAddressPolicy,
   proxyGroups,
   accountProxyGroups,
+  mediaGeneration,
+  oauthOps,
+  errorInsights,
+  modelTrace,
 }
 import twoFAAdmission from './twoFAAdmission'

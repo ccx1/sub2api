@@ -175,7 +175,9 @@ function emptyRow(p: PlatformQuotaPlatform): QuotaRow {
 function normalize(items: PlatformQuotaItem[]): QuotaRow[] {
   const byPlatform = new Map<PlatformQuotaPlatform, PlatformQuotaItem>()
   for (const it of items) byPlatform.set(it.platform, it)
-  return platformQuotaPlatforms().map((p) => {
+  // 整体替换提交必须保留后端新增平台，避免未编辑的配额被静默清除。
+  const platforms = new Set([...platformQuotaPlatforms(), ...byPlatform.keys()])
+  return [...platforms].map((p) => {
     const it = byPlatform.get(p)
     if (!it) return emptyRow(p)
     return {

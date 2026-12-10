@@ -10,8 +10,29 @@ func validateAccountAdoptedOptions(account *Account) error {
 	if account == nil {
 		return nil
 	}
+	if err := validateOpenAIVideoCreatePath(account, account.Credentials); err != nil {
+		return err
+	}
 	if err := ValidateAccountProbePenaltyExtra(account.Extra); err != nil {
 		return err
+	}
+	if raw, exists := account.Extra["claude_tool_text_recovery"]; exists {
+		enabled, ok := raw.(bool)
+		if !ok || enabled && (account.Platform != PlatformAnthropic || account.Type != AccountTypeAPIKey || account.IsVM2APIExecution() || account.IsShadow() || account.IsAnthropicPayloadPassthroughEnabled()) {
+			return infraerrors.BadRequest("INVALID_CLAUDE_TOOL_RECOVERY", "tool text recovery requires a local Anthropic API key without original payload mode")
+		}
+	}
+	if raw, exists := account.Extra["anthropic_payload_passthrough"]; exists {
+		enabled, ok := raw.(bool)
+		if !ok || enabled && !account.IsAnthropicPayloadPassthroughEnabled() {
+			return infraerrors.BadRequest("INVALID_ANTHROPIC_PAYLOAD_MODE", "Original payload mode requires an Anthropic API key with compatibility passthrough enabled")
+		}
+	}
+	if raw, exists := account.Extra[grokSkipServerErrorPauseExtraKey]; exists {
+		enabled, ok := raw.(bool)
+		if !ok || enabled && account.Platform != PlatformGrok {
+			return infraerrors.BadRequest("INVALID_GROK_SERVER_PAUSE", "Grok server-error pause override requires a Grok account")
+		}
 	}
 	if raw, exists := account.Extra["cache_ttl_billing_from_request"]; exists {
 		enabled, ok := raw.(bool)

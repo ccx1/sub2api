@@ -18,8 +18,15 @@ import (
 // compatStreamSideEffectsRepo records the account-health writes made by the rate limit service.
 type compatStreamSideEffectsRepo struct {
 	stubOpenAIAccountRepo
+	healthRow      *Account
 	rateLimitCalls []time.Time
 	errorCalls     []string
+}
+
+func (r *compatStreamSideEffectsRepo) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		return r.SetError(ctx, expected.ID, mutation.Message)
+	})
 }
 
 func (r *compatStreamSideEffectsRepo) SetRateLimited(_ context.Context, _ int64, resetAt time.Time) error {
@@ -67,7 +74,9 @@ const compatStreamAuthErrorEvent = `{"type":"error","status":401,"error":{"code"
 
 func newCompatStreamSideEffectsService(sse string) (*OpenAIGatewayService, *compatStreamSideEffectsRepo, *Account) {
 	account := compatStreamSideEffectsAccount()
+	row := credentialHealthFixtureSnapshot(&account)
 	repo := &compatStreamSideEffectsRepo{stubOpenAIAccountRepo: stubOpenAIAccountRepo{accounts: []Account{account}}}
+	repo.healthRow = row
 	svc := &OpenAIGatewayService{
 		accountRepo:      repo,
 		rateLimitService: &RateLimitService{accountRepo: repo},

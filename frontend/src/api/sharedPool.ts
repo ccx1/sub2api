@@ -1,4 +1,5 @@
 import { apiClient, buildApiUrl } from './client'
+import type { CostGuardConfig } from './admin/costGuard'
 import type { AccountExecutionMode } from '@/utils/accountExecution'
 import type { VM2APIStatus } from './admin/vm2api'
 import type { Account, AccountUsageInfo, ClaudeModel } from '@/types'
@@ -33,6 +34,11 @@ export interface SharedPoolOverview extends SharedPoolCapacity {
   updated_at: string; tiers: SharedPoolTier[]
 }
 export interface SharedAccount {
+  upstream_cost_guard_revision?: string
+  upstream_cost_guard?: CostGuardConfig
+  codex_request_compression?: boolean
+  openai_chat_session_id?: boolean
+  account_scheduling_threshold?: number | null
   image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
@@ -76,6 +82,11 @@ export interface SharedExclusiveState {
 }
 export interface ExclusiveUserGroup { id: number; name: string; platform: SharedPlatform; exclusive_owner_user_id: number }
 export interface SharedAccountInput {
+  upstream_cost_guard_revision?: string
+  upstream_cost_guard?: CostGuardConfig
+  codex_request_compression?: boolean
+  openai_chat_session_id?: boolean
+  account_scheduling_threshold?: number | null
   image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
@@ -98,8 +109,12 @@ export interface SharedAccountInput {
 export interface SharedAccountAllocationInput {
   group_ids?: number[]; admin_disabled?: boolean; enabled?: boolean; subscription_tier?: string; priority?: number
 }
-export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'image_input_models' | 'openai_rpm_limit' | 'web_search_emulation' | 'openai_image_size_tiers' | 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
+export type SharedAccountUpdateInput = Pick<SharedAccountInput, 'upstream_cost_guard_revision' | 'upstream_cost_guard' | 'codex_request_compression' | 'openai_chat_session_id' | 'account_scheduling_threshold' | 'image_input_models' | 'openai_rpm_limit' | 'web_search_emulation' | 'openai_image_size_tiers' | 'execution_mode' | 'vm2api_connection_id' | 'name' | 'platform' | 'type' | 'concurrency' | 'proxy_url' | 'enabled' | 'protection_enabled' | 'daily_cooldown' | 'excel_bps_enabled' | 'excel_bps_options' | 'prism_browser_enabled' | 'prism_browser_models' | 'openai_request_timezone'>
 export interface SharedAccountImportDefaults {
+  upstream_cost_guard?: CostGuardConfig
+  codex_request_compression?: boolean
+  openai_chat_session_id?: boolean
+  account_scheduling_threshold?: number | null
   image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'
@@ -118,6 +133,10 @@ export interface SharedConfig extends SharedSettlementPolicy {
   import_defaults?: SharedAccountImportDefaults
 }
 export interface SharedImportDefaults {
+  upstream_cost_guard?: CostGuardConfig
+  codex_request_compression?: boolean
+  openai_chat_session_id?: boolean
+  account_scheduling_threshold?: number | null
   image_input_models?: string[]
 	openai_rpm_limit?: number
 	web_search_emulation?: 'default' | 'enabled' | 'disabled'

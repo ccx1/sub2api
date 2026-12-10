@@ -1040,7 +1040,9 @@ func buildUsageWhere(filter *service.OpsDashboardFilter, start, end time.Time, s
 		clauses = append(clauses, fmt.Sprintf("ul.group_id = $%d", idx))
 		idx++
 	}
-	if platform != "" {
+	if filter != nil && filter.OpenAIOAuthOnly {
+		clauses = append(clauses, openAIOAuthAccountSQL("ul.account_id"), oauthPoolIDsSQL("ul.account_id", filter))
+	} else if platform != "" {
 		// Prefer group.platform when available; fall back to account.platform so we don't
 		// drop rows where group_id is NULL.
 		join = "LEFT JOIN groups g ON g.id = ul.group_id LEFT JOIN accounts a ON a.id = ul.account_id"

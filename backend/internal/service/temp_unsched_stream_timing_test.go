@@ -158,7 +158,7 @@ func TestAttemptTempUnschedulable_StreamPhaseAndTriggerCount(t *testing.T) {
 		"scope":            "account",
 	})
 	midLegacy := withTempUnschedStreamPhase(context.Background(), tempUnschedPhaseMidStreamLegacy)
-	require.Equal(t, tempUnschedTriggered, svc.attemptTempUnschedulable(midLegacy, legacy429, http.StatusTooManyRequests, rateBody))
+	require.Equal(t, tempUnschedNoMatch, svc.attemptTempUnschedulable(midLegacy, legacy429, http.StatusTooManyRequests, rateBody), "API-key 429 must ignore legacy stream cooldown rules")
 
 	before429 := tempUnschedTimingAccount(map[string]any{
 		"error_code":       float64(429),
@@ -168,7 +168,7 @@ func TestAttemptTempUnschedulable_StreamPhaseAndTriggerCount(t *testing.T) {
 		"stream_timing":    TempUnschedStreamBefore,
 	})
 	require.Equal(t, tempUnschedNoMatch, svc.attemptTempUnschedulable(midLegacy, before429, http.StatusTooManyRequests, rateBody))
-	require.Equal(t, tempUnschedTriggered, svc.attemptTempUnschedulable(context.Background(), before429, http.StatusTooManyRequests, rateBody))
+	require.Equal(t, tempUnschedNoMatch, svc.attemptTempUnschedulable(context.Background(), before429, http.StatusTooManyRequests, rateBody))
 	repo.reasons = nil
 
 	counted := tempUnschedTimingAccount(map[string]any{

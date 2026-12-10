@@ -3401,6 +3401,61 @@
             </div>
           </div>
 
+          <div class="card">
+            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <h2 id="settings-section-qq-connect" tabindex="-1" class="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.qqConnect.title") }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.qqConnectLogin" :user-id="authStore.user?.id" />
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                {{ t("admin.settings.qqConnect.description") }}
+              </p>
+            </div>
+            <div class="space-y-4 p-6">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-900 dark:text-white">
+                  {{ t("admin.settings.qqConnect.enable") }}
+                </span>
+                <Toggle v-model="form.qq_connect_enabled" :aria-label="t('admin.settings.qqConnect.enable')" />
+              </div>
+              <div v-if="form.qq_connect_enabled" class="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label for="qq-connect-app-id" class="input-label">{{ t("admin.settings.qqConnect.appId") }}</label>
+                  <input id="qq-connect-app-id" v-model.trim="form.qq_connect_app_id" type="text" class="input" />
+                </div>
+                <div>
+                  <label for="qq-connect-app-key" class="input-label">{{ t("admin.settings.qqConnect.appKey") }}</label>
+                  <input
+                    id="qq-connect-app-key"
+                    v-model.trim="form.qq_connect_app_key"
+                    type="password"
+                    class="input"
+                    autocomplete="new-password"
+                    :placeholder="form.qq_connect_app_key_configured ? t('admin.settings.qqConnect.appKeyConfigured') : ''"
+                    :aria-describedby="form.qq_connect_app_key_configured ? 'qq-connect-app-key-hint' : undefined"
+                  />
+                  <p v-if="form.qq_connect_app_key_configured" id="qq-connect-app-key-hint" class="input-hint">
+                    {{ t("admin.settings.qqConnect.appKeyHint") }}
+                  </p>
+                </div>
+                <div class="md:col-span-2">
+                  <label for="qq-connect-redirect-url" class="input-label">{{ t("admin.settings.qqConnect.redirectUrl") }}</label>
+                  <input
+                    id="qq-connect-redirect-url"
+                    v-model.trim="form.qq_connect_redirect_url"
+                    type="url"
+                    class="input"
+                    :placeholder="qqRedirectUrlSuggestion"
+                    aria-describedby="qq-connect-redirect-url-hint"
+                  />
+                  <p id="qq-connect-redirect-url-hint" class="input-hint">
+                    {{ t("admin.settings.qqConnect.redirectUrlHint", { url: qqRedirectUrlSuggestion }) }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Generic OIDC OAuth 登录 -->
           <div class="card">
             <div
@@ -4845,9 +4900,13 @@
             >
               <h2 id="settings-section-upstream-billing-probe" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
                 {{ t("admin.settings.upstreamBillingProbe.title") }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.upstreamBalanceRecovery" :user-id="authStore.user?.id" class="ml-2 align-middle" />
               </h2>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 {{ t("admin.settings.upstreamBillingProbe.description") }}
+              </p>
+              <p class="mt-2 text-sm text-gray-500 dark:text-gray-400" data-testid="upstream-balance-recovery-hint">
+                {{ t("admin.settings.upstreamBillingProbe.balanceRecoveryHint") }}
               </p>
             </div>
             <div class="space-y-5 p-6">
@@ -7890,6 +7949,16 @@
           </div>
         </div>
 
+        <div class="card p-6" data-testid="api-key-multi-group-setting">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.settings.features.apiKeyMultiGroup.title') }}</h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.apiKeyMultiGroup.description') }}</p>
+            </div>
+            <Toggle v-model="form.api_key_multi_group_enabled" />
+          </div>
+        </div>
+
         <!-- Affiliate (邀请返利) feature card -->
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -7901,6 +7970,14 @@
             </p>
           </div>
           <div class="space-y-5 p-6">
+            <div class="flex items-center justify-between gap-4 rounded-lg border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-900/40 dark:bg-primary-900/10">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.settings.features.affiliate.agentReseller') }}</label>
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.agentReseller" :user-id="authStore.user?.id" class="ml-2 align-middle" />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.affiliate.agentResellerHint') }}</p>
+              </div>
+              <Toggle v-model="form.agent_reseller_enabled" />
+            </div>
             <div v-if="form.affiliate_enabled" class="space-y-6">
               <div class="flex items-center justify-between">
                 <div>
@@ -8835,6 +8912,8 @@
           />
 
           <!-- Provider Management -->
+          <UIDRateSettings v-if="form.payment_enabled" :user-id="authStore.user?.id" />
+		  <BEpusdtManager v-if="form.payment_enabled" :user-id="authStore.user?.id" />
           <PaymentProviderList
             v-if="form.payment_enabled"
             :providers="providers"
@@ -9395,6 +9474,10 @@
 </template>
 
 <script setup lang="ts">
+import { useAuthStore } from '@/stores/auth'
+const authStore = useAuthStore()
+import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import ModelPlazaCurrencySettings from '@/components/settings/ModelPlazaCurrencySettings.vue'
 import CreditDisplaySettings from '@/components/settings/CreditDisplaySettings.vue'
 import { defaultCreditDisplaySettings, isValidCreditDisplaySettings, setCreditDisplaySettings, creditPrefix, creditSuffix } from '@/utils/creditDisplay'
@@ -9452,6 +9535,8 @@ import {
 } from "@/utils/siteBillingMode";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
+import UIDRateSettings from "@/components/payment/UIDRateSettings.vue";
+import BEpusdtManager from "@/components/payment/BEpusdtManager.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
@@ -10167,6 +10252,7 @@ type SettingsForm = Omit<
   aliyun_captcha_access_key_secret: string;
   linuxdo_connect_client_secret: string;
   dingtalk_connect_client_secret: string;
+  qq_connect_app_key: string;
   wechat_connect_app_secret: string;
   wechat_connect_open_app_secret: string;
   wechat_connect_mp_app_secret: string;
@@ -10355,6 +10441,12 @@ const form = reactive<SettingsForm>({
   linuxdo_connect_client_secret: "",
   linuxdo_connect_client_secret_configured: false,
   linuxdo_connect_redirect_url: "",
+  // QQ Connect OAuth 登录
+  qq_connect_enabled: false,
+  qq_connect_app_id: "",
+  qq_connect_app_key: "",
+  qq_connect_app_key_configured: false,
+  qq_connect_redirect_url: "",
   // DingTalk Connect OAuth 登录
   dingtalk_connect_enabled: false,
   dingtalk_connect_client_id: "",
@@ -10535,6 +10627,8 @@ const form = reactive<SettingsForm>({
   plugin_management_enabled: false,
   // Affiliate (邀请返利) feature switch
   affiliate_enabled: false,
+  agent_reseller_enabled: false,
+  api_key_multi_group_enabled: false,
   // Allow user view error requests
   allow_user_view_error_requests: false,
   // 使用详情中长上下文计费 x2 徽标展示（默认开启）
@@ -11217,6 +11311,8 @@ function buildApiCallbackUrl(path: string): string {
   return `${apiRoot}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+const qqRedirectUrlSuggestion = computed(() => buildApiCallbackUrl("/auth/oauth/qq/callback"));
+
 // LinuxDo OAuth redirect URL suggestion
 const linuxdoRedirectUrlSuggestion = computed(() => {
   return buildApiCallbackUrl("/auth/oauth/linuxdo/callback");
@@ -11658,6 +11754,7 @@ async function loadSettings() {
     form.aliyun_captcha_access_key_secret = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
+    form.qq_connect_app_key = "";
     form.github_oauth_client_secret = "";
     form.google_oauth_client_secret = "";
     form.wechat_connect_app_secret = "";
@@ -12162,6 +12259,10 @@ async function saveSettings() {
       linuxdo_connect_client_secret:
         form.linuxdo_connect_client_secret || undefined,
       linuxdo_connect_redirect_url: form.linuxdo_connect_redirect_url,
+      qq_connect_enabled: form.qq_connect_enabled,
+      qq_connect_app_id: form.qq_connect_app_id,
+      qq_connect_app_key: form.qq_connect_app_key || undefined,
+      qq_connect_redirect_url: form.qq_connect_redirect_url,
       dingtalk_connect_enabled: form.dingtalk_connect_enabled,
       dingtalk_connect_client_id: form.dingtalk_connect_client_id,
       dingtalk_connect_client_secret:
@@ -12419,6 +12520,8 @@ async function saveSettings() {
       plugin_management_enabled: form.plugin_management_enabled,
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,
+      agent_reseller_enabled: form.agent_reseller_enabled,
+      api_key_multi_group_enabled: form.api_key_multi_group_enabled,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
       usage_show_long_context_badge: form.usage_show_long_context_badge,
       usage_show_cache_rate: form.usage_show_cache_rate,
@@ -12525,6 +12628,7 @@ async function saveSettings() {
     form.aliyun_captcha_access_key_secret = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
+    form.qq_connect_app_key = "";
     form.github_oauth_client_secret = "";
     form.google_oauth_client_secret = "";
     form.wechat_connect_app_secret = "";
@@ -13210,6 +13314,8 @@ async function saveBetaPolicySettings() {
 // ==================== Provider Management ====================
 
 const allPaymentTypes = computed(() => [
+  { value: "binance_pay", label: t("uidPayment.providerBinance") },
+  { value: "okx_pay", label: t("uidPayment.providerOKX") },
   { value: "bepusdt", label: "BEpusdt" },
   { value: "easypay", label: t("payment.methods.easypay") },
   { value: "alipay", label: t("payment.methods.alipay") },
@@ -13268,6 +13374,8 @@ const providerDialogRef = ref<InstanceType<
 > | null>(null);
 
 const providerKeyOptions = computed(() => [
+  { value: "binance_pay", label: t("uidPayment.providerBinance") },
+  { value: "okx_pay", label: t("uidPayment.providerOKX") },
   { value: "bepusdt", label: "BEpusdt" },
   { value: "easypay", label: t("admin.settings.payment.providerEasypay") },
   { value: "alipay", label: t("admin.settings.payment.providerAlipay") },

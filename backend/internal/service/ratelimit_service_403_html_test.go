@@ -216,6 +216,19 @@ func TestHandleUpstreamError_HTML403OnOtherPlatformsUnchanged(t *testing.T) {
 	}
 }
 
+// 本地 Ollama 仍由 OpenAI 平台承载，链路级 HTML 403 不代表凭据失效。
+func TestHandleUpstreamError_LegacyOllamaHTML403DoesNotPenalizeAccount(t *testing.T) {
+	h := newOpenAI403TestHarness(t, 507, 1)
+	h.account.Platform = PlatformOpenAI
+	h.account.Type = AccountTypeAPIKey
+	h.account.Credentials = map[string]any{"base_url": "https://ollama.com/v1"}
+
+	shouldDisable := h.handle(openAI403HTMLBody)
+
+	require.False(t, shouldDisable, "Ollama 的 HTML 403 不得判定账号应下线")
+	h.requireNoAccountPenalty(t)
+}
+
 func TestIsHTMLResponse(t *testing.T) {
 	cases := []struct {
 		name string

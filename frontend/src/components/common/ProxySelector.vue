@@ -229,10 +229,10 @@ const selectedLabel = computed(() => {
 })
 
 const filteredProxies = computed(() => {
-  if (!searchQuery.value) {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) {
     return props.proxies
   }
-  const query = searchQuery.value.toLowerCase()
   return props.proxies.filter(proxy => proxyOptionLabel(proxy).toLowerCase().includes(query))
 })
 

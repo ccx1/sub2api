@@ -316,6 +316,7 @@
           <template #cell-status="{ row }">
             <div class="flex flex-col items-start gap-1.5">
               <AccountStatusIndicator :account="row" @show-temp-unsched="handleShowTempUnsched" />
+              <UpstreamCostGuardStatus :extra="row.extra" :user-id="authStore.user?.id" />
               <DailyCooldownBadge :value="row.extra?.daily_cooldown" :now="upstreamBillingNow" />
               <TwoFAAdmissionStatus :value="row.extra?.openai_two_fa_admission" />
             </div>
@@ -555,9 +556,10 @@
     <CodexModelQualityRecordModal :show="showCodexModelQuality" :account="codexModelQualityAcc" @close="closeCodexModelQuality" />
     <CodexTicketNodesModal :show="showCodexTicketNodes" :account="codexTicketNodesAcc" @close="closeCodexTicketNodes" />
     <CodexTicketVaultModal :show="showCodexTicketVault" :account="codexTicketVaultAcc" @close="closeCodexTicketVault" />
+    <ModelTraceDialog v-if="modelTraceAccount && authStore.isAdmin" :account="modelTraceAccount" @close="modelTraceAccount = null" />
     <IQTestModal :show="showIQTest" :account="iqTestingAcc" :accounts="accounts" @close="closeIQTestModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
-    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" :show-codex-ticket-history="!!menu.acc && isCodexTicketAccount(menu.acc) && isCodexTicketEnabled(menu.acc)" :show-codex-model-quality="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-nodes="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-vault="!!menu.acc && isCodexTicketAccount(menu.acc)" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @codex-ticket-history="handleViewCodexTicketHistory" @codex-model-quality="handleViewCodexModelQuality" @codex-ticket-nodes="handleViewCodexTicketNodes" @codex-ticket-vault="handleViewCodexTicketVault" @schedule="handleSchedule" @iq-test="handleIQTest" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
+    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" :show-model-trace="authStore.isAdmin" :show-codex-ticket-history="!!menu.acc && isCodexTicketAccount(menu.acc) && isCodexTicketEnabled(menu.acc)" :show-codex-model-quality="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-nodes="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-vault="!!menu.acc && isCodexTicketAccount(menu.acc)" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @codex-ticket-history="handleViewCodexTicketHistory" @codex-model-quality="handleViewCodexModelQuality" @codex-ticket-nodes="handleViewCodexTicketNodes" @codex-ticket-vault="handleViewCodexTicketVault" @schedule="handleSchedule" @iq-test="handleIQTest" @modeltrace="handleModelTrace" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
     <SyncFromCrsModal v-if="authStore.isAdmin" :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" :settings-open="showImportSettings" @close="showImportData = false" @settings="openImportSettings" @imported="handleDataImported" @imported-and-edit="handleDataImportedAndEdit" />
     <AccountImportSettingsModal v-if="authStore.isAdmin" :show="showImportSettings" @close="showImportSettings = false" />
@@ -632,9 +634,11 @@ import CodexModelQualityRecordModal from '@/components/admin/account/CodexModelQ
 import CodexTicketNodesModal from '@/components/admin/account/CodexTicketNodesModal.vue'
 import CodexTicketVaultModal from '@/components/admin/account/CodexTicketVaultModal.vue'
 import CodexTicketAlerts from '@/components/account/CodexTicketAlerts.vue'
+import ModelTraceDialog from '@/components/admin/account/ModelTraceDialog.vue'
 import IQTestModal from '@/components/admin/account/IQTestModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
+import UpstreamCostGuardStatus from '@/components/account/UpstreamCostGuardStatus.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
 import DailyCooldownBadge from '@/components/account/DailyCooldownBadge.vue'
 import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
@@ -2910,6 +2914,12 @@ const handleViewStats = async (a: AccountListItem) => {
   if (!account) return
   statsAcc.value = account
   showStats.value = true
+}
+const modelTraceAccount = ref<Account | null>(null)
+const handleModelTrace = async (a: AccountListItem) => {
+  if (!authStore.isAdmin) return
+  const account = await loadAccountDetails(a)
+  if (account) modelTraceAccount.value = account
 }
 const handleIQTest = async (a: AccountListItem) => {
   const account = await loadAccountDetails(a)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +38,9 @@ func TestCredentialEncryptionPersistsWithoutChangingSharedKey(t *testing.T) {
 	require.NoError(t, err)
 	info, err := os.Stat(e.keyPath)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 	ciphertext, err := e.Encrypt("fixture-password")
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(ciphertext, credentialCipherPrefix))
@@ -136,6 +139,49 @@ func TestCredentialEncryptionNeverReplacesInvalidOrExposedKey(t *testing.T) {
 	}
 }
 
+func TestCredentialEncryptionRetriesDirectorySyncWithoutReplacingKey(t *testing.T) {
+	e := testCredentialEncryptor(t)
+	dir := filepath.Dir(e.keyPath)
+	failure := errors.New("directory sync failed")
+	attempts := 0
+	syncDirectory := func(path string) error {
+		require.Equal(t, dir, path)
+		attempts++
+		if attempts <= 2 {
+			return failure
+		}
+		return syncCredentialKeyDirectory(path)
+	}
+	status, err := e.initializeEncryption(syncDirectory)
+	require.ErrorIs(t, err, failure)
+	require.False(t, status.Configured)
+	first, err := os.Stat(e.keyPath)
+	require.NoError(t, err)
+	key, err := os.ReadFile(e.keyPath)
+	require.NoError(t, err)
+
+	restarted := &credentialEncryptor{keyPath: e.keyPath}
+	status, err = restarted.initializeEncryption(syncDirectory)
+	require.ErrorIs(t, err, failure)
+	require.False(t, status.Configured)
+	status, err = restarted.initializeEncryption(syncDirectory)
+	require.NoError(t, err)
+	require.True(t, status.Configured)
+	require.Equal(t, 3, attempts)
+	after, err := os.Stat(e.keyPath)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(first, after))
+	data, err := os.ReadFile(e.keyPath)
+	require.NoError(t, err)
+	require.Equal(t, key, data)
+
+	restarted.fixed = true
+	status, err = restarted.initializeEncryption(syncDirectory)
+	require.NoError(t, err)
+	require.Equal(t, "server_config", status.Source)
+	require.Equal(t, 3, attempts)
+}
+
 func TestCredentialEncryptionRefusesMissingKeyWithExistingCredentials(t *testing.T) {
 	for _, readErr := range []error{nil, errors.New("database unavailable")} {
 		e := testCredentialEncryptor(t)
@@ -147,17 +193,24 @@ func TestCredentialEncryptionRefusesMissingKeyWithExistingCredentials(t *testing
 	}
 }
 
-func TestCredentialEncryptionRejectsSymlinkAndUnwritableDirectory(t *testing.T) {
+func TestCredentialEncryptionRejectsSymlink(t *testing.T) {
 	e := testCredentialEncryptor(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(e.keyPath), 0o700))
 	target := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(target, []byte(strings.Repeat("ab", 32)), 0o600))
-	require.NoError(t, os.Symlink(target, e.keyPath))
-	_, err := e.InitializeEncryption()
-	require.Error(t, err)
-	e = testCredentialEncryptor(t)
-	require.NoError(t, os.WriteFile(filepath.Dir(e.keyPath), []byte("block directory creation"), 0o600))
+	err := os.Symlink(target, e.keyPath)
+	if credentialSymlinkPrivilegeUnavailable(err) {
+		t.Skipf("symlink fixture unavailable: %v", err)
+	}
+	require.NoError(t, err)
 	_, err = e.InitializeEncryption()
+	require.Error(t, err)
+}
+
+func TestCredentialEncryptionRejectsUnwritableDirectory(t *testing.T) {
+	e := testCredentialEncryptor(t)
+	require.NoError(t, os.WriteFile(filepath.Dir(e.keyPath), []byte("block directory creation"), 0o600))
+	_, err := e.InitializeEncryption()
 	require.Error(t, err)
 }
 

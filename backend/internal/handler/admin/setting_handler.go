@@ -214,6 +214,10 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		LinuxDoConnectClientID:                                 settings.LinuxDoConnectClientID,
 		LinuxDoConnectClientSecretConfigured:                   settings.LinuxDoConnectClientSecretConfigured,
 		LinuxDoConnectRedirectURL:                              settings.LinuxDoConnectRedirectURL,
+		QQConnectEnabled:                                       settings.QQConnectEnabled,
+		QQConnectAppID:                                         settings.QQConnectAppID,
+		QQConnectAppKeyConfigured:                              settings.QQConnectAppKeyConfigured,
+		QQConnectRedirectURL:                                   settings.QQConnectRedirectURL,
 		DingTalkConnectEnabled:                                 settings.DingTalkConnectEnabled,
 		DingTalkConnectClientID:                                settings.DingTalkConnectClientID,
 		DingTalkConnectClientSecretConfigured:                  settings.DingTalkConnectClientSecretConfigured,
@@ -451,7 +455,9 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ModelPlazaCurrency:      settings.ModelPlazaCurrency,
 		CreditDisplay:           settings.CreditDisplay,
 
-		AffiliateEnabled: settings.AffiliateEnabled,
+		AffiliateEnabled:     settings.AffiliateEnabled,
+		AgentResellerEnabled: settings.AgentResellerEnabled,
+		APIKeyMultiGroupEnabled: settings.APIKeyMultiGroupEnabled,
 
 		AccountSchedulingThresholds: settings.AccountSchedulingThresholds,
 		AllowUserViewErrorRequests:  settings.AllowUserViewErrorRequests,

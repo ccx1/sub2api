@@ -81,10 +81,16 @@ func (r *tokenRefreshCandidateRepo) GetByID(_ context.Context, id int64) (*Accou
 	return nil, errors.New("account not found")
 }
 
-func (r *tokenRefreshCandidateRepo) UpdateCredentials(_ context.Context, id int64, _ map[string]any) error {
+func (r *tokenRefreshCandidateRepo) UpdateCredentials(_ context.Context, id int64, credentials map[string]any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.updatedCredentialIDs = append(r.updatedCredentialIDs, id)
+	for i := range r.accounts {
+		if r.accounts[i].ID == id {
+			r.accounts[i].Credentials = shallowCopyMap(credentials)
+			break
+		}
+	}
 	return nil
 }
 
@@ -134,6 +140,25 @@ func (r *tokenRefreshCandidateRepo) ClearTempUnschedulable(context.Context, int6
 	defer r.mu.Unlock()
 	r.clearTempCalls++
 	return nil
+}
+
+func (r *tokenRefreshCandidateRepo) ClearTempUnschedulableIfMatch(_ context.Context, id int64, until time.Time, reason string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.accounts {
+		a := &r.accounts[i]
+		if a.ID != id {
+			continue
+		}
+		if a.TempUnschedulableUntil == nil || !a.TempUnschedulableUntil.Equal(until) || a.TempUnschedulableReason != reason {
+			return false, nil
+		}
+		a.TempUnschedulableUntil = nil
+		a.TempUnschedulableReason = ""
+		r.clearTempCalls++
+		return true, nil
+	}
+	return false, nil
 }
 
 type tokenRefreshTestRefresher struct {

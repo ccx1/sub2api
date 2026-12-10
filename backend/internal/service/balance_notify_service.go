@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"log/slog"
@@ -81,6 +83,10 @@ func resolveBalanceThreshold(threshold float64, thresholdType string, totalRecha
 // CheckBalanceAfterDeduction checks if balance crossed below threshold after deduction.
 // Notification is sent only on first crossing: oldBalance >= threshold && newBalance < threshold.
 func (s *BalanceNotifyService) CheckBalanceAfterDeduction(ctx context.Context, user *User, oldBalance, cost float64) {
+	s.CheckBalanceAfterDeductionWithKey(ctx, user, oldBalance, cost, "")
+}
+
+func (s *BalanceNotifyService) CheckBalanceAfterDeductionWithKey(ctx context.Context, user *User, oldBalance, cost float64, deductionKey string) {
 	if !s.canNotifyBalance(user) {
 		return
 	}
@@ -92,7 +98,22 @@ func (s *BalanceNotifyService) CheckBalanceAfterDeduction(ctx context.Context, u
 	if !crossedDownward(oldBalance, newBalance, effectiveThreshold) {
 		return
 	}
-	s.dispatchBalanceLowEmail(ctx, user, newBalance, effectiveThreshold, rechargeURL)
+	s.dispatchBalanceLowEmail(ctx, user, newBalance, effectiveThreshold, rechargeURL, deductionKey)
+}
+
+func balanceNotifyDeductionKey(apiKeyID int64, requestID string) string {
+	if requestID = strings.TrimSpace(requestID); requestID == "" {
+		return ""
+	}
+	return strconv.FormatInt(apiKeyID, 10) + ":" + requestID
+}
+
+func balanceLowReminderKey(deductionKey string) string {
+	if deductionKey = strings.TrimSpace(deductionKey); deductionKey == "" {
+		return time.Now().UTC().Format("2006-01-02")
+	}
+	sum := sha256.Sum256([]byte(deductionKey))
+	return "deduction:" + hex.EncodeToString(sum[:])
 }
 
 // canNotifyBalance checks nil guards and user-level toggle.
@@ -130,9 +151,10 @@ func crossedDownward(oldV, newV, threshold float64) bool {
 }
 
 // dispatchBalanceLowEmail collects recipients and sends the alert in a goroutine.
-func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL string) {
+func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL, deductionKey string) {
 	s.scheduleBalanceEmail(user, func(ctx context.Context, snapshot *User) {
-		s.sendResolvedBalanceEmail(ctx, snapshot, newBalance, threshold, rechargeURL)
+		recipients := s.collectBalanceNotifyRecipients(snapshot)
+		s.sendBalanceLowEmails(recipients, snapshot.ID, snapshot.Username, snapshot.Email, newBalance, threshold, s.getSiteName(ctx), rechargeURL, deductionKey)
 	})
 }
 
@@ -349,13 +371,16 @@ func (s *BalanceNotifyService) sendEmails(recipients []string, subject, body str
 }
 
 // sendBalanceLowEmails sends balance low notification to all recipients.
-func (s *BalanceNotifyService) sendBalanceLowEmails(recipients []string, userID int64, userName, userEmail string, balance, threshold float64, siteName, rechargeURL string) {
+func (s *BalanceNotifyService) sendBalanceLowEmails(recipients []string, userID int64, userName, userEmail string, balance, threshold float64, siteName, rechargeURL string, deductionKeys ...string) {
 	displayName := userName
 	if displayName == "" {
 		displayName = userEmail
 	}
-	// Share the existing daily delivery identity with post-deduction alerts.
-	reminderKey := time.Now().UTC().Format("2006-01-02")
+	deductionKey := ""
+	if len(deductionKeys) > 0 {
+		deductionKey = deductionKeys[0]
+	}
+	reminderKey := balanceLowReminderKey(deductionKey)
 	sourceID := strconv.FormatInt(userID, 10)
 	delivery := &NotificationEmailService{settingRepo: s.settingRepo}
 	subject := fmt.Sprintf("[%s] 余额不足提醒 / Balance Low Alert", sanitizeEmailHeader(siteName))

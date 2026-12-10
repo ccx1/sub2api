@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import RuleList from '../AccountOpsRuleList.vue'
 import type { AccountOpsConfig, AccountOpsGroup, AccountOpsThresholdAccount } from '@/api/admin/accountOps'
+import { refreshAccountOpsBalance } from '@/api/admin/accountOps'
+vi.mock('@/api/admin/accountOps', () => ({ refreshAccountOpsBalance: vi.fn() }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key }) }))
 
@@ -25,6 +27,24 @@ function create() {
 }
 
 describe('group account rule selection', () => {
+  it('refreshes one explicit CN member of a mixed group and keeps historical values out of thresholds', async () => {
+    vi.mocked(refreshAccountOpsBalance).mockResolvedValueOnce({ account_id: 3, balance_status: 'ok' })
+    const cn = [
+      { ...accounts[0], platform: 'deepseek', balance: null, balance_status: 'stale' as const, last_known_balance: 2 },
+      { ...accounts[2], platform: 'kimi', balance: 0, unit: 'CNY', balance_status: 'ok' as const }
+    ]
+    const wrapper = mount(RuleList, { props: { accounts: cn, groups: [{ ...groups[0], account_ids: [1, 3] }], config,
+      loading: false, ready: true, error: '', busy: false } })
+    expect(refreshAccountOpsBalance).not.toHaveBeenCalled()
+    expect(wrapper.findAll('button[data-testid^="cn-balance-refresh-"]')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('2.00 USD')
+    expect(wrapper.text()).toContain('accountOps.ruleStates.unknown')
+    await wrapper.get('[data-testid="cn-balance-refresh-3"]').trigger('click'); await flushPromises()
+    expect(refreshAccountOpsBalance).toHaveBeenCalledTimes(1)
+    expect(refreshAccountOpsBalance).toHaveBeenCalledWith(3)
+    expect(wrapper.emitted('refresh-balances')).toEqual([[]])
+    wrapper.unmount()
+  })
   it('selects visible groups and emits all of their members for bulk editing', async () => {
     const wrapper = create()
     expect(wrapper.get('[data-testid="select-visible-groups"]').attributes('disabled')).toBeUndefined()

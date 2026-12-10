@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -97,6 +98,9 @@ func (s *upstreamAuditState) check(ctx context.Context, account *service.Account
 	}
 	req := s.request.Clone()
 	req.UpstreamAccount, req.UpstreamConfig, req.SkipPrompt = account, s.config, true
+	if account != nil {
+		req.AccountID = account.ID
+	}
 	// Keep the original request frozen; derive audit text only for transport
 	// envelopes not understood by the legacy prompt extractor. Prompt audit
 	// still receives the untouched ingress request at its existing stage.
@@ -119,7 +123,7 @@ func (s *upstreamAuditState) check(ctx context.Context, account *service.Account
 		req.Body = []byte(gjson.GetBytes(req.Body, "response").Raw)
 	}
 	input := service.ContentModerationCheckInput{
-		RequestID: req.RequestID, UserID: req.UserID, UserEmail: req.UserEmail,
+		RequestID: req.RequestID, AccountID: req.AccountID, UserID: req.UserID, UserEmail: req.UserEmail,
 		APIKeyID: req.APIKeyID, APIKeyName: req.APIKeyName, GroupID: req.GroupID, GroupName: req.GroupName,
 		Endpoint: req.Endpoint, Provider: req.Provider, Model: req.Model, Protocol: req.Protocol, Body: req.Body,
 		UpstreamAccount: account, UpstreamConfig: s.config,
@@ -132,6 +136,10 @@ func (s *upstreamAuditState) check(ctx context.Context, account *service.Account
 	if !applies {
 		return nil
 	} // Never mark an unselected attempt as audited.
+	// 每次切换先复核原有绑定，再按本轮冻结配置判断豁免；豁免不进入普通账号缓存。
+	if req.AccountID > 0 && slices.Contains(s.config.ExcludedAccountIDs, req.AccountID) {
+		return nil
+	}
 	if s.completed != nil {
 		return s.completed
 	}

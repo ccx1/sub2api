@@ -48,11 +48,13 @@ func TestSSETypeOnlyQuotaReaders(t *testing.T) {
 						require.Empty(t, rec.Body.String(), "the pre-output terminal is still eligible for bounded account failover")
 						_, retryStarted := svc.openaiOAuth429RetryStartedAt.Load(account.ID)
 						require.False(t, retryStarted)
-						// API-key pools deliberately opt out of persistent health updates.
-						if !pool || kind == AccountTypeOAuth {
+						if kind == AccountTypeOAuth {
 							require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 							require.Equal(t, 1, repo.setRateLimitedCalls)
 							require.True(t, repo.lastRateLimitedUntil.After(time.Now()))
+						} else {
+							require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+							require.Zero(t, repo.setRateLimitedCalls)
 						}
 					})
 				}

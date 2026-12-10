@@ -1,5 +1,8 @@
 export default {
   common: {
+    nativeCNPlatformsHint: 'MiMo、Doubao、Hunyuan 为独立文本平台。请核对实际接口地址和模型映射，已有账号不会自动迁移。',
+    newFeature: '新功能',
+    dismissNewFeature: '隐藏此功能的新功能提示',
     userId: '用户 ID',
     copyUserId: '复制用户 ID：{id}',
     openaiRPM: {
@@ -34,6 +37,7 @@ export default {
     required: '必填',
     sending: '发送中...',
     tryAgain: '请重试',
+    retry: '重试',
     update: '更新',
     confirm: '确认',
     reset: '重置',
@@ -198,6 +202,7 @@ export default {
     redeem: '兑换',
     affiliate: '邀请返利',
     affiliateManagement: '邀请返利',
+    agentReseller: '代理商分润',
     affiliateInviteRecords: '邀请记录',
     affiliateRebateRecords: '返利记录',
     affiliateTransferRecords: '提取记录',
@@ -388,6 +393,13 @@ export default {
       completing: '正在完成注册...',
       completeRegistrationFailed: '注册失败，请检查邀请码后重试。'
     },
+    qq: {
+      signIn: '使用 QQ 登录',
+      callbackTitle: '正在完成 QQ 登录',
+      callbackProcessing: '正在验证 QQ 登录信息，请稍候…',
+      callbackHint: '如果页面未自动跳转，请返回登录页重试。',
+      callbackMissingToken: '登录凭证缺失，请重新使用 QQ 登录。',
+    },
     dingtalk: {
       signIn: '钉钉登录',
       callbackTitle: '正在完成钉钉登录',
@@ -462,6 +474,7 @@ export default {
       wechatBrowserOnly: '当前微信登录流程仅支持在微信内置浏览器中继续。',
       wechatNotConfigured: '微信登录尚未配置。'
     },
+    qqCallbackPageTitle: 'QQ 登录回调',
     linuxdoCallbackPageTitle: 'LinuxDo 登录回调',
     dingtalkCallbackPageTitle: '钉钉登录回调',
     dingtalkProviderName: '钉钉',

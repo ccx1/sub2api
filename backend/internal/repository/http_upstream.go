@@ -167,6 +167,7 @@ type openAIHTTP2FallbackState struct {
 // 7. 代理变更时清空旧连接池，避免复用错误代理
 // 8. 账号并发数与连接池上限对应（账号隔离策略下）
 type httpUpstreamService struct {
+	poolGuard         *accountPoolErrorGuard
 	upstreamRoutes    *upstreamroute.Router
 	upstreamRoutesErr error
 	cfg               *config.Config                  // 全局配置
@@ -245,6 +246,7 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 	// 执行请求
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
+	client = s.poolGuardClient(client, req, accountID)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		return doWithOpenAIPreRequestRetry(client, next, proxyURL, profile, s.upstreamDrainTimeout())
 	})
@@ -319,6 +321,7 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
+	client = s.poolGuardClient(client, req, accountID)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		return doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile, s.upstreamDrainTimeout())
 	})
@@ -365,7 +368,9 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		cancel()
 		return resp, err
 	}
-	decompressResponseBody(resp)
+	if !service.HTTPUpstreamPayloadPreserved(req.Context()) {
+		decompressResponseBody(resp)
+	}
 	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
 }

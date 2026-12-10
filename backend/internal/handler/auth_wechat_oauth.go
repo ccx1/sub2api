@@ -87,11 +87,16 @@ type wechatOAuthUserInfoResponse struct {
 }
 
 type wechatPaymentOAuthContext struct {
-	RenewalMode string `json:"renewal_mode,omitempty"`
-	PaymentType string `json:"payment_type"`
-	Amount      string `json:"amount,omitempty"`
-	OrderType   string `json:"order_type,omitempty"`
-	PlanID      int64  `json:"plan_id,omitempty"`
+	CouponInstanceID        string   `json:"coupon_instance_id,omitempty"`
+	ExpectedCouponPayAmount *float64 `json:"expected_coupon_pay_amount,omitempty"`
+	ExpectedCouponCredited  *float64 `json:"expected_coupon_credited,omitempty"`
+	ExpectedCouponCurrency  string   `json:"expected_coupon_currency,omitempty"`
+	CouponID                int64    `json:"coupon_id,omitempty"`
+	RenewalMode             string   `json:"renewal_mode,omitempty"`
+	PaymentType             string   `json:"payment_type"`
+	Amount                  string   `json:"amount,omitempty"`
+	OrderType               string   `json:"order_type,omitempty"`
+	PlanID                  int64    `json:"plan_id,omitempty"`
 }
 
 // WeChatOAuthStart starts the WeChat OAuth login flow and stores the short-lived
@@ -356,12 +361,22 @@ func (h *AuthHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 	if redirectTo == "" {
 		redirectTo = wechatPaymentOAuthDefaultTo
 	}
+	couponID := parseWeChatPaymentPlanID(c.Query("coupon_id"))
+	if strings.TrimSpace(c.Query("coupon_id")) != "" && couponID <= 0 {
+		response.BadRequest(c, "Invalid coupon ID")
+		return
+	}
 	rawContext, err := encodeWeChatPaymentOAuthContext(wechatPaymentOAuthContext{
-		PaymentType: paymentType,
-		Amount:      strings.TrimSpace(c.Query("amount")),
-		OrderType:   strings.TrimSpace(c.Query("order_type")),
-		PlanID:      parseWeChatPaymentPlanID(c.Query("plan_id")),
-		RenewalMode: strings.TrimSpace(c.Query("renewal_mode")),
+		CouponInstanceID:        strings.TrimSpace(c.Query("coupon_instance_id")),
+		ExpectedCouponPayAmount: parseCouponOAuthAmount(c.Query("expected_coupon_pay_amount")),
+		ExpectedCouponCredited:  parseCouponOAuthAmount(c.Query("expected_coupon_credited")),
+		ExpectedCouponCurrency:  strings.TrimSpace(c.Query("expected_coupon_currency")),
+		CouponID:                couponID,
+		PaymentType:             paymentType,
+		Amount:                  strings.TrimSpace(c.Query("amount")),
+		OrderType:               strings.TrimSpace(c.Query("order_type")),
+		PlanID:                  parseWeChatPaymentPlanID(c.Query("plan_id")),
+		RenewalMode:             strings.TrimSpace(c.Query("renewal_mode")),
 	})
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_CONTEXT_ENCODE_FAILED", "failed to encode oauth context").WithCause(err))
@@ -458,14 +473,19 @@ func (h *AuthHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	}
 
 	resumeToken, err := h.wechatPaymentResumeService().CreateWeChatPaymentResumeToken(service.WeChatPaymentResumeClaims{
-		OpenID:      openid,
-		PaymentType: paymentContext.PaymentType,
-		Amount:      paymentContext.Amount,
-		OrderType:   paymentContext.OrderType,
-		PlanID:      paymentContext.PlanID,
-		RenewalMode: paymentContext.RenewalMode,
-		RedirectTo:  redirectTo,
-		Scope:       scope,
+		CouponInstanceID:        paymentContext.CouponInstanceID,
+		ExpectedCouponPayAmount: paymentContext.ExpectedCouponPayAmount,
+		ExpectedCouponCredited:  paymentContext.ExpectedCouponCredited,
+		ExpectedCouponCurrency:  paymentContext.ExpectedCouponCurrency,
+		CouponID:                paymentContext.CouponID,
+		OpenID:                  openid,
+		PaymentType:             paymentContext.PaymentType,
+		Amount:                  paymentContext.Amount,
+		OrderType:               paymentContext.OrderType,
+		PlanID:                  paymentContext.PlanID,
+		RenewalMode:             paymentContext.RenewalMode,
+		RedirectTo:              redirectTo,
+		Scope:                   scope,
 	})
 	if err != nil {
 		redirectOAuthError(c, frontendCallback, "invalid_context", "failed to encode payment resume context", "")

@@ -14,7 +14,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 32 // 分组强制 Ultrafast，保留本地模型/上下文和计费策略快照
+const apiKeyAuthSnapshotVersion = 33 // 包含主组与附加组，旧快照必须重新读取授权集合。
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -357,7 +357,8 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 		Version:           apiKeyAuthSnapshotVersion,
 		APIKeyID:          apiKey.ID,
 		UserID:            apiKey.UserID,
-		GroupID:           apiKey.GroupID,
+		GroupID:           cloneAPIKeyGroupID(apiKey.GroupID),
+		GroupIDs:          apiKey.ConfiguredGroupIDs(),
 		Name:              apiKey.Name,
 		Status:            apiKey.Status,
 		IPWhitelist:       apiKey.IPWhitelist,
@@ -483,7 +484,8 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 		ConcurrencyLimit:  snapshot.ConcurrencyLimit,
 		ID:                snapshot.APIKeyID,
 		UserID:            snapshot.UserID,
-		GroupID:           snapshot.GroupID,
+		GroupID:           cloneAPIKeyGroupID(snapshot.GroupID),
+		GroupIDs:          append([]int64(nil), snapshot.GroupIDs...),
 		Key:               key,
 		Name:              snapshot.Name,
 		Status:            snapshot.Status,

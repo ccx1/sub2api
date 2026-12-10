@@ -14,20 +14,20 @@ var (
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
 		PlatformCline,
-		PlatformMistral, PlatformQwen,
+		PlatformMistral, PlatformQwen, PlatformMiMo, PlatformDoubao, PlatformHunyuan, PlatformOllamaCloud,
 	}
 	legacyCompositePrecedence = []string{
 		PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
 		PlatformCline,
-		PlatformMistral, PlatformQwen,
+		PlatformMistral, PlatformQwen, PlatformMiMo, PlatformDoubao, PlatformHunyuan, PlatformOllamaCloud,
 	}
 	legacyOpenAIGateway = []string{
 		PlatformOpenAI, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo,
 		PlatformCommandCode,
 		PlatformCline,
-		PlatformMistral, PlatformQwen,
+		PlatformMistral, PlatformQwen, PlatformMiMo, PlatformDoubao, PlatformHunyuan, PlatformOllamaCloud,
 	}
 	legacyCNProviders    = []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax}
 	legacyLiteLLMByPlatf = map[string]string{
@@ -36,6 +36,7 @@ var (
 		PlatformZhipu: "zhipu", PlatformDeepseek: "deepseek", PlatformMiniMax: "minimax",
 		PlatformOpenCodeGo: "opencode-go", PlatformTypeSafe: "typesafe", PlatformCommandCode: "", PlatformCline: "",
 		PlatformMistral: "mistral", PlatformQwen: "dashscope",
+		PlatformMiMo: "", PlatformDoubao: "", PlatformHunyuan: "", PlatformOllamaCloud: "",
 	}
 )
 

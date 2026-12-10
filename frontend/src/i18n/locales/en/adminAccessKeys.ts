@@ -247,6 +247,10 @@ export default {
       "label": "Create, edit, and delete payment plans",
       "category": "Finance"
     },
+    "payment_drates_dwrite": {
+      "label": "Change or sync UID and on-chain payment exchange rates",
+      "category": "Finance"
+    },
     "subscriptions_dread": {
       "label": "Read all subscription records",
       "category": "Subscriptions"

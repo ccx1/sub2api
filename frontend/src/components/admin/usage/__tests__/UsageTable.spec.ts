@@ -151,6 +151,13 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it.each(['safety_rejected', 'request_failed', undefined])('shows only confirmed image failure reason %s', reason => {
+    const wrapper = mount(UsageTable, { props: { data: [{ ...baseImageRow, image_failure_reason: reason, actual_cost: 0 }] as any, loading: false, columns: [] }, global: { stubs: { DataTable: DataTableStub, Icon: true } } })
+    const status = wrapper.find('[data-testid="image-failure-status"]')
+    expect(status.exists()).toBe(reason !== undefined)
+    if (reason) expect(status.text()).toBe(reason === 'safety_rejected' ? 'usage.imageSafetyRejected' : 'usage.imageGenerationFailed')
+    wrapper.unmount()
+  })
   it.each(['diamond', 'custom'] as const)('formats standard prices and %s user charges consistently while keeping account costs in USD', async (mode) => {
     setCreditDisplaySettings(mode === 'diamond'
       ? { mode }

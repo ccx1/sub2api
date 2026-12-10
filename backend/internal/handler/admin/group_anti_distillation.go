@@ -14,9 +14,10 @@ func (h *GroupHandler) SetGroupAntiDistillationService(protection *service.Group
 	h.antiDistillation = protection
 }
 
-func ProvideGroupHandlerWithProtection(adminService service.AdminService, dashboard *service.DashboardService, capacity *service.GroupCapacityService, cfg *config.Config, protection *service.GroupAntiDistillationService) *GroupHandler {
+func ProvideGroupHandlerWithProtection(adminService service.AdminService, dashboard *service.DashboardService, capacity *service.GroupCapacityService, cfg *config.Config, protection *service.GroupAntiDistillationService, usagePolicy *service.GroupUsagePolicyService) *GroupHandler {
 	h := NewGroupHandlerWithConfig(adminService, dashboard, capacity, cfg)
 	h.antiDistillation = protection
+	h.usagePolicy = usagePolicy
 	return h
 }
 

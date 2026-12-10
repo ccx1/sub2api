@@ -26,8 +26,9 @@ func TestSanitizeAdminPaymentOrderForResponseAddsCurrency(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		ProviderSnapshot: map[string]any{
-			"schema_version": 2,
-			"currency":       "USD",
+			"schema_version":          2,
+			"currency":                "USD",
+			"payment_review_required": true,
 		},
 	}
 
@@ -37,6 +38,9 @@ func TestSanitizeAdminPaymentOrderForResponseAddsCurrency(t *testing.T) {
 	}
 	if got.Currency != "USD" {
 		t.Fatalf("expected currency USD, got %q", got.Currency)
+	}
+	if !got.PaymentReviewRequired {
+		t.Fatal("verified payment review must be visible without exposing provider_snapshot")
 	}
 
 	body, err := json.Marshal(got)

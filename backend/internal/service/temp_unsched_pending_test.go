@@ -47,8 +47,18 @@ func TestCompatErrorPipelineCountsEachResponseOnce(t *testing.T) {
 
 type tempUnschedPendingRepo struct {
 	recordingTempUnschedRepo
+	healthRow     *Account
 	setErrorCalls int
 	lastError     string
+}
+
+func (r *tempUnschedPendingRepo) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		if mutation.Permanent {
+			return r.SetError(ctx, expected.ID, mutation.Message)
+		}
+		return r.SetTempUnschedulable(ctx, expected.ID, time.Now().Add(mutation.Cooldown), mutation.Message)
+	})
 }
 
 func (r *tempUnschedPendingRepo) SetError(_ context.Context, _ int64, msg string) error {
@@ -155,7 +165,8 @@ func TestCredential401_StillDisablesDespitePendingModelRule(t *testing.T) {
 			"trigger_window_minutes": float64(5),
 		})
 
-		disabled := limits.HandleUpstreamError(context.Background(), account, http.StatusUnauthorized, http.Header{}, body, "gpt-5.4")
+		repo.healthRow = credentialHealthFixtureSnapshot(account)
+		disabled := limits.HandleUpstreamError(credentialHealthFixtureContext(context.Background(), account), account, http.StatusUnauthorized, http.Header{}, body, "gpt-5.4")
 		require.True(t, disabled, string(body))
 		require.Equal(t, 1, repo.setErrorCalls, string(body))
 		require.Empty(t, repo.modelReasons)

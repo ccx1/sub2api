@@ -245,6 +245,8 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyModelPlazaRequireAuth,
 		SettingKeyPluginManagementEnabled,
 		SettingKeyAffiliateEnabled,
+		SettingKeyAgentResellerEnabled,
+		SettingKeyAPIKeyMultiGroupEnabled,
 		SettingKeyRiskControlEnabled,
 		SettingKeyAllowUserViewErrorRequests,
 		SettingKeyUsageShowLongContextBadge,
@@ -252,6 +254,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyUsageShowCacheRateToUsers,
 	}
 
+	keys = append(keys, qqConnectSettingKeys...)
 	settings, err := s.settingRepo.GetMultiple(ctx, keys)
 	if err != nil {
 		return nil, fmt.Errorf("get public settings: %w", err)
@@ -263,6 +266,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 	} else {
 		linuxDoEnabled = s.cfg != nil && s.cfg.LinuxDo.Enabled
 	}
+	qq := s.qqConnectConfig(settings)
 	dingTalkEnabled := false
 	if raw, ok := settings[SettingKeyDingTalkConnectEnabled]; ok {
 		dingTalkEnabled = raw == "true"
@@ -349,6 +353,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		CustomMenuItems:                     settings[SettingKeyCustomMenuItems],
 		CustomEndpoints:                     settings[SettingKeyCustomEndpoints],
 		LinuxDoOAuthEnabled:                 linuxDoEnabled,
+		QQOAuthEnabled:                      qq.Enabled && qq.Validate() == nil,
 		DingTalkOAuthEnabled:                dingTalkEnabled,
 		WeChatOAuthEnabled:                  weChatEnabled,
 		WeChatOAuthOpenEnabled:              weChatOpenEnabled,
@@ -386,7 +391,9 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		ModelPlazaRequireAuth:   settings[SettingKeyModelPlazaRequireAuth] == "true",
 		PluginManagementEnabled: settings[SettingKeyPluginManagementEnabled] == "true",
 
-		AffiliateEnabled: settings[SettingKeyAffiliateEnabled] == "true",
+		AffiliateEnabled:     settings[SettingKeyAffiliateEnabled] == "true",
+		AgentResellerEnabled: settings[SettingKeyAgentResellerEnabled] == "true",
+		APIKeyMultiGroupEnabled: settings[SettingKeyAPIKeyMultiGroupEnabled] == "true",
 
 		RiskControlEnabled: settings[SettingKeyRiskControlEnabled] == "true",
 
@@ -652,6 +659,8 @@ type PublicSettingsInjectionPayload struct {
 	CustomMenuItems                     json.RawMessage          `json:"custom_menu_items"`
 	CustomEndpoints                     json.RawMessage          `json:"custom_endpoints"`
 	LinuxDoOAuthEnabled                 bool                     `json:"linuxdo_oauth_enabled"`
+	QQOAuthEnabled                      bool                     `json:"qq_oauth_enabled"`
+	QQConnectEnabled                    bool                     `json:"qq_connect_enabled"`
 	DingTalkOAuthEnabled                bool                     `json:"dingtalk_oauth_enabled"`
 	WeChatOAuthEnabled                  bool                     `json:"wechat_oauth_enabled"`
 	WeChatOAuthOpenEnabled              bool                     `json:"wechat_oauth_open_enabled"`
@@ -702,6 +711,8 @@ type PublicSettingsInjectionPayload struct {
 	UsageShowLongContextBadge     bool `json:"usage_show_long_context_badge"`
 	UsageShowCacheRate            bool `json:"usage_show_cache_rate"`
 	UsageShowCacheRateToUsers     bool `json:"usage_show_cache_rate_to_users"`
+	AgentResellerEnabled bool `json:"agent_reseller_enabled"`
+	APIKeyMultiGroupEnabled bool `json:"api_key_multi_group_enabled"`
 }
 
 // GetPublicSettingsForInjection returns public settings in a format suitable for HTML injection.
@@ -753,6 +764,8 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		CustomMenuItems:                     filterUserVisibleMenuItems(settings.CustomMenuItems),
 		CustomEndpoints:                     safeRawJSONArray(settings.CustomEndpoints),
 		LinuxDoOAuthEnabled:                 settings.LinuxDoOAuthEnabled,
+		QQOAuthEnabled:                      settings.QQOAuthEnabled,
+		QQConnectEnabled:                    settings.QQOAuthEnabled,
 		DingTalkOAuthEnabled:                settings.DingTalkOAuthEnabled,
 		WeChatOAuthEnabled:                  settings.WeChatOAuthEnabled,
 		WeChatOAuthOpenEnabled:              settings.WeChatOAuthOpenEnabled,
@@ -795,6 +808,8 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		UsageShowLongContextBadge:            settings.UsageShowLongContextBadge,
 		UsageShowCacheRate:                   settings.UsageShowCacheRate,
 		UsageShowCacheRateToUsers:            settings.UsageShowCacheRateToUsers,
+		AgentResellerEnabled: settings.AgentResellerEnabled,
+		APIKeyMultiGroupEnabled: settings.APIKeyMultiGroupEnabled,
 	}, nil
 }
 

@@ -1420,10 +1420,13 @@ func TestBuildGroupConfiguredCodexModelsManifestUsesAdministratorConfiguration(t
 	require.EqualValues(t, 1_000_000, models[0]["context_window"])
 	require.Equal(t, codexModelsManifestBodyETag(manifest.Body), manifest.ETag)
 
+	// Generated manifests carry a weak ETag; the strong form of the same tag
+	// must still revalidate.
+	require.True(t, strings.HasPrefix(manifest.ETag, "W/"))
 	notModified, configured, err := svc.BuildGroupConfiguredCodexModelsManifest(
 		context.Background(),
 		group,
-		"W/"+manifest.ETag,
+		strings.TrimPrefix(manifest.ETag, "W/"),
 	)
 	require.NoError(t, err)
 	require.True(t, configured)
@@ -3387,11 +3390,21 @@ func TestFetchCodexModelsManifestAPIKeyRejectsBaseURLFragment(t *testing.T) {
 // manifest upstream errors (#4544).
 type codexModelsAccountStateRepo struct {
 	AccountRepository
+	healthRow           *Account
 	mu                  sync.Mutex
 	setErrorCalls       int
 	lastErrorMsg        string
 	setTempUnschedCalls int
 	lastTempReason      string
+}
+
+func (r *codexModelsAccountStateRepo) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		if mutation.Permanent {
+			return r.SetError(ctx, expected.ID, mutation.Message)
+		}
+		return r.SetTempUnschedulable(ctx, expected.ID, time.Now().Add(mutation.Cooldown), mutation.Message)
+	})
 }
 
 func (r *codexModelsAccountStateRepo) SetError(_ context.Context, _ int64, errorMsg string) error {
@@ -3456,6 +3469,7 @@ func TestFetchCodexModelsManifestOAuth401TokenRevokedDisablesAccount(t *testing.
 	s := newCodexModels401TestService(repo)
 	account := newCodexModelsTestAccount()
 	account.Credentials["refresh_token"] = "test-refresh-token"
+	repo.healthRow = credentialHealthFixtureSnapshot(account)
 
 	_, err := s.FetchCodexModelsManifest(context.Background(), account, "0.137.0", "")
 	require.Error(t, err)

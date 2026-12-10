@@ -247,6 +247,11 @@ func TestHandleUpstreamError_ClineCoolsDownWallet(t *testing.T) {
 		require.Equal(t, 0, repo.tempCalls, tc.name)
 		require.Equal(t, 0, repo.setErrorCalls, tc.name)
 		require.Equal(t, 0, repo.rateLimitedCalls, tc.name)
+		if tc.status == http.StatusTooManyRequests {
+			require.Empty(t, repo.modelLimits, tc.name)
+			require.False(t, tc.account.isRateLimitActiveForKey(tc.scope), tc.name)
+			continue
+		}
 		require.Len(t, repo.modelLimits, 1, tc.name)
 		require.WithinDuration(t, time.Now().Add(tc.wait), repo.modelLimits[tc.scope], time.Minute, tc.name)
 		require.True(t, strings.HasPrefix(repo.reasons[tc.scope], tc.reason), tc.name+": "+repo.reasons[tc.scope])
@@ -553,8 +558,12 @@ func TestClineUsageProbeClearsOnlyProvablePassCooldowns(t *testing.T) {
 		{http.StatusTooManyRequests, clineInferenceCapBody, false},
 	} {
 		account := clineTestAccount(65)
+		status := tc.status
+		if status == http.StatusTooManyRequests {
+			status = http.StatusForbidden
+		}
 		NewRateLimitService(&commandCodeRateLimitRepo{}, nil, &config.Config{}, nil, nil).HandleUpstreamError(ctx, account,
-			tc.status, http.Header{}, []byte(tc.body))
+			status, http.Header{}, []byte(tc.body))
 		require.True(t, account.isRateLimitActiveForKey(clinePassRateLimitKey), tc.body)
 		repo := &clineAccountRepo{accounts: []Account{*account}}
 		upstream := newClineAccountUpstream(commandCodeAlphaResponse{status: http.StatusOK, body: clineUsageLimitsBody}, balance)

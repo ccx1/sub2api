@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import LinuxDoCallbackView from '../LinuxDoCallbackView.vue'
+import QQCallbackView from '../QQCallbackView.vue'
+const query: Record<string, string> = {}
 
 const replace = vi.fn()
 const showSuccess = vi.fn()
@@ -19,7 +21,7 @@ const sendPendingOAuthVerifyCode = vi.fn()
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({
-    query: {}
+    query
   }),
   useRouter: () => ({
     replace
@@ -91,6 +93,7 @@ describe('LinuxDoCallbackView', () => {
       turnstile_enabled: false,
       turnstile_site_key: ''
     })
+    for (const key of Object.keys(query)) delete query[key]
     window.location.hash = ''
     localStorage.clear()
     sessionStorage.clear()
@@ -121,6 +124,213 @@ describe('LinuxDoCallbackView', () => {
     expect(showSuccess).toHaveBeenCalledWith('auth.loginSuccess')
     expect(replace).toHaveBeenCalledWith('/legacy-dashboard')
   })
+
+  function mountQQCallback() {
+    return mount(QQCallbackView, {
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          RouterLink: { template: '<a><slot /></a>' },
+          transition: false
+        }
+      }
+    })
+  }
+
+  it('requires the QQ pending session even when the URL contains login tokens', async () => {
+    window.location.hash = '#access_token=untrusted-token&refresh_token=untrusted-refresh&expires_in=3600'
+    exchangePendingOAuthCompletion.mockRejectedValue(new Error('Pending session required'))
+
+    mountQQCallback()
+    await flushPromises()
+
+    expect(exchangePendingOAuthCompletion).toHaveBeenCalledTimes(1)
+    expect(setToken).not.toHaveBeenCalled()
+    expect(localStorage.getItem('refresh_token')).toBeNull()
+    expect(localStorage.getItem('token_expires_at')).toBeNull()
+    expect(showSuccess).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('logs QQ in only with the tokens returned by the pending exchange', async () => {
+    window.location.hash = '#access_token=untrusted-token&refresh_token=untrusted-refresh&expires_in=3600'
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      access_token: 'pending-access-token',
+      refresh_token: 'pending-refresh-token',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      redirect: '/dashboard?source=qq'
+    })
+    setToken.mockResolvedValue({})
+
+    mountQQCallback()
+    await flushPromises()
+
+    expect(exchangePendingOAuthCompletion).toHaveBeenCalledTimes(1)
+    expect(setToken).toHaveBeenCalledTimes(1)
+    expect(setToken).toHaveBeenCalledWith('pending-access-token')
+    expect(localStorage.getItem('refresh_token')).toBe('pending-refresh-token')
+    expect(showSuccess).toHaveBeenCalledWith('auth.loginSuccess')
+    expect(replace).toHaveBeenCalledWith('/dashboard?source=qq')
+  })
+
+  it.each(['query', 'fragment'])('shows QQ callback errors from the %s', async (source) => {
+    if (source === 'query') {
+      query.error = 'access_denied'
+      query.error_description = 'QQ authorization was denied'
+    } else {
+      window.location.hash = '#error=access_denied&error_message=QQ+authorization+was+denied'
+    }
+    mountQQCallback()
+    await flushPromises()
+
+    expect(showError).toHaveBeenCalledWith('QQ authorization was denied')
+    expect(exchangePendingOAuthCompletion).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('preserves the QQ provider and destination during pending account selection', async () => {
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      step: 'choose_account_action_required',
+      create_account_allowed: true,
+      redirect: '/dashboard?source=qq'
+    })
+    const wrapper = mountQQCallback()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('auth.oauthFlow.chooseHowToContinue')
+    expect(setPendingAuthSession).toHaveBeenCalledWith({
+      token: '',
+      token_field: 'pending_oauth_token',
+      provider: 'qq',
+      redirect: '/dashboard?source=qq'
+    })
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('returns to the profile destination when QQ binding completes without a login token', async () => {
+    const redirect = '/security-records?from=qq'
+    exchangePendingOAuthCompletion.mockResolvedValue({ redirect })
+    mountQQCallback()
+    await flushPromises()
+
+    expect(showSuccess).toHaveBeenCalledWith('profile.authBindings.bindSuccess')
+    expect(replace).toHaveBeenCalledWith(redirect)
+    expect(setToken).not.toHaveBeenCalled()
+  })
+
+  it('QQ preserves verified email, invitation and profile choices during account creation', async () => {
+    getPublicSettings.mockResolvedValue({
+      invitation_code_enabled: true,
+      turnstile_enabled: false,
+      turnstile_site_key: ''
+    })
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      error: 'email_required',
+      redirect: '/welcome',
+      adoption_required: true,
+      suggested_display_name: 'QQ Nick',
+      suggested_avatar_url: 'https://cdn.example/linuxdo.png'
+    })
+    apiClientPost.mockResolvedValue({
+      data: {
+        access_token: 'new-access-token',
+        refresh_token: 'new-refresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer'
+      }
+    })
+    setToken.mockResolvedValue({})
+
+    const wrapper = mount(QQCallbackView, {
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          RouterLink: { template: '<a><slot /></a>' },
+          transition: false
+        }
+      }
+    })
+
+    await flushPromises()
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    expect(checkboxes).toHaveLength(2)
+    await checkboxes[1].setValue(false)
+    await wrapper.get('[data-testid="qq-create-account-email"]').setValue('  new@example.com  ')
+    await wrapper.get('[data-testid="qq-create-account-password"]').setValue('secret-123')
+    await wrapper.get('[data-testid="qq-create-account-verify-code"]').setValue('246810')
+    await wrapper.get('[data-testid="qq-create-account-invitation-code"]').setValue(' INVITE123 ')
+    await wrapper.get('[data-testid="qq-create-account-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(apiClientPost).toHaveBeenCalledWith('/auth/oauth/pending/create-account', {
+      email: 'new@example.com',
+      password: 'secret-123',
+      verify_code: '246810',
+      invitation_code: 'INVITE123',
+      adopt_display_name: true,
+      adopt_avatar: false
+    })
+    expect(setToken).toHaveBeenCalledWith('new-access-token')
+    expect(replace).toHaveBeenCalledWith('/welcome')
+  })
+
+  it('QQ requires bound-account 2FA before applying login tokens', async () => {
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      error: 'bind_login_required',
+      redirect: '/profile',
+      email: 'existing@example.com',
+      adoption_required: true,
+      suggested_display_name: 'QQ Nick',
+      suggested_avatar_url: 'https://cdn.example/linuxdo.png'
+    })
+    apiClientPost.mockResolvedValue({
+      data: {
+        requires_2fa: true,
+        temp_token: 'temp-123',
+        user_email_masked: 'o***g@example.com'
+      }
+    })
+    login2FA.mockResolvedValue({
+      access_token: '2fa-access-token'
+    })
+    setToken.mockResolvedValue({})
+
+    const wrapper = mount(QQCallbackView, {
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          RouterLink: { template: '<a><slot /></a>' },
+          transition: false
+        }
+      }
+    })
+
+    await flushPromises()
+
+    await wrapper.get('[data-testid="qq-bind-login-password"]').setValue('secret-password')
+    await wrapper.get('[data-testid="qq-bind-login-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('o***g@example.com')
+    expect(login2FA).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="qq-bind-login-totp"]').setValue('123456')
+    await wrapper.get('[data-testid="qq-bind-login-totp-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(login2FA).toHaveBeenCalledWith({
+      temp_token: 'temp-123',
+      totp_code: '123456'
+    })
+    expect(setToken).toHaveBeenCalledWith('2fa-access-token')
+    expect(replace).toHaveBeenCalledWith('/profile')
+  })
+
 
   it('accepts the legacy pending oauth invitation fragment without pending-session exchange', async () => {
     window.location.hash = '#error=invitation_required&pending_oauth_token=legacy-pending-token&redirect=%2Flegacy-invite'

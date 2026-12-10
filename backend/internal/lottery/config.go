@@ -81,6 +81,10 @@ func validatePrize(p Prize) error {
 		if p.FragmentCount < 1 || p.FragmentCount > 1000000 {
 			return invalid("碎片数量须为 1–1000000")
 		}
+	case PrizeCoupon:
+		if p.CouponTemplateID == nil || *p.CouponTemplateID <= 0 || *p.CouponTemplateID > 9007199254740991 {
+			return invalid("请选择有效优惠券模板")
+		}
 	case PrizeCustom:
 		if n := utf8.RuneCountInString(strings.TrimSpace(p.Description)); n < 1 || n > 500 {
 			return invalid("自定义描述不能为空，最多 500 字")
@@ -110,6 +114,10 @@ func cleanPrize(p Prize) Prize {
 	}
 	if p.Type != PrizeCustom {
 		p.Description = ""
+	}
+	if p.Type != PrizeCoupon {
+		p.CouponTemplateID = nil
+		p.CouponName = ""
 	}
 	if p.Type == PrizeNone {
 		p.Stock = nil

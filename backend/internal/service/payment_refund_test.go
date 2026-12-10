@@ -256,17 +256,29 @@ func TestExecuteEasyPayRefundSuccessCode(t *testing.T) {
 				SetProviderInstanceID(strconv.FormatInt(inst.ID, 10)).Save(ctx)
 			require.NoError(t, err)
 			balance := 200.0
+			require.NoError(t, client.User.UpdateOneID(user.ID).SetBalance(balance).Exec(ctx))
+			client.User.Use(func(next dbent.Mutator) dbent.Mutator {
+				return dbent.MutateFunc(func(ctx context.Context, mutation dbent.Mutation) (dbent.Value, error) {
+					m := mutation.(*dbent.UserMutation)
+					amount, added := m.AddedBalance()
+					value, err := next.Mutate(ctx, mutation)
+					if err == nil && added {
+						balance += amount
+					}
+					return value, err
+				})
+			})
 			repo := &mockUserRepo{
 				getByIDUser: &User{Balance: balance},
-				deductAvailableBalanceFn: func(_ context.Context, id int64, amount float64) (float64, error) {
+				deductAvailableBalanceFn: func(ctx context.Context, id int64, amount float64) (float64, error) {
 					require.Equal(t, user.ID, id)
-					balance -= amount
+					require.NoError(t, client.User.UpdateOneID(id).AddBalance(-amount).Exec(ctx))
 					return amount, nil
 				},
 				updateBalanceFn: func(_ context.Context, id int64, amount float64) error {
 					require.Equal(t, user.ID, id)
-					balance += amount
-					return nil
+					t.Fatal("refund compensation must not call the recharge operation")
+					return errors.New("unexpected recharge operation")
 				},
 			}
 			svc := &PaymentService{entClient: client, userRepo: repo, loadBalancer: &easyPayRefundLoadBalancer{
@@ -286,6 +298,10 @@ func TestExecuteEasyPayRefundSuccessCode(t *testing.T) {
 			require.Equal(t, int32(1), calls.Load(), "do not retry a refund based on a different success code")
 			stored, err := client.PaymentOrder.Get(ctx, order.ID)
 			require.NoError(t, err)
+			storedUser, err := client.User.Get(ctx, user.ID)
+			require.NoError(t, err)
+			require.Equal(t, balance, storedUser.Balance)
+			require.Zero(t, storedUser.TotalRecharged, "refund compensation is not a recharge")
 			wantStatus := OrderStatusCompleted
 			if tc.wantSuccess {
 				wantStatus = OrderStatusRefunded

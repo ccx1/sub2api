@@ -167,6 +167,7 @@ type AccountTestService struct {
 	bpsProbeMu                sync.Mutex
 	bpsProbeAccounts          map[int64]struct{}
 	stateProbeAccounts        sync.Map
+	modelTraceAccounts        sync.Map
 	agentIdentityTaskMu       sync.Mutex
 	agentIdentityWS           agentIdentityWSConnectionInvalidator
 	// grokWSDialer is optional; realtime account tests use the default OpenAI-style
@@ -402,6 +403,11 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if account.IsVM2APIExecution() {
 		return s.testVM2APIConnection(c, account, modelID, prompt, mode, testOpts)
 	}
+	if boundURL, required, err := requiredOAuthMaintenanceProxy(ctx, account, s.accountRepo); err != nil {
+		return s.sendErrorAndEnd(c, err.Error())
+	} else if required && (account.ValidateInitialProxy() != nil || account.Proxy.URL() != boundURL) {
+		return s.sendErrorAndEnd(c, ErrOAuthInitialProxyUnavailable.Error())
+	}
 	if IsNativeQualityProbe(ctx) && !QualityAdmissionAccountEligible(account, QualityAdmissionPolicy{ModelID: modelID}) {
 		return s.sendErrorAndEnd(c, "Account is not eligible for native quality verification")
 	}
@@ -443,6 +449,17 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 
 	// Route to platform-specific test method
+	if account.IsOllamaCloud() {
+		if account.Type != AccountTypeAPIKey {
+			return s.sendErrorAndEnd(c, "Ollama Cloud requires an API key account")
+		}
+		if strings.TrimSpace(modelID) == "" {
+			modelID = defaultOllamaCloudTestModel(account)
+		}
+		if account.GetAPIProtocol() == APIProtocolResponses {
+			return s.testModelRoutedResponsesConnection(c, account, account.GetMappedModel(modelID))
+		}
+	}
 	// 按入站协议分流的多协议供应商（国产厂商等）：按账号协议选测试路径。
 	if account.RoutesProtocolByInbound() {
 		switch account.GetAPIProtocol() {
@@ -579,6 +596,13 @@ func (s *AccountTestService) testModelRoutedResponsesConnection(c *gin.Context, 
 	return s.testCNProviderAdaptiveResponsesConnection(c, account, testModelID, authToken)
 }
 
+func defaultOllamaCloudTestModel(account *Account) string {
+	if models := ollamaCloudOutboundModelNames(account); len(models) > 0 {
+		return models[0]
+	}
+	return openai.DefaultTestModel
+}
+
 func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
 	testModelID := strings.TrimSpace(modelID)
 	if testModelID == "" {
@@ -632,6 +656,19 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 
 	if account.IsOAuth() {
 		apiURL = testClaudeAPIURL
+		if account.IsCustomBaseURLEnabled() {
+			baseURL, err := s.validateUpstreamBaseURL(account.GetCustomBaseURL())
+			if err != nil {
+				return s.sendErrorAndEnd(c, "Invalid custom base URL")
+			}
+			apiURL = (&GatewayService{}).buildCustomRelayURL(baseURL, "/v1/messages", account)
+		} else {
+			var addressErr error
+			apiURL, addressErr = resolveAnthropicOAuthAddress(ctx, s.settingService, account, "anthropic.messages", apiURL)
+			if addressErr != nil {
+				return s.sendErrorAndEnd(c, addressErr.Error())
+			}
+		}
 		authToken = account.GetCredential("access_token")
 		if authToken == "" {
 			return s.sendErrorAndEnd(c, "No access token available")
@@ -667,6 +704,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
+	applyModelTracePayload(ctx, payload)
 	payloadBytes, _ := json.Marshal(payload)
 	if account.IsAnthropicStripClaudeCodeIdentityEnabled() {
 		payloadBytes = stripAnthropicClaudeCodeIdentityFromBody(payloadBytes)
@@ -710,7 +748,9 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	// Get proxy URL
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+		if !account.IsCustomBaseURLEnabled() || account.GetCustomBaseURL() == "" {
+			proxyURL = account.Proxy.URL()
+		}
 	}
 
 	resp, err := s.httpUpstream.DoWithTLS(withAccountRegionalEgress(req, account), proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
@@ -991,7 +1031,11 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		}
 
 		// OAuth uses ChatGPT internal API
-		apiURL = chatgptCodexAPIURL
+		var addressErr error
+		apiURL, addressErr = resolveOpenAIOAuthAddress(ctx, s.settingService, credentialAccount, chatgptCodexAPIURL)
+		if addressErr != nil {
+			return s.sendErrorAndEnd(c, addressErr.Error())
+		}
 	} else if credentialAccount.Type == "apikey" {
 		// API Key - use Platform API
 		authToken = credentialAccount.GetOpenAIProtocolAPIKey()
@@ -1029,6 +1073,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		upstreamTestModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
 	payload := createOpenAIResponsesTestPayload(ctx, upstreamTestModelID, isOAuth)
+	applyModelTracePayload(ctx, payload)
 	payloadBytes, _ := json.Marshal(payload)
 
 	// Send test_start event once. A task-invalid Agent Identity response may
@@ -1064,7 +1109,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 
 	// Set OAuth-specific headers for ChatGPT internal API
 	if isOAuth {
-		req.Host = "chatgpt.com"
+		req.Host = req.URL.Host
 		req.Header.Set("accept", "text/event-stream")
 		req.Header.Set("OpenAI-Beta", "responses=experimental")
 		canonical := resolveCodexOutboundIdentity("")
@@ -1106,6 +1151,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
+		if isOpenAIWrappedConcurrency401(credentialAccount, resp.StatusCode, body) {
+			return s.sendOpenAIProbeConcurrencyError(c)
+		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && credentialAccount.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, body) {
 			expectedTaskID := credentialAccount.GetCredential("task_id")
 			if err := ensureAgentIdentityTaskForAccount(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount, expectedTaskID); err != nil {
@@ -1453,7 +1501,9 @@ func (s *AccountTestService) observeGrokTestResponse(ctx context.Context, accoun
 	case http.StatusForbidden:
 		cooldown, reason = 30*time.Minute, "grok entitlement or subscription tier denied"
 	default:
-		if resp.StatusCode >= 500 {
+		// The opt-out mirrors the gateway path: only a bare 5xx (server class)
+		// skips the default pause; other classified 5xx bodies keep it.
+		if resp.StatusCode >= 500 && (decision.Class != GrokFailureServer || !account.SkipGrokServerErrorPause()) {
 			cooldown, reason = 2*time.Minute, "grok upstream temporary error"
 		}
 	}
@@ -2370,6 +2420,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	if options, ok := pelicanTestOptionsFromContext(ctx); ok && options.reasoningEffort != "" {
 		payload["reasoning_effort"] = options.reasoningEffort
 	}
+	applyModelTracePayload(ctx, payload)
 	payloadBytes, _ := json.Marshal(payload)
 	payloadBytes, err := normalizeMistralChatRequest(account, payloadBytes)
 	if err != nil {
@@ -2450,7 +2501,11 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 		if authToken == "" && !credentialAccount.IsOpenAIAgentIdentity() {
 			return s.sendErrorAndEnd(c, "No access token available")
 		}
-		apiURL = chatgptCodexAPIURL
+		var addressErr error
+		apiURL, addressErr = resolveOpenAIOAuthAddress(ctx, s.settingService, credentialAccount, chatgptCodexAPIURL)
+		if addressErr != nil {
+			return s.sendErrorAndEnd(c, addressErr.Error())
+		}
 	case account.Type == AccountTypeAPIKey:
 		authToken = account.GetOpenAIProtocolAPIKey()
 		if authToken == "" {
@@ -2516,7 +2571,7 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	req.Header.Set("Conversation_ID", probeSessionID)
 
 	if isOAuth {
-		req.Host = "chatgpt.com"
+		req.Host = req.URL.Host
 		setOpenAIChatGPTAccountHeaders(req.Header, credentialAccount)
 		// 指纹收敛：探测与真实转发走同一个 /responses 端点，身份也必须同构，
 		// 否则探测流量会以「缺 x-codex-installation-id + 非收敛 session」的
@@ -2574,6 +2629,9 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		if isOpenAIWrappedConcurrency401(credentialAccount, resp.StatusCode, body) {
+			return s.sendOpenAIProbeConcurrencyError(c)
+		}
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil && !openAIAccountTestObservational(ctx) {
 			errMsg := fmt.Sprintf("Authentication failed (401): %s", string(body))
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
@@ -2829,12 +2887,17 @@ func (s *AccountTestService) buildGeminiOAuthRequest(ctx context.Context, accoun
 		if strings.TrimSpace(baseURL) == "" {
 			baseURL = geminicli.AIStudioBaseURL
 		}
-		normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
+		fullURL, err := buildGeminiAIStudioModelActionURL(baseURL, modelID, "streamGenerateContent", true)
 		if err != nil {
 			return nil, err
 		}
-		fullURL, err := buildGeminiAIStudioModelActionURL(normalizedBaseURL, modelID, "streamGenerateContent", true)
+		fullURL, err = resolveGeminiOAuthAddress(ctx, s.settingService, geminiOAuthAddressInput{
+			account: account, fallback: fullURL, model: modelID, action: "streamGenerateContent",
+		})
 		if err != nil {
+			return nil, err
+		}
+		if _, err := s.validateUpstreamBaseURL(fullURL); err != nil {
 			return nil, err
 		}
 
@@ -2848,7 +2911,25 @@ func (s *AccountTestService) buildGeminiOAuthRequest(ctx context.Context, accoun
 	}
 
 	// Code Assist mode (with project_id)
-	return s.buildCodeAssistRequest(ctx, accessToken, projectID, modelID, payload)
+	req, err := s.buildCodeAssistRequest(ctx, accessToken, projectID, modelID, payload)
+	if err != nil {
+		return nil, err
+	}
+	target, err := resolveGeminiOAuthAddress(ctx, s.settingService, geminiOAuthAddressInput{
+		account: account, fallback: req.URL.String(), model: modelID, action: "streamGenerateContent", codeAssist: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.validateUpstreamBaseURL(target); err != nil {
+		return nil, err
+	}
+	req.URL, err = url.Parse(target)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = req.URL.Host
+	return req, nil
 }
 
 func (s *AccountTestService) buildGeminiServiceAccountRequest(ctx context.Context, account *Account, modelID string, payload []byte) (*http.Request, error) {
@@ -2881,11 +2962,7 @@ func (s *AccountTestService) buildCodeAssistRequest(ctx context.Context, accessT
 	}
 	wrappedBytes, _ := json.Marshal(wrapped)
 
-	normalizedBaseURL, err := s.validateUpstreamBaseURL(geminicli.GeminiCliBaseURL)
-	if err != nil {
-		return nil, err
-	}
-	fullURL := fmt.Sprintf("%s/v1internal:streamGenerateContent?alt=sse", normalizedBaseURL)
+	fullURL := fmt.Sprintf("%s/v1internal:streamGenerateContent?alt=sse", strings.TrimRight(geminicli.GeminiCliBaseURL, "/"))
 
 	req, err := http.NewRequestWithContext(ctx, "POST", fullURL, bytes.NewReader(wrappedBytes))
 	if err != nil {
@@ -3089,9 +3166,14 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 	// The connection probe only proves the account answers; a Pelican answer
 	// that stopped early is reported with the reason instead of as a success.
 	pelican := pelicanTestRequested(c)
+	trace := modelTraceRequested(c.Request.Context())
+	seenStop := false
 	stopReason, refusalCategory := "", ""
 	complete := func() error {
-		if pelican {
+		if trace && !seenStop {
+			return s.sendErrorAndEnd(c, "Model trace stream ended before message_stop")
+		}
+		if pelican || trace {
 			if failure := pelicanClaudeStopFailure(stopReason, refusalCategory); failure != "" {
 				return s.sendErrorAndEnd(c, failure)
 			}
@@ -3144,6 +3226,7 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 				}
 			}
 		case "message_stop":
+			seenStop = true
 			return complete()
 		case "error":
 			errorMsg := "Unknown error"
@@ -3168,6 +3251,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 	usage := startPelicanTestStream(c, "chat")
 	seenJSON := false
 	seenFinish := false
+	trace := modelTraceRequested(c.Request.Context())
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3194,6 +3278,9 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		usage.read(jsonStr)
 		if jsonStr == "[DONE]" {
+			if trace && !seenFinish {
+				return s.sendErrorAndEnd(c, "Model trace stream ended before a normal completion")
+			}
 			s.sendEvent(c, TestEvent{Type: "status", Text: "已通过 /v1/chat/completions 验证"})
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -3227,16 +3314,25 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 				continue
 			}
 			if delta, ok := choice["delta"].(map[string]any); ok {
+				if refusal, _ := delta["refusal"].(string); trace && refusal != "" {
+					return s.sendErrorAndEnd(c, "Model refused the diagnostic request")
+				}
 				if text, ok := delta["content"].(string); ok && text != "" {
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
 			if message, ok := choice["message"].(map[string]any); ok {
+				if refusal, _ := message["refusal"].(string); trace && refusal != "" {
+					return s.sendErrorAndEnd(c, "Model refused the diagnostic request")
+				}
 				if text, ok := message["content"].(string); ok && text != "" {
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
 			if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" {
+				if trace && finishReason != "stop" {
+					return s.sendErrorAndEnd(c, "Model trace generation did not complete normally: "+finishReason)
+				}
 				seenFinish = true
 			}
 		}
@@ -3248,6 +3344,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 	reader := bufio.NewReader(body)
 	usage := startPelicanTestStream(c, "openai")
 	seenCompleted := false
+	trace := modelTraceRequested(c.Request.Context())
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3291,8 +3388,15 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
 			}
 		case "response.completed", "response.done":
+			if trace && modelTraceResponseRejected(jsonStr) {
+				return s.sendErrorAndEnd(c, "Model trace generation was incomplete or refused")
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
+		case "response.incomplete", "response.refusal.delta", "response.refusal.done":
+			if trace {
+				return s.sendErrorAndEnd(c, "Model trace generation was incomplete or refused")
+			}
 		case "response.failed":
 			errorMsg := "OpenAI response failed"
 			if responseData, ok := data["response"].(map[string]any); ok {
@@ -3458,6 +3562,10 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to build image request: %s", err.Error()))
 	}
+	targetURL, err = resolveOpenAIOAuthAddress(ctx, s.settingService, credentialAccount, targetURL)
+	if err != nil {
+		return s.sendErrorAndEnd(c, err.Error())
+	}
 
 	direct := usesCodexDirectImages(upstreamModel)
 	if direct {
@@ -3470,7 +3578,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		return s.sendErrorAndEnd(c, "Failed to create request")
 	}
 	req = req.WithContext(WithHTTPUpstreamProfile(req.Context(), HTTPUpstreamProfileOpenAI))
-	req.Host = "chatgpt.com"
+	req.Host = req.URL.Host
 	if credentialAccount.IsOpenAIAgentIdentity() {
 		authHeaders, authErr := buildAgentIdentityAuthenticationHeaders(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount)
 		if authErr != nil {
@@ -3638,6 +3746,11 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 		return
 	}
 	c.Writer.Flush()
+}
+
+func (s *AccountTestService) sendOpenAIProbeConcurrencyError(c *gin.Context) error {
+	c.Set("quality_terminal_http_status", http.StatusServiceUnavailable)
+	return s.sendErrorAndEnd(c, "API returned 503: Too many concurrent requests; retry later (upstream HTTP 401)")
 }
 
 // sendErrorAndEnd sends an error event and ends the stream

@@ -15,8 +15,18 @@ import (
 
 type tempUnschedScopeRepoStub struct {
 	modelNotFoundAccountRepoStub
+	healthRow   *Account
 	tempReasons []string
 	errorCalls  int
+}
+
+func (r *tempUnschedScopeRepoStub) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		if mutation.Permanent {
+			return r.SetError(ctx, expected.ID, mutation.Message)
+		}
+		return r.SetTempUnschedulable(ctx, expected.ID, time.Now().Add(mutation.Cooldown), mutation.Message)
+	})
 }
 
 func (r *tempUnschedScopeRepoStub) SetError(context.Context, int64, string) error {
@@ -233,7 +243,8 @@ func TestOpenAIFailoverSideEffects_401FollowsTempUnschedScope(t *testing.T) {
 			}
 
 			require.True(t, gateway.shouldFailoverOpenAIUpstreamResponse(account, http.StatusUnauthorized, "unauthorized", body))
-			gateway.handleFailoverSideEffects(context.Background(), &http.Response{
+			repo.healthRow = credentialHealthFixtureSnapshot(account)
+			gateway.handleFailoverSideEffects(credentialHealthFixtureContext(context.Background(), account), &http.Response{
 				StatusCode: http.StatusUnauthorized,
 				Header:     http.Header{},
 			}, account, body, "gpt-5.4")

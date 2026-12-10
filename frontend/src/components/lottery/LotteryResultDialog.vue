@@ -8,8 +8,13 @@
           <span v-if="record.prize.guarantee_mode" data-testid="guaranteed-result" class="ml-2 text-xs text-[var(--primary)]">{{ t('lottery.user.guaranteed') }}</span>
           <h3 class="my-3 text-lg font-semibold text-[var(--primary)]">{{ record.prize.name }}</h3>
           <p v-if="record.prize.type === 'fragment'" class="mb-2 text-sm text-[var(--text-muted)]">{{ fragmentPrizeText(record.prize, t) }}</p>
+          <p v-if="record.prize.type === 'coupon'" class="mb-2 text-sm text-[var(--text-muted)]">{{ t('lottery.user.couponPrize', { name: record.prize.coupon_name || record.prize.name }) }}</p>
           <p class="text-sm" :class="record.status === 'pending' ? 'text-amber-500' : 'text-[var(--text-muted)]'">{{ t(`lottery.status.${record.status}`) }}</p>
           <p v-if="record.prize.type === 'custom'" class="mt-2 text-xs text-[var(--text-muted)]">{{ record.prize.description }}</p>
+          <div v-if="record.prize.type === 'coupon' && record.status === 'fulfilled'" data-testid="coupon-delivered" class="mt-2 space-y-2 text-xs text-[var(--text-muted)]">
+            <p>{{ t('lottery.user.couponDelivered') }}</p>
+            <RouterLink to="/coupons" class="text-[var(--primary)] underline" @click="$emit('close')">{{ t('lottery.user.myCoupons') }}</RouterLink>
+          </div>
           <p v-if="record.error" class="mt-2 text-xs text-[var(--text-soft)]">{{ record.error }}</p>
         </li>
       </ol>
@@ -27,6 +32,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import BaseDialog from './LotteryDialog.vue'
 import type { DrawBatch } from '@/features/lottery/types'
 import { fragmentPrizeText } from '@/features/lottery/fragmentText'

@@ -30,6 +30,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/poolguard"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 
@@ -105,15 +106,28 @@ func stripCodexFingerprintSeedFromExtraUpdate(extra map[string]any) map[string]a
 	}
 	_, seed := extra["codex_fingerprint_seed"]
 	_, admission := extra[service.OpenAITwoFAAdmissionExtraKey]
-	if !seed && !admission {
+	_, costGuardState := extra[service.UpstreamCostGuardStateExtraKey]
+	_, costGuard := extra[service.UpstreamCostGuardExtraKey]
+	_, initialProxy := extra[service.OAuthInitialProxyRequiredExtraKey]
+	_, poolGuardState := extra[poolguard.StateKey]
+	if !seed && !admission && !costGuardState && !costGuard && !initialProxy && !poolGuardState {
 		return extra
 	}
 	stripped := make(map[string]any, len(extra)-1)
 	for key, value := range extra {
-		if key == "codex_fingerprint_seed" || key == service.OpenAITwoFAAdmissionExtraKey {
+		if key == "codex_fingerprint_seed" || key == service.OpenAITwoFAAdmissionExtraKey || key == service.UpstreamCostGuardExtraKey || key == service.UpstreamCostGuardStateExtraKey || key == service.OAuthInitialProxyRequiredExtraKey || key == poolguard.StateKey {
 			continue
 		}
 		stripped[key] = value
+	}
+	return stripped
+}
+
+func stripAccountExtraUpdate(ctx context.Context, extra map[string]any) map[string]any {
+	stripped := stripCodexFingerprintSeedFromExtraUpdate(extra)
+	if value, ok := extra[service.UpstreamCostGuardExtraKey]; ok && service.UpstreamCostGuardBulkWriteAllowed(ctx) {
+		stripped = copyJSONMap(stripped)
+		stripped[service.UpstreamCostGuardExtraKey] = value
 	}
 	return stripped
 }
@@ -144,7 +158,11 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 		account.Extra = copyJSONMap(account.Extra)
 		service.PreserveSharedPoolExtra(nil, account.Extra)
 	}
-	if account != nil && account.InitialAdmissionPlan != nil {
+	needsProxyTx, err := r.oauthInitialProxyNeedsTransaction(ctx, account)
+	if err != nil {
+		return err
+	}
+	if account != nil && (account.InitialAdmissionPlan != nil || needsProxyTx) {
 		groups := make([]service.AccountGroup, 0, len(account.GroupIDs))
 		for _, id := range account.GroupIDs {
 			groups = append(groups, service.AccountGroup{GroupID: id, Priority: account.Priority})
@@ -163,6 +181,9 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 func createAccountRecord(ctx context.Context, client *dbent.Client, account *service.Account) error {
 	if account == nil {
 		return service.ErrAccountNilInput
+	}
+	if err := prepareOAuthInitialProxyCreate(ctx, client, account); err != nil {
+		return err
 	}
 	if err := service.ValidateDailyCooldownExtra(account.Extra); err != nil {
 		return err
@@ -396,6 +417,7 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 		if entAcc.Edges.Proxy != nil {
 			out.Proxy = proxyEntityToService(entAcc.Edges.Proxy)
 		}
+		out.GuardInitialProxy()
 
 		if groups, ok := groupsByAccount[entAcc.ID]; ok {
 			out.Groups = groups
@@ -618,8 +640,14 @@ func (r *accountRepository) updateLockedAccount(
 	}
 
 	schedulable := account.Schedulable
-	preserveOAuthErrorScheduling := account.Status == service.StatusError && account.Platform == service.PlatformOpenAI && account.Type == service.AccountTypeOAuth
-	if account.Status == service.StatusError && !preserveOAuthErrorScheduling {
+	// Recoverable authentication/balance failures are blocked by status, not by
+	// the persistent scheduling switch. Ordinary edits preserve the current
+	// switch instead of overwriting it with the caller's stale snapshot.
+	preserveErrorScheduling := account.Status == service.StatusError &&
+		((account.Platform == service.PlatformOpenAI && account.Type == service.AccountTypeOAuth) ||
+			(account.Type == service.AccountTypeAPIKey && account.ErrorMessage == service.UpstreamBalanceExhaustedError) ||
+			strings.HasPrefix(account.ErrorMessage, "Pool error-rate threshold reached:"))
+	if account.Status == service.StatusError && !preserveErrorScheduling {
 		schedulable = false
 	}
 
@@ -631,10 +659,13 @@ func (r *accountRepository) updateLockedAccount(
 		SetConcurrency(account.Concurrency).
 		SetPriority(account.Priority).
 		SetAutoPauseOnExpired(account.AutoPauseOnExpired)
-	if !service.PreserveAccountStatus(ctx) || account.Platform != service.PlatformOpenAI || account.Type != service.AccountTypeOAuth {
+	// A settings form may predate a concurrent authentication/balance failure.
+	// Preserve the status fence when the caller did not explicitly change status.
+	if !service.PreserveAccountStatus(ctx) || (account.Type != service.AccountTypeAPIKey &&
+		(account.Platform != service.PlatformOpenAI || account.Type != service.AccountTypeOAuth)) {
 		builder.SetStatus(account.Status).SetErrorMessage(account.ErrorMessage)
 	}
-	if !preserveOAuthErrorScheduling && (!accounttimer.PreserveSchedulable(ctx) || account.Status == service.StatusError) {
+	if !preserveErrorScheduling && (!accounttimer.PreserveSchedulable(ctx) || account.Status == service.StatusError) {
 		builder.SetSchedulable(schedulable)
 	}
 
@@ -841,7 +872,16 @@ func lockAndMergeAccountProbeExtra(
 		}
 	}
 	currentGroupSyncEnabled, _ = json.Marshal(currentExtra[service.UpstreamBillingGroupSyncEnabledExtraKey])
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	extra := service.MergeOpenAICodexTicketExtra(copyJSONMap(normalizeJSONMap(account.Extra)), currentExtra)
+	for _, key := range []string{service.UpstreamCostGuardExtraKey, service.UpstreamCostGuardStateExtraKey, service.OAuthInitialProxyRequiredExtraKey} {
+		delete(extra, key)
+		if value, ok := currentExtra[key]; ok {
+			extra[key] = value
+		}
+	}
 	if identityUnchanged {
 		extra = preserveCommittedCodexUsage(extra, currentExtra)
 	}
@@ -853,6 +893,10 @@ func lockAndMergeAccountProbeExtra(
 		}
 	}
 	extra = service.MergeExcelBPS403Marker(extra, currentExtra)
+	extra, err = preservePoolGuardState(ctx, client, account, extra, currentExtra, identityUnchanged)
+	if err != nil {
+		return nil, err
+	}
 	for _, key := range []string{
 		service.UpstreamBillingProbeEnabledExtraKey,
 		service.UpstreamBillingRateSyncEnabledExtraKey,
@@ -1006,11 +1050,8 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 			client = tx.Client()
 		}
 	}
-	result, err := client.ExecContext(ctx, `
-		UPDATE accounts
-		SET
-			credentials = $1::jsonb,
-			extra = CASE
+	extraExpression := `CASE
+				WHEN jsonb_typeof(extra) IS DISTINCT FROM 'object' THEN extra
 				-- 正确性依赖（非防御）：OpenCode 分支必须先于 Ollama 分支求值。两分支
 				-- 的 WHEN 并不互斥：Ollama 分支的守卫是宽谓词——NOT(ollamaMatch(old)
 				-- AND ollamaMatch(new)) 在旧行不匹配 ollama.com 基址时恒真，且两侧
@@ -1027,8 +1068,8 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 						-- 旧行按新谓词属于 OpenCode 用量身份
 						(platform = 'opencode_go'
 							AND COALESCE(btrim(credentials ->> 'account_mode') <> 'zen', true))
-						OR (platform IN (`+opencodeGoUsageMountPlatformsSQL+`)
-							AND `+opencodeGoBaseURLMatchSQLPrefix+`credentials ->> 'base_url'`+opencodeGoBaseURLMatchSQLSuffix+`)
+						OR (platform IN (` + opencodeGoUsageMountPlatformsSQL + `)
+							AND ` + opencodeGoBaseURLMatchSQLPrefix + `credentials ->> 'base_url'` + opencodeGoBaseURLMatchSQLSuffix + `)
 					)
 					AND (
 						credentials -> 'api_key' IS DISTINCT FROM $1::jsonb -> 'api_key'
@@ -1039,8 +1080,8 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 						-- regex(NULL) 为 NULL 时 IS NOT TRUE 把 NULL 视为不匹配。
 						OR (platform = 'opencode_go'
 							AND COALESCE(btrim($1::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE)
-						OR (platform IN (`+opencodeGoUsageMountPlatformsSQL+`)
-							AND (`+opencodeGoBaseURLMatchSQLPrefix+`$1::jsonb ->> 'base_url'`+opencodeGoBaseURLMatchSQLSuffix+`) IS NOT TRUE)
+						OR (platform IN (` + opencodeGoUsageMountPlatformsSQL + `)
+							AND (` + opencodeGoBaseURLMatchSQLPrefix + `$1::jsonb ->> 'base_url'` + opencodeGoBaseURLMatchSQLSuffix + `) IS NOT TRUE)
 					)
 				THEN COALESCE(extra, '{}'::jsonb)
 					- 'upstream_billing_probe'
@@ -1049,16 +1090,17 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 					- 'ollama_cloud_usage_session'
 					- 'ollama_cloud_usage_auto_refresh'
 					- 'ollama_cloud_usage_snapshot'
+					- 'deepseek_tools_supported'
 				-- 凭证整体未变化 ⇒ Ollama 组身份必然未变化；顶层 DISTINCT 守卫防止
 				-- 非 Ollama 账号的无变化持久化误清探测快照或重写 NULL extra。
-				WHEN platform IN (`+ollamaCloudUsagePlatformsSQL+`)
+				WHEN platform IN (` + ollamaCloudUsagePlatformsSQL + `)
 					AND type = 'apikey'
 					AND credentials IS DISTINCT FROM $1::jsonb
 					AND (
 						credentials -> 'api_key' IS DISTINCT FROM $1::jsonb -> 'api_key'
 						OR NOT (
-							`+ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'")+`
-							AND `+ollamaCloudBaseURLMatchesSQL("$1::jsonb ->> 'base_url'")+`
+							` + ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'") + `
+							AND ` + ollamaCloudBaseURLMatchesSQL("$1::jsonb ->> 'base_url'") + `
 						)
 					)
 				THEN COALESCE(extra, '{}'::jsonb)
@@ -1066,13 +1108,20 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 					- 'ollama_cloud_usage_session'
 					- 'ollama_cloud_usage_auto_refresh'
 					- 'ollama_cloud_usage_snapshot'
+					- 'deepseek_tools_supported'
 				-- 上游倍率探测已放宽到全部 API-key 平台：凭证变化即视为探测
 				-- 身份变化，丢弃 stale 快照。
 				WHEN type = 'apikey'
 					AND credentials IS DISTINCT FROM $1::jsonb
-				THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe'
+				THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'deepseek_tools_supported'
 				ELSE extra
-			END,
+			END`
+	extraExpression = poolGuardResetSQL(extraExpression, "credentials IS DISTINCT FROM $1::jsonb")
+	result, err := client.ExecContext(ctx, `
+		UPDATE accounts
+		SET
+			credentials = $1::jsonb,
+			extra = `+extraExpression+`,
 			updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL
 	`, string(payload), id)
@@ -2050,18 +2099,28 @@ func (r *accountRepository) ClearError(ctx context.Context, id int64) error {
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.ClearError(ctx, id)
 	}
-	_, err := r.client.Account.Update().
-		Where(dbaccount.IDEQ(id)).
-		SetStatus(service.StatusActive).
-		SetErrorMessage("").
-		Save(ctx)
+	client := r.client
+	tx, err := client.Tx(ctx)
+	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
+		return err
+	}
+	if tx != nil {
+		defer func() { _ = tx.Rollback() }()
+		client = tx.Client()
+	}
+	_, err = client.ExecContext(ctx, `UPDATE accounts SET status='active',error_message='',extra=`+poolGuardResetSQL("extra", "TRUE")+`,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
-	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
-		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear error failed: account=%d err=%v", id, err)
+	if err = enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
+		return err
 	}
-	r.syncSchedulerAccountSnapshot(ctx, id)
+	if tx != nil {
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		r.syncSchedulerAccountSnapshot(ctx, id)
+	}
 	return nil
 }
 
@@ -3151,7 +3210,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if err := service.ValidateRandomProxyReuseExtra(updates); err != nil {
 		return err
 	}
-	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
+	updates = stripAccountExtraUpdate(ctx, updates)
 	if hasCodexWindowUpdates(updates) {
 		_, err := r.UpdateCodexUsageSnapshot(ctx, id, updates)
 		return err
@@ -3187,6 +3246,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
+	}
+	if costGuardPatchDisables(updates) {
+		extraExpression = "(" + extraExpression + ") - 'upstream_cost_guard_state'"
 	}
 	extraExpression = preserveProtectionExtraSQL(ctx, extraExpression)
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
@@ -3323,6 +3385,9 @@ func (r *accountRepository) updateUpstreamBillingProbeSnapshotInTx(
 	if account.ProxyID != nil {
 		proxyID = *account.ProxyID
 	}
+	if err := recoverUpstreamBalanceInTx(ctx, client, account, snapshot); err != nil {
+		return err
+	}
 	result, err := client.ExecContext(ctx, `
 		UPDATE accounts
 		SET
@@ -3455,7 +3520,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	if err := service.ValidateRandomProxyReuseExtra(updates.Extra); err != nil {
 		return 0, err
 	}
-	updates.Extra = stripCodexFingerprintSeedFromExtraUpdate(updates.Extra)
+	updates.Extra = stripAccountExtraUpdate(ctx, updates.Extra)
 	randomProxyModeUpdate := false
 	if mode, ok := updates.Extra[service.ProxyModeExtraKey].(string); ok && strings.EqualFold(strings.TrimSpace(mode), service.ProxyModeRandom) {
 		randomProxyModeUpdate = true
@@ -3558,8 +3623,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	}
 	if _, ok := updates.Credentials["base_url"]; ok {
 		ollamaGroupIdentityChanges = append(ollamaGroupIdentityChanges,
-			"NOT ("+ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'")+
-				" AND "+ollamaCloudBaseURLMatchesSQL(credentialPlaceholder+"::jsonb ->> 'base_url'")+")")
+			"COALESCE(NOT ("+ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'")+
+				" AND "+ollamaCloudBaseURLMatchesSQL(credentialPlaceholder+"::jsonb ->> 'base_url'")+"), true)")
 	}
 
 	// OpenCode Go 身份清理与 Ollama 同范式但更精确：仅当旧行按新谓词属于 OpenCode
@@ -3594,7 +3659,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
-	if len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed || credentialPlaceholder != "" {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if len(updates.Extra) > 0 {
 			payload, err := json.Marshal(updates.Extra)
@@ -3602,6 +3667,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				return 0, err
 			}
 			extraExpression += " || $" + itoa(idx) + "::jsonb"
+			if costGuardPatchDisables(updates.Extra) {
+				extraExpression = "(" + extraExpression + ") - 'upstream_cost_guard_state'"
+			}
 			args = append(args, payload)
 			idx++
 			if enabled, exists := updates.Extra["openai_excel_bps"].(bool); exists && !enabled {
@@ -3706,6 +3774,22 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 		}
 		extraExpression = preserveProtectionExtraSQL(ctx, extraExpression)
+		if credentialPlaceholder != "" || ollamaProxyIdentityChanged != "" {
+			changes := []string{}
+			if credentialPlaceholder != "" {
+				changes = append(changes, "COALESCE(credentials,'{}'::jsonb) IS DISTINCT FROM (COALESCE(credentials,'{}'::jsonb) || "+credentialPlaceholder+"::jsonb)")
+			}
+			if ollamaProxyIdentityChanged != "" {
+				changes = append(changes, ollamaProxyIdentityChanged)
+			}
+			extraExpression = poolGuardResetSQL(extraExpression, strings.Join(changes, " OR "))
+		}
+		if credentialPlaceholder != "" {
+			extraExpression = "(" + extraExpression + ") - 'deepseek_tools_supported'"
+			if len(updates.Extra) == 0 {
+				extraExpression = "CASE WHEN jsonb_typeof(extra) = 'object' THEN " + extraExpression + " ELSE extra END"
+			}
+		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}
 
@@ -3930,6 +4014,7 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 				out.Proxy = proxy
 			}
 		}
+		out.GuardInitialProxy()
 		out.ProxyFallbackOriginID = acc.ProxyFallbackOriginID
 		if acc.ProxyFallbackOriginID != nil {
 			if op, ok := proxyMap[*acc.ProxyFallbackOriginID]; ok && op != nil {
@@ -4295,7 +4380,8 @@ func (r *accountRepository) ListDueUpstreamBillingProbeAccounts(ctx context.Cont
 				extra #>> '{upstream_billing_probe,next_probe_at}' AS next_probe_at
 			FROM accounts
 			WHERE deleted_at IS NULL
-				AND status = 'active'
+				AND (status = 'active' OR (status = 'error' AND type = 'apikey' AND schedulable = TRUE
+					AND error_message = $3))
 				AND type = 'apikey'
 				AND extra @> '{"upstream_billing_probe_enabled": true}'::jsonb
 		), parsed AS MATERIALIZED (
@@ -4346,7 +4432,7 @@ func (r *accountRepository) ListDueUpstreamBillingProbeAccounts(ctx context.Cont
 			CASE WHEN valid_next_probe_at THEN parsed_next_probe_at::timestamptz END ASC NULLS FIRST,
 			id ASC
 		LIMIT $2
-	`, now.UTC(), limit)
+	`, now.UTC(), limit, service.UpstreamBalanceExhaustedError)
 	if err != nil {
 		return nil, err
 	}

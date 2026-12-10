@@ -98,6 +98,14 @@ describe('lottery server operation state', () => {
     const { flow, stop } = setup(); await flow.load(); api.draw.mockRejectedValueOnce({ reason: 'LOTTERY_CONCURRENT_UPDATE', message: 'Retry original' })
     await flow.draw(1); expect(flow.pendingDraw.value).not.toBeNull(); expect(flow.uncertain.value).toBe(true); stop()
   })
+  it.each(['COUPON_ISSUE_LIMIT', 'COUPON_UNAVAILABLE', 'COUPON_INVALID', 'LOTTERY_INVALID_COUPON'])('unlocks a rolled-back coupon draw after %s', async reason => {
+    const { flow, stop } = setup(); await flow.load()
+    api.draw.mockRejectedValueOnce({ reason, message: 'Coupon unavailable' })
+    await flow.draw(10); await flushPromises()
+    expect(flow.pendingDraw.value).toBeNull(); expect(flow.uncertain.value).toBe(false)
+    expect(flow.locked.value).toBe(false); expect(flow.state.value?.account.available_chances).toBe(12)
+    expect(sessionStorage.getItem('lottery:7:draw')).toBeNull(); stop()
+  })
   it('persists the original exchange preview when a response is unknown', async () => {
     const { flow, stop } = setup(); await flow.load(); api.exchange.mockRejectedValueOnce(new Error('unknown'))
     await flow.exchange(3); const pending = JSON.parse(sessionStorage.getItem('lottery:7:exchange')!)

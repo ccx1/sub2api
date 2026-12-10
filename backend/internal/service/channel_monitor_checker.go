@@ -45,6 +45,8 @@ func newMonitorHTTPClient(timeout, headerTimeout time.Duration) *http.Client {
 // CheckOptions 承载一次检测的自定义入参。
 // 所有字段都是可选（零值即等价于"用默认行为"）。
 type CheckOptions struct {
+	// Stream 仅为已有 OpenAI 兼容探活启用 SSE；其他平台仍使用原协议。
+	Stream bool
 	// APIMode 仅对 OpenAI provider 生效；空串等同 chat_completions。
 	APIMode string
 	// ExtraHeaders 用户自定义 HTTP 头（merge 到 adapter 默认 headers，用户优先）。
@@ -106,6 +108,10 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 
 	if !validateChallenge(respText, challenge.Expected) {
 		res.Status = MonitorStatusFailed
+		if monitorStreamProbe(provider, opts, nil) {
+			res.Message = "stream probe: challenge_mismatch"
+			return res
+		}
 		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("challenge mismatch (expected %s, got %q)", challenge.Expected, respText)))
 		return res
 	}
@@ -182,6 +188,10 @@ var providerAdapters = map[string]providerAdapter{
 	MonitorProviderZhipu:    providerZhipuChatAdapter,
 	MonitorProviderDeepseek: providerDeepseekChatAdapter,
 	MonitorProviderMiniMax:  providerMiniMaxChatAdapter,
+	// ollama_cloud：官方 OpenAI 兼容 Chat Completions（/v1/chat/completions），
+	// 与国产 3 家同构；api_mode 仍只支持 chat_completions（responses 探活
+	// 仅 openai，见 validateAPIMode）。
+	MonitorProviderOllamaCloud: providerOllamaCloudChatAdapter,
 	MonitorProviderAnthropic: {
 		buildPath: func(string) string { return providerAnthropicPath },
 		buildBody: func(model, prompt string) ([]byte, error) {
@@ -235,6 +245,9 @@ var providerDeepseekChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIP
 
 //nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
 var providerMiniMaxChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
+
+//nolint:gochecknoglobals // 适配器表是只读静态数据，初始化后不变更。
+var providerOllamaCloudChatAdapter = newOpenAICompatibleChatAdapter(providerOpenAIPath)
 
 func newOpenAICompatibleChatAdapter(path string) providerAdapter {
 	return providerAdapter{
@@ -302,12 +315,26 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 	if err != nil {
 		return "", "", 0, err
 	}
-	headers := mergeHeaders(adapter.buildHeaders(apiKey), opts)
+	defaultHeaders := adapter.buildHeaders(apiKey)
+	streamProbe := monitorStreamProbe(provider, opts, body)
+	if streamProbe {
+		defaultHeaders["Accept"] = "text/event-stream"
+	}
+	headers := mergeHeaders(defaultHeaders, opts)
 	full := joinURL(endpoint, monitorRequestPath(provider, endpoint, adapter, model))
 	prismQueue := opts != nil && opts.PrismQueueModels[model]
-	respBytes, status, err := postRawJSON(ctx, full, body, headers, prismQueue)
+	respBytes, status, err := postRawJSON(ctx, full, body, headers, prismQueue, streamProbe)
 	if err != nil {
 		return "", "", status, err
+	}
+	if streamProbe && status >= 200 && status < 300 {
+		if !json.Valid(respBytes) {
+			text, streamErr := extractMonitorSSEText(apiMode, respBytes)
+			return text, string(respBytes), status, streamErr
+		}
+		if err := validateMonitorStreamJSON(apiMode, respBytes); err != nil {
+			return "", string(respBytes), status, err
+		}
 	}
 	if provider == MonitorProviderOpenAI && apiMode == MonitorAPIModeResponses {
 		return extractOpenAIResponsesText(respBytes), string(respBytes), status, nil
@@ -398,6 +425,11 @@ func mergeHeaders(base map[string]string, opts *CheckOptions) map[string]string 
 		if IsForbiddenHeaderName(k) {
 			continue
 		}
+		for existing := range out {
+			if strings.EqualFold(existing, k) {
+				delete(out, existing)
+			}
+		}
 		out[k] = v
 	}
 	return out
@@ -433,7 +465,7 @@ func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt 
 		return nil, fmt.Errorf("marshal default body: %w", err)
 	}
 	if mode != MonitorBodyOverrideModeMerge || opts == nil || len(opts.BodyOverride) == 0 {
-		return defaultBody, nil
+		return applyStreamProbeFlag(provider, defaultBody, opts)
 	}
 
 	var defaultMap map[string]any
@@ -451,7 +483,7 @@ func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt 
 	if err != nil {
 		return nil, fmt.Errorf("marshal merged body: %w", err)
 	}
-	return merged, nil
+	return applyStreamProbeFlag(provider, merged, opts)
 }
 
 // bodyMergeKeyDenyList 在 merge 模式下，禁止用户覆盖这些 provider-specific 的关键字段。
@@ -470,6 +502,8 @@ var bodyMergeKeyDenyList = map[string]map[string]bool{
 	MonitorProviderZhipu:    {"model": true, "messages": true, "stream": true},
 	MonitorProviderDeepseek: {"model": true, "messages": true, "stream": true},
 	MonitorProviderMiniMax:  {"model": true, "messages": true, "stream": true},
+	// ollama_cloud 同为 OpenAI Chat Completions 同构。
+	MonitorProviderOllamaCloud: {"model": true, "messages": true, "stream": true},
 }
 
 func checkAPIMode(opts *CheckOptions) string {
@@ -491,7 +525,8 @@ func bodyMergeDenyKey(provider, apiMode string) string {
 func isOpenAICompatibleChatProvider(provider string) bool {
 	switch provider {
 	case MonitorProviderOpenAI, MonitorProviderGrok,
-		MonitorProviderKimi, MonitorProviderZhipu, MonitorProviderDeepseek, MonitorProviderMiniMax:
+		MonitorProviderKimi, MonitorProviderZhipu, MonitorProviderDeepseek, MonitorProviderMiniMax,
+		MonitorProviderOllamaCloud:
 		return true
 	default:
 		return false
@@ -560,9 +595,20 @@ func postRawJSON(ctx context.Context, fullURL string, payload []byte, headers ma
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, monitorResponseMaxBytes))
+	limit := int64(monitorResponseMaxBytes)
+	streamProbe := len(prismQueue) > 1 && prismQueue[1]
+	if streamProbe {
+		limit++
+	}
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read body: %w", err)
+	}
+	if streamProbe && len(respBody) > monitorResponseMaxBytes {
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil, resp.StatusCode, errors.New("stream probe: response_too_large")
+		}
+		respBody = respBody[:monitorResponseMaxBytes]
 	}
 	return respBody, resp.StatusCode, nil
 }

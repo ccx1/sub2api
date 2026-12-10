@@ -29,6 +29,7 @@ type upstreamRequestCompressionTransport struct {
 	base      http.RoundTripper
 	rules     []config.UpstreamRequestCompressionRule
 	codexMode string
+	gzipHosts []string
 	cooldowns *sync.Map
 }
 
@@ -42,10 +43,7 @@ func (s *httpUpstreamService) wrapUpstreamRequestCompression(base http.RoundTrip
 		return &upstreamRequestCompressionTransport{base: base, cooldowns: &s.compressionCooldowns}
 	}
 	gateway := &s.cfg.Gateway
-	if gateway.OpenAICodexRequestCompression == "off" && len(gateway.UpstreamRequestCompression) == 0 {
-		return base
-	}
-	return &upstreamRequestCompressionTransport{base: base, rules: gateway.UpstreamRequestCompression, codexMode: gateway.OpenAICodexRequestCompression, cooldowns: &s.compressionCooldowns}
+	return &upstreamRequestCompressionTransport{base: base, rules: gateway.UpstreamRequestCompression, codexMode: gateway.OpenAICodexRequestCompression, gzipHosts: gateway.UpstreamGzipRequestHosts, cooldowns: &s.compressionCooldowns}
 }
 
 func (t *upstreamRequestCompressionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -158,8 +156,22 @@ func (t *upstreamRequestCompressionTransport) coding(req *http.Request, origin s
 			return rule.Encoding
 		}
 	}
+	if strings.EqualFold(origin, "https://chatgpt.com") && req.URL.EscapedPath() == "/backend-api/codex/responses" && service.IsOpenAICodexHTTPRequest(req.Context()) && !service.IsOpenAICodexStateProbeRequest(req.Context()) {
+		if enabled, configured := service.CodexAccountRequestCompression(req.Context()); configured && enabled {
+			return "zstd"
+		}
+	}
+	if upstreamGzipHostAllowed(req.URL.Hostname(), t.gzipHosts) {
+		return "gzip"
+	}
 	if strings.EqualFold(origin, "https://chatgpt.com") && req.URL.EscapedPath() == "/backend-api/codex/responses" &&
 		service.IsOpenAICodexHTTPRequest(req.Context()) && !service.IsOpenAICodexStateProbeRequest(req.Context()) {
+		if enabled, configured := service.CodexAccountRequestCompression(req.Context()); configured {
+			if enabled {
+				return "zstd"
+			}
+			return "off"
+		}
 		if t.codexMode == "" {
 			return "zstd"
 		}

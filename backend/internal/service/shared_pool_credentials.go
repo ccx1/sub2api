@@ -17,8 +17,11 @@ import (
 func sanitizeSharedCredentials(platform, kind string, in map[string]any) (map[string]any, error) {
 	allowed := []string{"access_token", "refresh_token", "expires_at", "token_type", "scope", "id_token", "client_id",
 		"chatgpt_account_id", "chatgpt_user_id", "account_id", "org_uuid", "account_uuid", "email", "email_address",
-		"project_id", "oauth_type", "tier_id", "plan_type", "chatgpt_plan_type", "subscription_tier", "organization_id", "api_key"}
+		"project_id", "oauth_type", "tier_id", "plan_type", "chatgpt_plan_type", "subscription_tier", "organization_id", "api_key", accountSchedulingThresholdCredentialKey}
 	result := map[string]any{}
+	if err := validateAccountSchedulingThresholdCredentials(&Account{Platform: platform, Type: kind}, in); err != nil {
+		return nil, err
+	}
 	for _, key := range allowed {
 		if value, ok := in[key]; ok {
 			result[key] = value

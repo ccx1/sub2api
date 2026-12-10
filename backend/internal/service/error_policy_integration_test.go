@@ -102,17 +102,17 @@ func TestRetryLoop_ErrorPolicy_CustomErrorCodes(t *testing.T) {
 		expectStatusCode  int
 	}{
 		{
-			name:              "429_in_custom_codes_matched",
-			upstreamStatus:    429,
+			name:              "403_in_custom_codes_matched",
+			upstreamStatus:    403,
 			upstreamBody:      `{"error":"rate limited"}`,
-			customCodes:       []any{float64(429)},
+			customCodes:       []any{float64(403)},
 			expectHandleError: 1,
 			expectUpstream:    1,
-			expectStatusCode:  429,
+			expectStatusCode:  403,
 		},
 		{
-			name:              "429_not_in_custom_codes_skipped",
-			upstreamStatus:    429,
+			name:              "403_not_in_custom_codes_skipped",
+			upstreamStatus:    403,
 			upstreamBody:      `{"error":"rate limited"}`,
 			customCodes:       []any{float64(500)},
 			expectHandleError: 0,
@@ -449,7 +449,17 @@ func TestCustomErrorCode599_SkippedErrors_Return500_NoRateLimit(t *testing.T) {
 			require.NotNil(t, result.resp, "response should not be nil")
 			defer func() { _ = result.resp.Body.Close() }()
 
-			// 状态码必须是 500（不透传原始状态码）
+			// API Key 的 429 保留原有请求重试与错误返回，只跳过账号冷却。
+			if upstreamStatus == http.StatusTooManyRequests {
+				require.Equal(t, http.StatusTooManyRequests, result.resp.StatusCode)
+				require.Zero(t, repo.rateLimitedCalls)
+				require.Zero(t, repo.setErrCalls)
+				require.Equal(t, antigravityMaxRetries, upstream.calls)
+				require.Equal(t, 1, handleErrorCount)
+				return
+			}
+
+			// 其他未命中的错误码继续按自定义策略返回 500。
 			require.Equal(t, http.StatusInternalServerError, result.resp.StatusCode,
 				"skipped error should return 500, not %d", upstreamStatus)
 

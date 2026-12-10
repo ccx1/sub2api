@@ -63,6 +63,7 @@ func expectSharedImportRules(mock sqlmock.Sqlmock, rules *string) {
 
 func expectSharedImportWrites(mock sqlmock.Sqlmock, failure string) error {
 	expectSharedCredentialAbsent(mock)
+	expectOAuthInitialPolicyDisabled(mock)
 	failureErr := errors.New("fixture " + failure + " failure")
 	account := mock.ExpectQuery(`INSERT INTO "accounts"`)
 	if failure == "account" {
@@ -97,6 +98,11 @@ func expectSharedImportWrites(mock sqlmock.Sqlmock, failure string) error {
 	}
 	mock.ExpectCommit()
 	return nil
+}
+
+func expectOAuthInitialPolicyDisabled(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery("SELECT value FROM settings WHERE key=\\$1").WithArgs(service.OAuthInitialProxyPolicySettingKey).
+		WillReturnRows(sqlmock.NewRows([]string{"value"})).RowsWillBeClosed()
 }
 
 func TestSharedPoolImportCreatePersistsAndCommits(t *testing.T) {

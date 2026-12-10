@@ -102,14 +102,17 @@ func ApplyLegacyRequestFields(requestType RequestType, fallbackStream bool, fall
 }
 
 type UsageLog struct {
-	SLAExcluded   bool `json:"-"`
-	atomicBilling bool
-	ID            int64
-	UserID        int64
-	APIKeyID      int64
-	AccountID     int64
-	RequestID     string
-	Model         string
+	// 仅从匹配的终态错误补充；零费用本身不代表失败。
+	ImageFailureReason string
+	AgentPricing       *AgentBillingSnapshot `json:"AgentPricing,omitempty"`
+	SLAExcluded        bool                  `json:"-"`
+	atomicBilling      bool
+	ID                 int64
+	UserID             int64
+	APIKeyID           int64
+	AccountID          int64
+	RequestID          string
+	Model              string
 	// RequestedModel is the client-requested model name recorded for stable user/admin display.
 	// Empty should be treated as Model for backward compatibility with historical rows.
 	RequestedModel string

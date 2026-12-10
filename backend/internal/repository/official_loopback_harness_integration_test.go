@@ -28,9 +28,12 @@ func runOfficialLoopbackIntegration(m *testing.M) (int, bool) {
 	}
 	u, err := url.Parse(dsn)
 	allowedDatabase := err == nil && (strings.HasPrefix(u.Path, "/sub2api_official_20261118_") ||
+		(u.Path == "/sub2api_key_multigroup_20261210" && u.Port() == "54032") ||
+		(u.Path == "/sub2api_absorb_20261210" && u.Port() == "65357") ||
 		strings.HasPrefix(u.Path, "/sub2api_official_20261121_") ||
 		u.Path == "/sub2api_official_20261124" ||
 		(u.Path == "/sub2api_official_20261129" && u.Port() == "55449") ||
+		(u.Path == "/sub2api_official_20261202" && u.Port() == "55452") ||
 		(u.Path == "/sub2api_ranxi_20261130" && u.Port() == "55450") ||
 		(u.Path == "/sub2api_ranxi_20261126" && u.Port() == "55447") ||
 		(u.Path == "/sub2api_ranxi_20261128" && u.Port() == "55448"))

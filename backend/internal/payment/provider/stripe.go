@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -239,9 +240,18 @@ func (s *Stripe) Refund(ctx context.Context, req payment.RefundRequest) (*paymen
 	params.SetIdempotencyKey(fmt.Sprintf("re-%s-%d", req.OrderID, amountInMinorUnit))
 	params.Context = ctx
 
-	r, err := s.sc.V1Refunds.Create(ctx, params)
+	refundCtx, classify := payment.ObserveRefundRequest(ctx)
+	params.Context = refundCtx
+	r, err := s.sc.V1Refunds.Create(refundCtx, params)
 	if err != nil {
-		return nil, fmt.Errorf("stripe refund: %w", err)
+		var apiErr *stripe.Error
+		if errors.As(err, &apiErr) && apiErr.HTTPStatusCode >= 400 && apiErr.HTTPStatusCode < 500 && apiErr.HTTPStatusCode != 408 && apiErr.HTTPStatusCode != 409 {
+			return nil, fmt.Errorf("stripe refund: %w", err)
+		}
+		return nil, classify(fmt.Errorf("stripe refund: %w", err))
+	}
+	if r == nil {
+		return nil, payment.MarkRefundOutcomeUnknown(fmt.Errorf("stripe refund: empty response"))
 	}
 
 	refundStatus := payment.ProviderStatusPending

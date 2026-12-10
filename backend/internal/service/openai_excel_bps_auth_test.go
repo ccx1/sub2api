@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +17,61 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+func credentialHealthFixtureSnapshot(account *Account) *Account {
+	if account.UpdatedAt.IsZero() {
+		account.UpdatedAt = time.Date(2026, 12, 2, 1, 0, 0, 0, time.UTC)
+	}
+	if account.Credentials == nil {
+		account.Credentials = map[string]any{}
+	}
+	key := "api_key"
+	if account.Type == AccountTypeOAuth {
+		key = "access_token"
+	}
+	if account.GetCredential(key) == "" {
+		account.Credentials[key] = "fixture-sent-credential"
+	}
+	return frozenOpenAICredentialOwner(account.ID, account).account
+}
+
+func credentialHealthFixtureContext(ctx context.Context, account *Account) context.Context {
+	return context.WithValue(ctx, openAICredentialHealthOwnerKey{}, frozenOpenAICredentialOwner(account.ID, account))
+}
+
+func applyCredentialHealthFixture(ctx context.Context, row, expected *Account, mutation OpenAICredentialHealthMutation, write func() error) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if row == nil || expected == nil || row.ID != expected.ID || row.Platform != expected.Platform || row.Type != expected.Type ||
+		row.UpdatedAt.IsZero() || !row.UpdatedAt.Equal(expected.UpdatedAt) || row.Status != expected.Status || row.Schedulable != expected.Schedulable ||
+		row.ErrorMessage != expected.ErrorMessage || !reflect.DeepEqual(row.Credentials, expected.Credentials) || !reflect.DeepEqual(row.ProxyID, expected.ProxyID) {
+		return false, nil
+	}
+	if err := write(); err != nil {
+		return false, err
+	}
+	if mutation.Permanent {
+		if row.Status != StatusActive || row.Schedulable {
+			row.Status = StatusError
+		}
+		row.ErrorMessage = mutation.Message
+		if row.Type != AccountTypeOAuth {
+			row.Schedulable = false
+		}
+	} else {
+		until := time.Now().Add(mutation.Cooldown)
+		if row.TempUnschedulableUntil == nil || until.After(*row.TempUnschedulableUntil) {
+			row.TempUnschedulableUntil = &until
+		}
+		row.TempUnschedulableReason = mutation.Message
+	}
+	row.UpdatedAt = row.UpdatedAt.Add(time.Nanosecond)
+	return true, nil
+}
+
 type excelBPSAuthRepo struct {
 	excelBPSQuotaRepo
+	healthRow             *Account
 	errorCalls, tempCalls int
 	accountID             int64
 	reason                string
@@ -25,6 +79,54 @@ type excelBPSAuthRepo struct {
 	ctxErr                error
 	deadline              time.Time
 	writeErr              error
+}
+
+func (r *excelBPSAuthRepo) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		if mutation.Permanent {
+			return r.SetError(ctx, expected.ID, mutation.Message)
+		}
+		return r.SetTempUnschedulable(ctx, expected.ID, time.Now().Add(mutation.Cooldown), mutation.Message)
+	})
+}
+
+func TestLegacyCredentialHealthFixturesRejectChangedPreSendRows(t *testing.T) {
+	for _, change := range []string{"current", "credentials", "proxy", "status", "schedulable", "error", "revision", "missing row"} {
+		t.Run(change, func(t *testing.T) {
+			account := excelAccount()
+			row := credentialHealthFixtureSnapshot(account)
+			expected := frozenOpenAICredentialOwner(account.ID, account).account
+			switch change {
+			case "credentials":
+				row.Credentials["access_token"] = "rotated-fixture"
+			case "proxy":
+				row.ProxyID = new(int64(9))
+			case "status":
+				row.Status = StatusError
+			case "schedulable":
+				row.Schedulable = !row.Schedulable
+			case "error":
+				row.ErrorMessage = "newer fixture error"
+			case "revision":
+				row.UpdatedAt = row.UpdatedAt.Add(time.Second)
+			case "missing row":
+				row = nil
+			}
+			repo := &excelBPSAuthRepo{healthRow: row}
+			applied, err := repo.SetOpenAICredentialHealthIfUnchanged(t.Context(), expected, OpenAICredentialHealthMutation{Permanent: true, Message: "fixture refusal"})
+			require.NoError(t, err)
+			require.Equal(t, change == "current", applied)
+			if applied {
+				require.Equal(t, 1, repo.errorCalls)
+				applied, err = repo.SetOpenAICredentialHealthIfUnchanged(t.Context(), expected, OpenAICredentialHealthMutation{Permanent: true, Message: "fixture refusal"})
+				require.NoError(t, err)
+				require.False(t, applied, "同一发送快照不重复记录健康副作用")
+				require.Equal(t, 1, repo.errorCalls)
+			} else {
+				require.Zero(t, repo.errorCalls+repo.tempCalls)
+			}
+		})
+	}
 }
 
 func (r *excelBPSAuthRepo) record(ctx context.Context, id int64, reason string) error {
@@ -80,6 +182,7 @@ func TestExcelBPS401PersistsAfterCancellationAndBlocksOnWriteFailure(t *testing.
 				}
 				account := excelAccount()
 				account.Credentials["refresh_token"] = "refresh-secret"
+				repo.healthRow = credentialHealthFixtureSnapshot(account)
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
 				_, err := svc.Forward(ctx, c, account, []byte(`{"model":"gpt-5.6-sol","input":"test"}`))
@@ -113,7 +216,8 @@ func TestExcelBPS401RespectsAPIKeyPolicies(t *testing.T) {
 			account.Credentials["pool_mode"] = tc.pool
 			account.Credentials["custom_error_codes_enabled"] = tc.custom
 			account.Credentials["custom_error_codes"] = tc.codes
-			svc.handleExcelBPSUnauthorized(context.Background(), account, 401, http.Header{}, []byte(`{}`))
+			repo.healthRow = credentialHealthFixtureSnapshot(account)
+			svc.handleExcelBPSUnauthorized(credentialHealthFixtureContext(context.Background(), account), account, 401, http.Header{}, []byte(`{}`))
 			require.Equal(t, tc.blocked, svc.isOpenAIAccountRuntimeBlocked(account))
 			require.Equal(t, tc.blocked, repo.errorCalls == 1)
 			require.Zero(t, repo.tempCalls)
@@ -147,6 +251,7 @@ func TestExcelBPS401AppliesAuthenticationPolicy(t *testing.T) {
 						account.Credentials["refresh_token"] = "refresh-secret"
 					}
 					account.Extra["openai_excel_bps_auto_disable_on_403"] = true
+					repo.healthRow = credentialHealthFixtureSnapshot(account)
 					body := []byte(fmt.Sprintf(`{"model":"gpt-5.6-sol","stream":%t,"input":"test"}`, stream))
 					wantRequests := 1
 					var first *excelBPSRepairBody

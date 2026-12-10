@@ -119,6 +119,7 @@ type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[i
 
 // SettingService 系统设置服务
 type SettingService struct {
+	groupUsagePolicy                 *GroupUsagePolicyService
 	scopedAdminKeyRepo                 ScopedAdminKeyRepository
 	vm2api                             *VM2APIService
 	astraRoutingMu                     sync.Mutex
@@ -145,6 +146,8 @@ type SettingService struct {
 	openAICodexTicketEnabledSF         singleflight.Group
 	openAICodexTicketEnabledMu         sync.Mutex
 	codexTicketSettingsMu              sync.Mutex
+	oauthAddressMu                     sync.Mutex
+	oauthAddressCache                  map[string]cachedOAuthAddress
 	codexTicketPublishMu               sync.RWMutex
 	codexTicketSettingsCache           atomic.Pointer[cachedCodexTicketSettings]
 	openAICodexTicketHarvestProxyCache atomic.Value // *cachedOpenAICodexTicketHarvestProxy
@@ -400,6 +403,14 @@ func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) erro
 
 	s.cfg.SetForwardedClientIPSettings(enabled, headers)
 	return headersErr
+}
+
+var qqConnectSettingKeys = []string{
+	SettingKeyQQConnectEnabled,
+	SettingKeyQQConnectAppID,
+	SettingKeyQQConnectAppKey,
+	SettingKeyQQConnectRedirectURL,
+	SettingKeyQQConnectFrontendRedirectURL,
 }
 
 // GetAllSettings 获取所有系统设置

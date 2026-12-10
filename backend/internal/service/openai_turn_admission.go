@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 )
 
@@ -303,11 +302,11 @@ func (s *OpenAIGatewayService) latestOpenAITurnAccountForGroup(
 		!parent.IsOpenAIOAuth() || !parent.IsCredentialUsableForShadow()) {
 		return nil, denyOpenAITurn("credential_parent_ineligible")
 	}
-	// Simple mode deliberately schedules across the whole platform and does
-	// not bind an account to the API key's group. Keep the final pre-send
-	// admission predicate aligned with the scheduler instead of rejecting an
-	// account that the scheduler just selected.
-	enforceGroup = enforceGroup && (s == nil || s.cfg == nil || s.cfg.RunMode != config.RunModeSimple)
+	// 只有共享池 simple mode 可忽略分组；启用隔离后，续轮与首次选号保持相同边界。
+	enforceGroup = enforceGroup && (s == nil || !simpleModeAccountScope(ctx, s.cfg))
+	if !accountAllowedByAPIKeyGroup(ctx, latest) {
+		return nil, denyOpenAITurn("group_membership_changed")
+	}
 	if enforceGroup {
 		if (groupID != 0 && !slices.Contains(latest.GroupIDs, groupID)) ||
 			(groupID == 0 && len(latest.GroupIDs) != 0) {

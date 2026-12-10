@@ -63,8 +63,14 @@
             </div>
             <PrismBrowserOptionsFields v-if="prismEnabled" v-model="prismOptions" :disabled="importing" test-id-prefix="shared-import-prism" @update:model-value="result = null" />
             <OpenAIImageSizeTiersField v-model="imageSizeTiers" :disabled="importing" test-id-prefix="shared-import-image-size-tier" @update:model-value="result = null" />
-            <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="config.platforms.includes('openai')" :allow-reasoning="false" :disabled="importing" @update:model-value="result = null" />
+            <label v-if="config.platforms.includes('openai')" class="flex items-center gap-2 text-sm">
+              <input v-model="codexCompression" type="checkbox" data-testid="shared-codex-compression" />
+              {{ t('admin.accounts.openai.codexRequestCompression') }}
+            </label>
+            <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="config.platforms.includes('openai')" :allow-session="config.platforms.includes('openai')" :allow-reasoning="false" :disabled="importing" @update:model-value="result = null" />
+            <AccountSchedulingThresholdFields v-if="schedulingThresholdEligible" v-model="defaults.account_scheduling_threshold" :disabled="importing" @update:model-value="result = null" />
             <OpenAIRPMSettings v-if="openAIRPMEligible" v-model="openAIRPMLimit" :disabled="importing" @update:model-value="openAIRPMTouched = true" />
+            <CostGuardSettingsFields v-model="defaults.upstream_cost_guard" :disabled="importing" @update:model-value="result = null" />
             <AccountGatewayOptionsFields v-model="gatewayOptions" :allow-cache="false" :disabled="importing" @update:model-value="result = null" />
           </div>
         </div>
@@ -102,6 +108,10 @@ import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vu
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import ModelCapabilitiesFields from '@/components/account/ModelCapabilitiesFields.vue'
+import CostGuardSettingsFields from '@/components/account/CostGuardSettingsFields.vue'
+import { costGuardConfigValid } from '@/utils/upstreamCostGuard'
+import AccountSchedulingThresholdFields from '@/components/account/AccountSchedulingThresholdFields.vue'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/constants/schedulingThreshold'
 import { readModelCapabilities, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
 import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
 import { validOpenAIRPM } from '@/utils/openaiRPM'
@@ -117,6 +127,8 @@ import { useAppStore } from '@/stores/app'
 const props = defineProps<{ show: boolean; config: SharedConfig; initialDefaults?: SharedImportDefaults }>()
 const emit = defineEmits<{ close: []; imported: [] }>()
 const { t } = useI18n()
+const schedulingThresholdEligible = computed(() => props.config.platforms.some(platform =>
+  (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(platform)))
 const execution = computed<AccountExecutionSelection>(() => ({ mode: props.config.import_defaults?.execution_mode || 'local', connectionId: props.config.import_defaults?.vm2api_connection_id || '' }))
 const openaiRequestTimezone = ref(props.initialDefaults?.openai_request_timezone || '')
 const app = useAppStore()
@@ -129,7 +141,8 @@ const { excel_bps_options: initialExcelBPSOptions, ...initialDefaults } = {
   ...resolveSharedAccountImportDefaults(props.config.import_defaults, props.initialDefaults)
 }
 const defaults = reactive<SharedImportDefaults & { excel_bps_enabled: boolean }>({ name: '', concurrency: 1, proxy_url: '', ...initialDefaults, enabled: true })
-const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: initialDefaults.image_input_models }))
+const codexCompression = ref(initialDefaults.codex_request_compression)
+const modelCapabilities = ref<AccountModelCapabilitiesPatch>(readModelCapabilities({ image_input_models: initialDefaults.image_input_models, openai_chat_session_id: initialDefaults.openai_chat_session_id }))
 const exclusive = ref(props.initialDefaults?.exclusive === true)
 const excelBPSOptions = ref(sharedExcelBPSOptions(initialExcelBPSOptions))
 const prismEnabled = ref(initialDefaults.prism_browser_enabled === true)
@@ -191,6 +204,7 @@ async function getSources(): Promise<SharedImportInput['sources']> {
 }
 async function submit() {
   if (importing.value) return
+  if (defaults.upstream_cost_guard && !costGuardConfigValid(defaults.upstream_cost_guard)) { error.value = t('admin.accounts.costGuard.invalid'); return }
   if (!validOpenAIRPM(openAIRPMLimit.value)) { error.value = t('common.openaiRPM.invalid'); return }
   if (openAIRPMTouched.value && openAIRPMLimit.value && !openAIRPMEligible.value) { error.value = t('common.openaiRPM.unsupported'); return }
   if (openaiRequestTimezone.value.trim()) {
@@ -215,7 +229,12 @@ async function submit() {
     // 混合平台文件由后端逐账号应用规则，不能按整批 VM 默认清掉本地账号的设置。
     delete input.defaults.execution_mode
     delete input.defaults.vm2api_connection_id
+    if (codexCompression.value !== undefined && props.config.platforms.includes('openai')) input.defaults.codex_request_compression = codexCompression.value
+    else delete input.defaults.codex_request_compression
     if (modelCapabilities.value.image_input_models === undefined) delete input.defaults.image_input_models
+    if (modelCapabilities.value.openai_chat_session_id === undefined || !props.config.platforms.includes('openai')) delete input.defaults.openai_chat_session_id
+    else input.defaults.openai_chat_session_id = modelCapabilities.value.openai_chat_session_id
+    if (defaults.account_scheduling_threshold === undefined || !schedulingThresholdEligible.value) delete input.defaults.account_scheduling_threshold
     const payload = JSON.stringify(input)
     // 网络失败重试沿用同一请求号；凭证只在弹窗内存中保留。
     if (payload !== lastPayload) {

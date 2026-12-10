@@ -85,6 +85,7 @@
             v-for="opt in apiModeOptions"
             :key="opt.value"
             type="button"
+            :data-testid="`monitor-api-mode-${opt.value}`"
             :aria-pressed="form.api_mode === opt.value"
             class="rounded-lg border-2 px-3 py-2 text-left transition-colors"
             :class="apiModeButtonClass(opt.value)"
@@ -94,6 +95,19 @@
             <span class="mt-0.5 block text-xs opacity-80">{{ opt.hint }}</span>
           </button>
         </div>
+      </div>
+
+      <div v-if="usesProbePart" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-1">
+            <label for="monitor-stream-probe" class="input-label mb-0">{{ t('admin.channelMonitor.form.streamProbe') }}</label>
+            <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.channelMonitorStreamProbe" :user-id="noticeUserId" />
+          </div>
+          <Toggle id="monitor-stream-probe" v-model="form.stream" :disabled="!canStreamProbe || submitting" :aria-label="t('admin.channelMonitor.form.streamProbe')" data-testid="monitor-stream-probe" />
+        </div>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channelMonitor.form.streamProbeHint') }}</p>
+        <p v-if="!supportsStreamProvider" class="mt-1 text-xs text-amber-600 dark:text-amber-400">{{ t('admin.channelMonitor.form.streamProbeUnsupported') }}</p>
+        <p v-else-if="form.body_override_mode === 'replace'" class="mt-1 text-xs text-amber-600 dark:text-amber-400">{{ t('admin.channelMonitor.form.streamProbeReplace') }}</p>
       </div>
 
       <div v-if="usesProbePart">
@@ -233,7 +247,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -253,6 +267,8 @@ import type { ChannelMonitorTemplate } from '@/api/admin/channelMonitorTemplate'
 import type { ApiKey } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import Select from '@/components/common/Select.vue'
 import ModelTagInput from '@/components/admin/channel/ModelTagInput.vue'
 import { getPlatformTextClass } from '@/components/admin/channel/types'
@@ -271,6 +287,7 @@ import {
   PROVIDER_DEEPSEEK,
   PROVIDER_MINIMAX,
   PROVIDER_OPENCODE_GO,
+  PROVIDER_OLLAMA_CLOUD,
   API_MODE_CHAT_COMPLETIONS,
   API_MODE_RESPONSES,
   CHECK_MODE_PROBE,
@@ -283,6 +300,7 @@ import {
   DEFAULT_DEEPSEEK_ENDPOINT,
   DEFAULT_MINIMAX_ENDPOINT,
   DEFAULT_OPENCODE_GO_ENDPOINT,
+  DEFAULT_OLLAMA_CLOUD_ENDPOINT,
   DEFAULT_INTERVAL_SECONDS,
 } from '@/constants/channelMonitor'
 
@@ -311,6 +329,13 @@ const systemDefaultInterval = computed<number>(() => {
 const editing = computed<ChannelMonitor | null>(() => props.monitor)
 
 const submitting = ref(false)
+let formGeneration = 0
+const noticeUserId = computed(() => {
+  try {
+    const user = JSON.parse(localStorage.getItem('auth_user') || 'null') as { id?: unknown } | null
+    return typeof user?.id === 'number' && Number.isSafeInteger(user.id) && user.id > 0 ? user.id : null
+  } catch { return null }
+})
 
 // API key picker
 const showKeyPicker = ref(false)
@@ -322,6 +347,7 @@ interface MonitorForm {
   name: string
   provider: Provider
   api_mode: APIMode
+  stream: boolean
   check_mode: CheckMode
   account_id: number | null
   endpoint: string
@@ -343,6 +369,7 @@ const form = reactive<MonitorForm>({
   name: '',
   provider: PROVIDER_ANTHROPIC,
   api_mode: API_MODE_CHAT_COMPLETIONS,
+  stream: false,
   check_mode: CHECK_MODE_PROBE,
   account_id: null,
   endpoint: '',
@@ -362,6 +389,8 @@ const form = reactive<MonitorForm>({
 // quota / quota_probe 需要关联账号；probe / quota_probe 需要探活字段。
 const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
 const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
+const supportsStreamProvider = computed(() => ([PROVIDER_OPENAI, PROVIDER_GROK, PROVIDER_KIMI, PROVIDER_ZHIPU, PROVIDER_DEEPSEEK, PROVIDER_MINIMAX, PROVIDER_OLLAMA_CLOUD] as Provider[]).includes(form.provider))
+const canStreamProbe = computed(() => usesProbePart.value && supportsStreamProvider.value && form.body_override_mode !== 'replace')
 
 // jitter 上限与后端校验一致：interval - jitter 不得低于最小检测间隔 15 秒。
 const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
@@ -418,6 +447,7 @@ const templateSelectValue = computed<string>({
       form.extra_headers = { ...(tpl.extra_headers || {}) }
       form.body_override_mode = tpl.body_override_mode
       form.body_override = tpl.body_override ? { ...tpl.body_override } : null
+      form.stream = false
       suppressFormWatchers = false
     }
   },
@@ -479,6 +509,7 @@ const providerOptions = computed<ProviderOption[]>(() => [
   { value: PROVIDER_DEEPSEEK, label: t('monitorCommon.providers.deepseek') },
   { value: PROVIDER_MINIMAX, label: t('monitorCommon.providers.minimax') },
   { value: PROVIDER_OPENCODE_GO, label: t('monitorCommon.providers.opencode_go') },
+  { value: PROVIDER_OLLAMA_CLOUD, label: t('monitorCommon.providers.ollama_cloud') },
 ])
 
 // 国产 provider 预填的官方 endpoint（仅探活侧；配额模式 endpoint 可留空）。
@@ -488,6 +519,7 @@ const PROVIDER_DEFAULT_ENDPOINTS: Partial<Record<Provider, string>> = {
   [PROVIDER_DEEPSEEK]: DEFAULT_DEEPSEEK_ENDPOINT,
   [PROVIDER_MINIMAX]: DEFAULT_MINIMAX_ENDPOINT,
   [PROVIDER_OPENCODE_GO]: DEFAULT_OPENCODE_GO_ENDPOINT,
+  [PROVIDER_OLLAMA_CLOUD]: DEFAULT_OLLAMA_CLOUD_ENDPOINT,
 }
 
 interface CheckModeOption {
@@ -723,11 +755,16 @@ watch(() => form.api_mode, () => {
   }
 }, { flush: 'sync' })
 
+watch(() => [form.provider, form.api_mode, form.check_mode, form.body_override_mode], () => {
+  if (!suppressFormWatchers) form.stream = false
+}, { flush: 'sync' })
+
 function resetForm() {
   suppressFormWatchers = true
   form.name = ''
   form.provider = PROVIDER_ANTHROPIC
   form.api_mode = API_MODE_CHAT_COMPLETIONS
+  form.stream = false
   form.check_mode = CHECK_MODE_PROBE
   form.account_id = null
   pinnedAccount.value = null
@@ -766,6 +803,7 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.extra_headers = { ...(m.extra_headers || {}) }
   form.body_override_mode = m.body_override_mode || 'off'
   form.body_override = m.body_override ? { ...m.body_override } : null
+  form.stream = m.stream === true && canStreamProbe.value
   suppressFormWatchers = false
 }
 
@@ -774,6 +812,8 @@ function loadFromMonitor(m: ChannelMonitor) {
 watch(
   () => [props.show, props.monitor] as const,
   ([show, m]) => {
+    formGeneration++
+    submitting.value = false
     if (!show) return
     void loadTemplates()
     if (m) loadFromMonitor(m)
@@ -820,6 +860,7 @@ function buildPayload(): CreateParams {
     name: form.name.trim(),
     provider: form.provider,
     api_mode: form.provider === PROVIDER_OPENAI ? form.api_mode : API_MODE_CHAT_COMPLETIONS,
+    stream: canStreamProbe.value && form.stream,
     check_mode: form.check_mode,
     account_id: usesQuotaMode.value ? form.account_id : null,
     endpoint: usesProbePart.value ? form.endpoint.trim() : '',
@@ -853,6 +894,7 @@ async function handleSubmit() {
   }
 
   submitting.value = true
+  const current = formGeneration
   try {
     const target = editing.value
     if (target) {
@@ -869,17 +911,20 @@ async function handleSubmit() {
       // （后端 0=清空、null=不动）。仅 update——create 发 0 会落 &0 触发 FK 违约。
       if (!usesQuotaMode.value) req.account_id = 0
       await adminAPI.channelMonitor.update(target.id, req)
+      if (current !== formGeneration) return
       appStore.showSuccess(t('admin.channelMonitor.updateSuccess'))
     } else {
       await adminAPI.channelMonitor.create(buildPayload())
+      if (current !== formGeneration) return
       appStore.showSuccess(t('admin.channelMonitor.createSuccess'))
     }
     emit('saved')
     emit('close')
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('common.error')))
+    if (current === formGeneration) appStore.showError(extractApiErrorMessage(err, t('common.error')))
   } finally {
-    submitting.value = false
+    if (current === formGeneration) submitting.value = false
   }
 }
+onBeforeUnmount(() => { formGeneration++ })
 </script>

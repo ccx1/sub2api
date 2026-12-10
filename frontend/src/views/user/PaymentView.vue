@@ -80,18 +80,26 @@
               </div>
               <p v-if="selectedFeeRange?.fee_rate_min !== undefined && selectedFeeRange?.fee_rate_max !== undefined && selectedFeeRange.fee_rate_min !== selectedFeeRange.fee_rate_max" class="mt-2 text-xs text-gray-500">{{ t('admin.settings.payment.estimatedFeeRange', { min: selectedFeeRange.fee_rate_min, max: selectedFeeRange.fee_rate_max }) }}</p>
             </div>
-            <div v-if="validAmount > 0" class="card p-6">
+            <p v-if="uidPaymentSelected" class="text-sm text-amber-700 dark:text-amber-300">{{ t(selectedMethod === 'binance_pay' ? 'uidPayment.binance.quoteNotice' : 'uidPayment.okx.quoteNotice') }}</p>
+            <RechargeCouponPicker v-if="!uidPaymentSelected"
+              :amount="validAmount" :method="selectedMethod" :currency="selectedCurrency"
+              :subtype="selectedMethod === 'stripe' ? selectedStripeSubtype : undefined"
+              :disabled="submitting" :initial-id="Number(route.query.coupon) || undefined"
+              :refresh-key="couponRefreshKey"
+              @change="onCouponChange"
+            />
+            <div v-if="validAmount > 0 && (!selectedCouponId || couponQuote)" class="card p-6">
               <div class="space-y-2 text-sm">
                 <div class="flex justify-between">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('payment.paymentAmount') }}</span>
                   <span :class="discountAmount > 0 ? 'text-gray-400 line-through dark:text-gray-500' : 'text-gray-900 dark:text-white'">{{ formatSelectedPaymentAmount(validAmount) }}</span>
                 </div>
                 <div v-if="discountAmount > 0" class="flex justify-between" data-testid="recharge-discount-row">
-                  <span class="text-gray-500 dark:text-gray-400">{{ t('payment.rechargeBonus.discountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
+                  <span class="text-gray-500 dark:text-gray-400">{{ selectedCouponId ? t('coupon.discount') : t('payment.rechargeBonus.discountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
                   <span class="font-medium text-red-600 dark:text-red-400">-{{ formatSelectedPaymentAmount(discountAmount) }}</span>
                 </div>
-                <div v-if="feeRate > 0" class="flex justify-between">
-                  <span class="text-gray-500 dark:text-gray-400">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
+                <div v-if="rechargeFeeRate > 0" class="flex justify-between">
+                  <span class="text-gray-500 dark:text-gray-400">{{ t('payment.fee') }} ({{ rechargeFeeRate }}%)</span>
                   <span class="text-gray-900 dark:text-white">{{ formatSelectedPaymentAmount(feeAmount) }}</span>
                 </div>
                 <div v-if="showActualPay" class="flex justify-between border-t border-gray-200 pt-2 dark:border-dark-600">
@@ -116,7 +124,7 @@
                 <span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
                 {{ t('common.processing') }}
               </span>
-              <span v-else>{{ t('payment.createOrder') }} {{ formatSelectedPaymentAmount(totalAmount) }}</span>
+              <span v-else>{{ t('payment.createOrder') }} {{ selectedCouponId && !couponQuote ? '' : formatSelectedPaymentAmount(totalAmount) }}</span>
             </button>
             </template>
           </template>
@@ -351,6 +359,8 @@ import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFi
 import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType, SubscriptionRenewalMode } from '@/types/payment'
 import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRechargeBonusMode, normalizeRechargeBonusTiers, quoteRechargeBonus } from '@/utils/rechargeBonus'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import RechargeCouponPicker from '@/components/payment/RechargeCouponPicker.vue'
+import type { CouponQuote } from '@/api/coupons'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
 import { METHOD_ORDER, getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
@@ -738,11 +748,27 @@ const bonusQuote = computed(() => quoteRechargeBonus(rechargeBonusTiers.value, v
   mode: rechargeBonusMode.value,
   currencyDigits: currencyFractionDigits(selectedCurrency.value),
 }))
-const payBaseAmount = computed(() => bonusQuote.value.payBase)
+const selectedCouponId = ref(0)
+const couponQuote = ref<CouponQuote | null>(null)
+const couponRefreshKey = ref(0)
+const uidPaymentSelected = computed(() => ['binance_pay', 'okx_pay'].includes(selectedMethod.value))
+watch([selectedMethod, selectedCurrency], () => {
+  selectedCouponId.value = 0
+  couponQuote.value = null
+})
+function onCouponChange(id: number, quote: CouponQuote | null) {
+  if (uidPaymentSelected.value) return
+  selectedCouponId.value = id
+  couponQuote.value = quote?.coupon_id === id && typeof quote.instance_id === 'string' && quote.instance_id.trim() &&
+    Number.isFinite(quote.pay_amount) && quote.pay_amount > 0 && Number.isFinite(quote.credited) && quote.credited > 0 &&
+    Number.isFinite(quote.pay_base) && quote.pay_base > 0 && Number.isFinite(quote.fee_rate) && quote.fee_rate >= 0 &&
+    quote.currency === selectedCurrency.value && quote.original_amount === validAmount.value ? quote : null
+}
+const payBaseAmount = computed(() => couponQuote.value?.pay_base ?? bonusQuote.value.payBase)
 const discountAmount = computed(() => roundPaymentAmount(validAmount.value - payBaseAmount.value, selectedCurrency.value))
-const creditedAmount = computed(() => bonusQuote.value.credited)
-const showBonusRow = computed(() => bonusQuote.value.mode !== 'discount' && bonusQuote.value.bonus > 0)
-const showCreditedBalance = computed(() => getCreditDisplaySettings().mode !== 'usd' || balanceRechargeMultiplier.value !== 1 || bonusQuote.value.percent > 0)
+const creditedAmount = computed(() => couponQuote.value?.credited ?? bonusQuote.value.credited)
+const showBonusRow = computed(() => !selectedCouponId.value && bonusQuote.value.mode !== 'discount' && bonusQuote.value.bonus > 0)
+const showCreditedBalance = computed(() => !!selectedCouponId.value || getCreditDisplaySettings().mode !== 'usd' || balanceRechargeMultiplier.value !== 1 || bonusQuote.value.percent > 0)
 
 const methodOptions = computed<PaymentMethodOption[]>(() =>
   enabledMethods.value.map((type) => {
@@ -768,17 +794,19 @@ const feeRate = computed(() => {
 watch(stripeSubMethods, methods => {
   if (!Object.prototype.hasOwnProperty.call(methods, selectedStripeSubtype.value)) selectedStripeSubtype.value = Object.keys(methods)[0] ?? ''
 }, { immediate: true })
-const feeAmount = computed(() =>
+const rechargeFeeRate = computed(() => couponQuote.value?.fee_rate ?? feeRate.value)
+const feeAmount = computed(() => couponQuote.value
+  ? roundPaymentAmount(couponQuote.value.pay_amount - couponQuote.value.pay_base, selectedCurrency.value) :
   feeRate.value > 0 && payBaseAmount.value > 0
     ? Math.ceil(((payBaseAmount.value * feeRate.value) / 100) * 100) / 100
     : 0
 )
-const totalAmount = computed(() =>
+const totalAmount = computed(() => couponQuote.value ? couponQuote.value.pay_amount :
   feeRate.value > 0 && payBaseAmount.value > 0
     ? Math.round((payBaseAmount.value + feeAmount.value) * 100) / 100
     : payBaseAmount.value
 )
-const showActualPay = computed(() => feeRate.value > 0 || discountAmount.value > 0)
+const showActualPay = computed(() => rechargeFeeRate.value > 0 || discountAmount.value > 0)
 
 const amountError = computed(() => {
   if (validAmount.value <= 0) return ''
@@ -796,7 +824,7 @@ const amountError = computed(() => {
 })
 
 const canSubmit = computed(() =>
-  validAmount.value > 0
+  (!selectedCouponId.value || couponQuote.value !== null) && validAmount.value > 0
     && amountFitsMethod(payBaseAmount.value, selectedMethod.value)
     && selectedLimit.value?.available !== false
 )
@@ -921,6 +949,15 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
   errorMessage.value = ''
   errorHintMessage.value = ''
   const requestType = normalizeVisibleMethod(options.paymentType || selectedMethod.value) || options.paymentType || selectedMethod.value
+  const couponId = orderType === 'balance' && !options.isResume ? selectedCouponId.value || undefined : undefined
+  const quote = couponId ? couponQuote.value : null
+  const couponTerms = quote ? {
+    coupon_id: quote.coupon_id,
+    coupon_instance_id: quote.instance_id,
+    expected_coupon_pay_amount: quote.pay_amount,
+    expected_coupon_credited: quote.credited,
+    expected_coupon_currency: quote.currency,
+  } : undefined
   // 签名恢复令牌持有支付选择；URL 未携带模式时由后端令牌恢复，避免覆盖它。
   const effectiveRenewalMode = orderType === 'subscription' && !(options.wechatResumeToken && !options.renewalMode)
     ? (options.renewalMode ?? renewalMode.value)
@@ -939,6 +976,9 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
     })
     if (requestType === 'stripe' && selectedStripeSubtype.value) payload.payment_subtype = selectedStripeSubtype.value
+    if (couponId && ['binance_pay', 'okx_pay'].includes(requestType)) throw new Error(t('uidPayment.couponUnsupported'))
+    if (couponId && !couponTerms) throw new Error(t('coupon.quoteError'))
+    Object.assign(payload, couponTerms)
     if (options.openid) {
       payload.openid = options.openid
     }
@@ -947,6 +987,10 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
 
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
+    if (['binance_pay', 'okx_pay'].includes(requestType)) {
+      await router.push({ path: requestType === 'binance_pay' ? '/payment/binance' : '/payment/okx', query: { order_id: String(result.order_id) } })
+      return
+    }
     const openWindow = (url: string) => {
       const win = window.open(url, 'paymentPopup', getPaymentPopupFeatures())
       if (!win || win.closed) {
@@ -1038,6 +1082,8 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
               orderAmount,
               orderType,
               planId,
+              couponTerms,
+              resumeToken: options.wechatResumeToken,
               renewalMode: effectiveRenewalMode,
               paymentType: visibleMethod,
               attempted: options.mobileQrFallbackAttempted === true,
@@ -1057,6 +1103,8 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
           orderAmount,
           orderType,
           planId,
+          couponTerms,
+          resumeToken: options.wechatResumeToken,
           renewalMode: effectiveRenewalMode,
           paymentType: visibleMethod,
           attempted: options.mobileQrFallbackAttempted === true,
@@ -1076,7 +1124,11 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
-    if (apiErr.reason === 'TOO_MANY_PENDING') {
+    if (apiErr.reason === 'COUPON_QUOTE_CHANGED') {
+      couponQuote.value = null
+      couponRefreshKey.value++
+      errorMessage.value = t('coupon.quoteChanged')
+    } else if (apiErr.reason === 'TOO_MANY_PENDING') {
       const metadata = apiErr.metadata as Record<string, unknown> | undefined
       errorMessage.value = t('payment.errors.tooManyPending', { max: metadata?.max || '' })
       errorHintMessage.value = ''
@@ -1087,6 +1139,8 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       orderAmount,
       orderType,
       planId,
+      couponTerms,
+      resumeToken: options.wechatResumeToken,
       renewalMode: effectiveRenewalMode,
       paymentType: requestType,
       attempted: options.mobileQrFallbackAttempted === true,
@@ -1112,6 +1166,8 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
 }
 
 interface MobileQrFallbackContext {
+  couponTerms?: { coupon_id: number; coupon_instance_id: string; expected_coupon_pay_amount: number; expected_coupon_credited: number; expected_coupon_currency: string }
+  resumeToken?: string
   orderAmount: number
   orderType: OrderType
   planId?: number
@@ -1170,6 +1226,8 @@ async function attemptMobileQrFallback(err: unknown, context: MobileQrFallbackCo
       isMobile: false,
       isWechatBrowser: false,
     })
+    Object.assign(payload, context.couponTerms)
+    if (context.resumeToken) payload.wechat_resume_token = context.resumeToken
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
     const stripeMethod = visibleMethod === 'wxpay' ? 'wechat_pay' : 'alipay'
     const stripeRouteUrl = result.client_secret
@@ -1202,7 +1260,13 @@ async function attemptMobileQrFallback(err: unknown, context: MobileQrFallbackCo
     persistRecoverySnapshot(decision.recovery)
     appStore.showWarning(t('payment.errors.mobilePaymentFallbackToQr'))
     return true
-  } catch {
+  } catch (err) {
+    if (typeof err === 'object' && err && 'reason' in err && err.reason === 'COUPON_QUOTE_CHANGED') {
+      couponQuote.value = null
+      couponRefreshKey.value++
+      appStore.showError(t('coupon.quoteChanged'))
+      return true
+    }
     return false
   }
 }

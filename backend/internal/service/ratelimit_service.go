@@ -329,9 +329,17 @@ const (
 	ErrorPolicyTempUnscheduled                          // 临时不可调度规则命中
 )
 
+// 一个 API Key 可能转发多个上游账号，单个账号的 429 不能使整个 Key 进入冷却。
+func shouldIgnoreAPIKey429(account *Account, statusCode int) bool {
+	return account != nil && account.Type == AccountTypeAPIKey && statusCode == http.StatusTooManyRequests
+}
+
 // CheckErrorPolicy 检查自定义错误码和临时不可调度规则。
-// 自定义错误码开启时覆盖后续所有逻辑（包括临时不可调度）。
+// API Key 的 429 不触发状态策略；其他错误由自定义错误码优先于临时不可调度处理。
 func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) ErrorPolicyResult {
+	if shouldIgnoreAPIKey429(account, statusCode) {
+		return ErrorPolicyNone
+	}
 	if statusCode == http.StatusForbidden && isCloudflareBotBlockResponse(responseBody) || isOpenAIRequestScoped403(account, statusCode, responseBody) {
 		return ErrorPolicySkipped
 	}
@@ -390,6 +398,9 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 // handleUpstreamErrorAfterStreakReset keeps account policy handling shared with
 // the OpenAI gateway, which resets the streak before its early-return policies.
 func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, requestedModel ...string) (shouldDisable bool) {
+	if shouldIgnoreAPIKey429(account, statusCode) {
+		return false
+	}
 	if statusCode == http.StatusForbidden && isCloudflareBotBlockResponse(responseBody) || isOpenAIRequestScoped403(account, statusCode, responseBody) {
 		return false
 	}
@@ -529,6 +540,9 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 		}
 		// 其他 400 错误（如参数问题）不处理，不禁用账号
 	case 401:
+		if handled, changed := s.handleOpenAICredentialHealth(ctx, account, headers, responseBody); handled {
+			return changed
+		}
 		// 外审第9轮:Spark 影子无独立凭据,401 是母账号 token 问题——失效缓存 / refresh_token 判断 /
 		// 永久禁用 / 临时不可调度都必须落到凭据 owner(母账号),否则影子(无 refresh_token)必中
 		// "refresh_token missing"永久禁用分支、母账号 token cache 也不会被清,把母账号可恢复的 token
@@ -539,7 +553,7 @@ func (s *RateLimitService) handleUpstreamErrorAfterStreakReset(ctx context.Conte
 			authAccount = resolved
 		}
 		// OpenAI: token_invalidated / token_revoked 表示 token 被永久作废（非过期），直接标记 error
-		openai401Code := extractUpstreamErrorCode(responseBody)
+		openai401Code := strings.ToLower(strings.TrimSpace(extractUpstreamErrorCode(responseBody)))
 		if authAccount.Platform == PlatformOpenAI && (openai401Code == "token_invalidated" || openai401Code == "token_revoked") {
 			msg := "Token revoked (401): account authentication permanently revoked"
 			if upstreamMsg != "" {
@@ -1115,6 +1129,9 @@ func (s *RateLimitService) handle403(ctx context.Context, account *Account, upst
 		return false
 	}
 
+	if s.handleUpstreamBalance403(ctx, account, responseBody) {
+		return true
+	}
 	if account.Platform == PlatformAntigravity {
 		return s.handleAntigravity403(ctx, account, upstreamMsg, responseBody)
 	}
@@ -1364,6 +1381,9 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 // Callers that do not retry the rejected request (Excel BPS) enter here directly
 // instead of deferring the cooldown for the Codex same-account retry window.
 func (s *RateLimitService) handle429Cooldown(ctx context.Context, account *Account, headers http.Header, responseBody []byte) {
+	if shouldIgnoreAPIKey429(account, http.StatusTooManyRequests) {
+		return
+	}
 	// Spark 影子：限流/熔断状态 100% 由 QueryUsage(/wham/usage body 的 codex_bengalfox)驱动。
 	// /responses 的 429 携带的 x-codex-*/usage_limit_reached 是 global codex 道(plan/spec §8),
 	// 套到影子会把 spark 误耦合到 global 窗口——即便 spark 仍有配额也会被冷却到 global reset,
@@ -1392,15 +1412,6 @@ func (s *RateLimitService) handle429Cooldown(ctx context.Context, account *Accou
 	}
 	// 1. OpenAI 平台：优先尝试解析 x-codex-* 响应头（用于 rate_limit_exceeded）
 	if account.Platform == PlatformOpenAI {
-		// An API key may relay a different ChatGPT account's quota error. Its
-		// reset time and Codex snapshot do not describe this key's capacity.
-		// Keep real 429 backoff without blocking the entire key for that window.
-		// Provider-specific quota handling above and explicit account policies
-		// remain authoritative.
-		if account.Type == AccountTypeAPIKey {
-			s.apply429FallbackRateLimit(ctx, account, "openai_apikey_upstream_429")
-			return
-		}
 		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)
 		s.persistOpenAICodexSnapshot(ctx, account, headers)
 		notifyOpenAIAutoReset(account.ID)
@@ -2604,6 +2615,9 @@ func (s *RateLimitService) HandleTempUnschedulable(ctx context.Context, account 
 }
 
 func (s *RateLimitService) HandleOpenAIImageRateLimit(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte) bool {
+	if shouldIgnoreAPIKey429(account, statusCode) {
+		return false
+	}
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
@@ -2832,6 +2846,15 @@ func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, acco
 		return false
 	}
 	if shouldSkipCodexPlanGatedImageModelCooldown(ctx, reason, requestedModel, modelKey) {
+		return true
+	}
+	if account.IsPoolMode() && !account.IsCustomErrorCodesEnabled() {
+		ruleCtx := withTempUnschedulableModel(ctx, []string{requestedModel})
+		if tempUnschedRulesApply(account, statusCode, responseBody, tempUnschedulableModel(ruleCtx, nil)) &&
+			s.tryTempUnschedulable(ruleCtx, account, statusCode, responseBody) {
+			return true
+		}
+		slog.Info("upstream_model_not_found_pool_mode_cooldown_skipped", "account_id", account.ID, "model", modelKey, "reason", reason)
 		return true
 	}
 	resetAt := time.Now().Add(cooldown)
@@ -3132,6 +3155,9 @@ func (s *RateLimitService) attemptTempUnschedulable(ctx context.Context, account
 }
 
 func (s *RateLimitService) evaluateTempUnschedulable(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) tempUnschedAttempt {
+	if shouldIgnoreAPIKey429(account, statusCode) {
+		return tempUnschedNoMatch
+	}
 	if account == nil || s == nil {
 		return tempUnschedNoMatch
 	}

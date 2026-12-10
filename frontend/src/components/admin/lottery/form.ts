@@ -2,7 +2,7 @@ import type { Config, Prize, PrizeType } from '@/features/lottery/types'
 import { defaultFragmentId, validateFragments } from './fragmentForm'
 import { balanceMinor, legacyPurchaseOptions } from '@/features/lottery/money'
 
-export const prizeTypes: PrizeType[] = ['balance', 'subscription', 'fragment', 'custom', 'none']
+export const prizeTypes: PrizeType[] = ['balance', 'subscription', 'coupon', 'fragment', 'custom', 'none']
 export const cloneConfig = (value: Config): Config => {
   const cloned: Config = JSON.parse(JSON.stringify(value))
   return hydrateGuarantee(hydrateInvitation(hydrateBalancePurchase(cloned)))
@@ -73,6 +73,7 @@ export function normalizePrize(value: Prize): Prize {
   const prize = { ...value, name: value.name.trim(), description: value.description.trim(), hide_from_pool: value.hide_from_pool ?? false }
   if (prize.type !== 'balance') prize.amount = 0
   if (prize.type !== 'subscription') { prize.group_id = null; prize.group_name = ''; prize.days = 0 }
+  if (prize.type !== 'coupon') { delete prize.coupon_template_id; delete prize.coupon_name }
   if (prize.type !== 'fragment') { prize.fragment_count = 0; prize.fragment_id = ''; prize.fragment_name = '' }
   else prize.fragment_id = prize.fragment_id || defaultFragmentId
   if (prize.type !== 'custom') prize.description = ''
@@ -98,6 +99,7 @@ export function validatePrize(prize: Prize): string {
   if (prize.stock !== null && (!Number.isSafeInteger(prize.stock) || prize.stock < 0)) return 'stockInvalid'
   if (prize.type === 'balance' && !positiveBalance(prize.amount)) return 'amountInvalid'
   if (prize.type === 'subscription' && (!positiveInteger(prize.group_id ?? 0) || !positiveInteger(prize.days) || prize.days > 36500)) return 'subscriptionInvalid'
+  if (prize.type === 'coupon' && !positiveInteger(prize.coupon_template_id ?? 0)) return 'couponInvalid'
   if (prize.type === 'fragment' && (!positiveInteger(prize.fragment_count) || prize.fragment_count > 1e6)) return 'fragmentsInvalid'
   if (prize.type === 'custom' && !prize.description.trim()) return 'customRequired'
   return ''

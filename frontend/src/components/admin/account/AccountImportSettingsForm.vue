@@ -2,11 +2,17 @@
   <div class="space-y-5">
     <OAuthImportSchedulingFields v-model="settings" :disabled="disabled" />
     <section class="space-y-2">
-      <select v-model="adoptedPlatform" class="input" data-testid="import-adopted-platform"><option v-for="platform in ['anthropic','openai','qwen','deepseek','kimi','zhipu','minimax']" :key="platform" :value="platform">{{ platform }}</option></select>
-      <AccountAdoptedOptions :model-value="importAdoptedOptions" :platform="adoptedPlatform" type="apikey" :disabled="disabled" @update:model-value="updateImportAdoptedOptions" />
+      <select v-model="adoptedPlatform" class="input" data-testid="import-adopted-platform"><option v-for="platform in poolErrorGuardPlatforms" :key="platform" :value="platform">{{ platform }}</option></select>
+      <AccountAdoptedOptions :model-value="importAdoptedOptions" :platform="adoptedPlatform" type="apikey" :pool-enabled="null" :disabled="disabled || execution.mode === 'vm2api'" @update:model-value="updateImportAdoptedOptions" />
     </section>
     <AccountExecutionSettings v-model="execution" :disabled="disabled" />
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" :checked="settings.extra.codex_request_compression === true" :disabled="disabled"
+        data-testid="import-codex-compression" @change="updateExtra({ codex_request_compression: ($event.target as HTMLInputElement).checked })" />
+      {{ t('admin.accounts.openai.codexRequestCompression') }}
+    </label>
     <ModelCapabilitiesFields v-model="modelCapabilities" :reasoning-disabled="execution.mode === 'vm2api'" :disabled="disabled" />
+    <AccountSchedulingThresholdFields v-model="schedulingThreshold" :disabled="disabled" />
   <fieldset :disabled="disabled || execution.mode === 'vm2api'" class="min-w-0 space-y-5" data-testid="import-settings-fields">
     <section class="space-y-3 border-b border-gray-200 pb-4 dark:border-dark-600">
       <h3 class="input-label">{{ t('admin.accounts.quotaPatch.importTitle') }}</h3>
@@ -125,12 +131,16 @@
 </template>
 
 <script setup lang="ts">
+import { costGuardConfigValid } from '@/utils/upstreamCostGuard'
+import type { CostGuardConfig } from '@/api/admin/costGuard'
 import AccountExecutionSettings from '@/components/account/AccountExecutionSettings.vue'
+import AccountSchedulingThresholdFields from '@/components/account/AccountSchedulingThresholdFields.vue'
 import OAuthImportSchedulingFields from './OAuthImportSchedulingFields.vue'
 import AccountAdoptedOptions from '@/components/account/AccountAdoptedOptions.vue'
 import ModelCapabilitiesFields from '@/components/account/ModelCapabilitiesFields.vue'
 import { readModelCapabilities } from '@/utils/accountModelCapabilities'
-import { applyAdoptedOptions, readAdoptedOptions } from '@/utils/accountAdoptedOptions'
+import { adoptedOptionsValidationError, applyAdoptedOptions, readAdoptedOptions } from '@/utils/accountAdoptedOptions'
+import { poolErrorGuardPlatforms, readPoolErrorGuard, validPoolErrorGuard } from '@/utils/poolErrorGuard'
 import AccountQuotaPatchFields from '@/components/account/AccountQuotaPatchFields.vue'
 import { accountQuotaPatchError } from '@/utils/accountQuota'
 import { executionExtra, executionSelectionError, type AccountExecutionSelection } from '@/utils/accountExecution'
@@ -165,12 +175,22 @@ import { isValidRandomProxyReuseMinutes, normalizeRandomProxyEmptyPoolPolicy, no
 
 const props = withDefaults(defineProps<{ proxies: Proxy[]; groups?: Group[]; disabled?: boolean }>(), { groups: () => [] })
 const settings = defineModel<AccountImportSettings>({ required: true })
+const schedulingThreshold = computed({
+  get: () => settings.value.credentials?.account_scheduling_threshold as number | null | undefined,
+  set: value => {
+    const credentials = { ...settings.value.credentials }
+    if (value === undefined) delete credentials.account_scheduling_threshold
+    else credentials.account_scheduling_threshold = value
+    settings.value.credentials = credentials
+  }
+})
 const modelCapabilities = computed({
   get: () => readModelCapabilities(settings.value.extra),
   set: patch => {
     const extra = { ...settings.value.extra }
     delete extra.image_input_models
     delete extra.openai_chat_reasoning_content
+    delete extra.openai_chat_session_id
     settings.value.extra = { ...extra, ...patch }
   }
 })
@@ -386,6 +406,10 @@ const ticketConfigured = computed({
   set: value => { if (value) updateExtra(codexTicketProxyExtra(readCodexTicketProxy())); else clearExtra('codex_ticket_proxy_') }
 })
 const error = computed(() => {
+  if (!validPoolErrorGuard(readPoolErrorGuard(settings.value.credentials))) return 'admin.accounts.poolErrorGuard.invalid'
+  const adoptedError = adoptedOptionsValidationError({ ...importAdoptedOptions.value, openai_video_create_path_modified: settings.value.credentials?.openai_video_create_path !== undefined })
+  if (adoptedError) return adoptedError
+  if (settings.value.extra.upstream_cost_guard && !costGuardConfigValid(settings.value.extra.upstream_cost_guard as CostGuardConfig)) return 'admin.accounts.costGuard.invalid'
   const quotaError = accountQuotaPatchError(settings.value.extra)
   if (quotaError) return quotaError
   const uploadError = openAIUploadTimeoutError(uploadTimeout.value)

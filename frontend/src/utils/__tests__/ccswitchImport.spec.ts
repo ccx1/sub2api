@@ -47,7 +47,30 @@ describe('ccswitchImport utils', () => {
     expect(params.get('app')).toBe('codex')
     expect(params.get('endpoint')).toBe(endpoint)
     expect(params.get('model')).toBe(OPENAI_CC_SWITCH_CODEX_MODEL)
+    const embedded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(params.get('config')!), ch => ch.charCodeAt(0))))
+    expect(embedded.auth).toEqual({ OPENAI_API_KEY: baseInput.apiKey })
+    expect(embedded.config).toContain(`base_url = "${endpoint}"`)
+    expect(embedded.config).toContain('model_catalog_url = "https://api.example.com/v1/models"')
+    expect(embedded.config).toMatch(/^requires_openai_auth = false$/m)
+    expect(embedded.config).toContain('experimental_bearer_token = "sk-test"')
+    expect(embedded.config).not.toContain('service_tier')
+    expect(embedded.config).not.toContain('disable_response_storage')
+    expect(embedded.config).not.toContain('supports_websockets')
     expect(atob(params.get('usageScript') || '')).toBe(baseInput.usageScript)
+  })
+
+  it.each([
+    { clientType: 'codex-http' as const, enabled: false },
+    { clientType: 'codex-websocket' as const, enabled: true }
+  ])('keeps local Codex authentication while selecting $clientType', ({ clientType, enabled }) => {
+    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({
+      ...baseInput, platform: 'openai', clientType
+    }))
+    const embedded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(params.get('config')!), ch => ch.charCodeAt(0))))
+    expect(embedded.config).toContain(`supports_websockets = ${enabled}\n`)
+    expect(embedded.config).toContain('model_catalog_url = "https://api.example.com/v1/models"')
+    expect(embedded.config).toContain('requires_openai_auth = false')
+    expect(embedded.auth).toEqual({ OPENAI_API_KEY: baseInput.apiKey })
   })
 
   it.each([
@@ -68,6 +91,7 @@ describe('ccswitchImport utils', () => {
     expect(params.get('app')).toBe('grokbuild')
     expect(params.get('endpoint')).toBe('https://api.example.com/v1')
     expect(params.get('model')).toBe(GROK_CC_SWITCH_MODEL)
+    expect(params.has('config')).toBe(false)
   })
 
   it.each([
@@ -85,6 +109,7 @@ describe('ccswitchImport utils', () => {
     expect(params.get('app')).toBe(app)
     expect(params.get('endpoint')).toBe(baseInput.baseUrl)
     expect(params.has('model')).toBe(false)
+    expect(params.has('config')).toBe(false)
   })
 
   it('keeps Antigravity imports on the selected client endpoint without a model parameter', () => {
@@ -99,6 +124,22 @@ describe('ccswitchImport utils', () => {
     expect(params.get('app')).toBe('gemini')
     expect(params.get('endpoint')).toBe(`${baseInput.baseUrl}/antigravity`)
     expect(params.has('model')).toBe(false)
+    expect(params.has('config')).toBe(false)
+  })
+
+  it('encodes Unicode provider names and escapes TOML credentials without inheriting login auth', () => {
+    const input = { ...baseInput, providerName: '中文 "provider"\\line\n\u007f', apiKey: 'synthetic"\\token\t\u0000' }
+    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...input, platform: 'openai', clientType: 'claude' }))
+    const embedded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(params.get('config')!), ch => ch.charCodeAt(0))))
+    expect(embedded.auth.OPENAI_API_KEY).toBe(input.apiKey)
+    const providerName = embedded.config.split('\n').find((line: string) => line.startsWith('name = '))!.slice(7)
+    const bearer = embedded.config.split('\n').find((line: string) => line.startsWith('experimental_bearer_token = '))!.slice(28)
+    expect(JSON.parse(providerName)).toBe(input.providerName)
+    expect(JSON.parse(bearer)).toBe(input.apiKey)
+    expect(embedded.config).toContain('\\u007f')
+    expect(embedded.config).not.toMatch(/^requires_openai_auth = true$/m)
+    expect(params.get('apiKey')).toBe(input.apiKey)
+    expect(atob(params.get('usageScript')!)).toBe(input.usageScript)
   })
 })
 

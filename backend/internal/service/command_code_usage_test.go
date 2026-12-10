@@ -421,7 +421,7 @@ func TestHandleUpstreamError_CommandCode402PausesInsteadOfError(t *testing.T) {
 	require.Equal(t, true, repo.lastExtraUpdates["command_code_balance_low"])
 }
 
-func TestHandleUpstreamError_CommandCode429InsufficientBalancePauses(t *testing.T) {
+func TestHandleUpstreamError_CommandCode429InsufficientBalanceSkipsPause(t *testing.T) {
 	repo := &rateLimitAccountRepoStub{}
 	service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 	account := commandCodeUsageAccount()
@@ -430,8 +430,8 @@ func TestHandleUpstreamError_CommandCode429InsufficientBalancePauses(t *testing.
 		http.Header{}, []byte(`{"error":{"type":"insufficient_credits","message":"no credits left"}}`))
 
 	require.Equal(t, 0, repo.setErrorCalls)
-	require.Equal(t, 1, repo.tempCalls)
-	require.Contains(t, repo.lastTempReason, cnBalanceLowReasonPrefix)
+	require.Zero(t, repo.tempCalls)
+	require.Empty(t, repo.lastTempReason)
 	require.Equal(t, 0, repo.rateLimitedCalls)
 }
 
@@ -473,6 +473,10 @@ func TestHandleUpstreamError_CommandCodeWindowLimitCoolsDownToMessageReset(t *te
 		require.Equal(t, status != http.StatusTooManyRequests, shouldDisable, status)
 		require.Equal(t, 0, repo.setErrorCalls, status)
 		require.Equal(t, 0, repo.rateLimitedCalls, status)
+		if status == http.StatusTooManyRequests {
+			require.Zero(t, repo.tempCalls)
+			continue
+		}
 		require.Equal(t, 1, repo.tempCalls, status)
 		require.True(t, strings.HasPrefix(repo.lastTempReason, commandCodeUsageLimitReason+": "), repo.lastTempReason)
 		expected := time.Now().Add(2*time.Hour + 41*time.Minute)
@@ -491,7 +495,7 @@ func TestHandleUpstreamError_CommandCodeWindowLimitFallsBackToSnapshot(t *testin
 		"command_code_purchased_credits": 0.0,
 	}
 
-	service.HandleUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{},
+	service.HandleUpstreamError(context.Background(), account, http.StatusForbidden, http.Header{},
 		[]byte(`{"error":{"message":"You've reached your weekly usage limit."}}`))
 
 	require.Equal(t, 1, repo.tempCalls)
@@ -560,7 +564,7 @@ func TestHandleUpstreamError_CommandCodeMemberSpendLimitIsAccountScoped(t *testi
 
 	// 文案中的重置时间早于一小时时以文案为准。
 	soon := &commandCodeRateLimitRepo{}
-	NewRateLimitService(soon, nil, &config.Config{}, nil, nil).HandleUpstreamError(ctx, account, http.StatusTooManyRequests, http.Header{},
+	NewRateLimitService(soon, nil, &config.Config{}, nil, nil).HandleUpstreamError(ctx, account, http.StatusForbidden, http.Header{},
 		[]byte(`{"error":{"message":"You've reached the $50.00/mo spending limit your organization set. It resets in 20 minutes."}}`))
 	require.WithinDuration(t, time.Now().Add(20*time.Minute), soon.tempUntil, time.Minute)
 }
@@ -630,7 +634,7 @@ func TestCommandCodeWindowCooldownClearedAfterTopUp(t *testing.T) {
 	repo := &commandCodeStatefulRepo{account: account}
 	rateLimit := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 
-	rateLimit.HandleUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{},
+	rateLimit.HandleUpstreamError(context.Background(), account, http.StatusForbidden, http.Header{},
 		[]byte(`{"error":{"message":"You've reached your 5-hour usage limit. Resets in 3h 10m."}}`))
 	require.False(t, account.IsSchedulable())
 
@@ -650,7 +654,7 @@ func TestCommandCodeWindowCooldownClearedAfterTopUp(t *testing.T) {
 	require.Equal(t, 1, repo.clearCalls)
 	require.True(t, account.IsSchedulable())
 
-	rateLimit.HandleUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{},
+	rateLimit.HandleUpstreamError(context.Background(), account, http.StatusForbidden, http.Header{},
 		[]byte(`{"error":{"message":"You've reached your weekly usage limit. Resets in 2 days."}}`))
 	require.False(t, account.IsSchedulable())
 	_, err = NewCNProviderBalanceService(repo, nil, upstream, &config.Config{}).QueryBalance(context.Background(), account.ID)

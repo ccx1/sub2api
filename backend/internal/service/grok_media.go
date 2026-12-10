@@ -385,6 +385,7 @@ func (s *OpenAIGatewayService) SelectMediaVideoRequestAccount(
 // first observes a completed video URL. Status may omit model/duration; we fall
 // back to this snapshot, then defaults.
 type GrokVideoPendingBilling struct {
+	AgentPricing *AgentBillingSnapshot `json:"agent_pricing,omitempty"`
 	UpstreamTaskID        string               `json:"upstream_task_id,omitempty"`
 	Platform              string               `json:"platform,omitempty"`
 	ConnectionFingerprint string               `json:"connection_fingerprint,omitempty"`
@@ -473,7 +474,7 @@ func (s *OpenAIGatewayService) StoreGrokVideoPendingBilling(
 	pending.UpstreamModel = strings.TrimSpace(pending.UpstreamModel)
 	pending.OriginalModel = strings.TrimSpace(pending.OriginalModel)
 	if pending.VideoResolution != "" {
-		pending.VideoResolution = NormalizeVideoBillingResolutionOrDefault(pending.VideoResolution)
+		pending.VideoResolution = (&OpenAIForwardResult{ResponseID: requestID, VideoResolution: pending.VideoResolution}).VideoBillingResolution()
 	}
 	if pending.VideoDurationSeconds > 0 && !IsOpenAIVideoTaskID(requestID) {
 		pending.VideoDurationSeconds = NormalizeVideoBillingDurationSecondsOrDefault(pending.VideoDurationSeconds)

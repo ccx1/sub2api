@@ -61,7 +61,46 @@ export interface RefundResult {
   subscription_days_deducted?: number
 }
 
+export interface UIDRatePolicy {
+  crypto?: string
+  currency: string
+  source: 'manual' | 'coingecko' | 'binance_c2c'
+  fixed_rate: string
+  adjustment: string
+  trade_type: 'BUY' | 'SELL'
+}
+
+export interface UIDRatePolicyView extends UIDRatePolicy {
+  base_rate: string
+  effective_rate: string
+  quoted_at: string
+  error: string
+}
+
 export const adminPaymentAPI = {
+  getUIDRates() {
+    return apiClient.get<{ policies: UIDRatePolicyView[] }>('/admin/payment/uid-rates')
+  },
+
+  saveUIDRate(data: UIDRatePolicy) {
+    return apiClient.put<{ saved: boolean }>('/admin/payment/uid-rates', data)
+  },
+
+  syncUIDRate(currency: string) {
+    return apiClient.post<{ policies: UIDRatePolicyView[] }>('/admin/payment/uid-rates/sync', { currency })
+  },
+
+  getChainRates(crypto: string) {
+    return apiClient.get<{ policies: UIDRatePolicyView[] }>('/admin/payment/chain-rates', { params: { crypto } })
+  },
+
+  saveChainRate(data: UIDRatePolicy & { crypto: string }) {
+    return apiClient.put<{ saved: boolean }>('/admin/payment/chain-rates', data)
+  },
+
+  syncChainRate(crypto: string, currency: string) {
+    return apiClient.post<{ policies: UIDRatePolicyView[] }>('/admin/payment/chain-rates/sync', { crypto, currency })
+  },
   // ==================== Config ====================
 
   /** Get payment configuration (admin view) */
@@ -111,8 +150,8 @@ export const adminPaymentAPI = {
   },
 
   /** Retry recharge for a failed order */
-  retryRecharge(id: number) {
-    return apiClient.post(`/admin/payment/orders/${id}/retry`)
+  retryRecharge(id: number, confirmedReview = false) {
+    return apiClient.post(`/admin/payment/orders/${id}/retry`, confirmedReview ? { confirmed_review: true } : undefined)
   },
 
   /** Process a refund */

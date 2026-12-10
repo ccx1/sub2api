@@ -1,4 +1,4 @@
-import type { GroupPlatform } from '@/types'
+import type { ApiKey, GroupPlatform } from '@/types'
 
 export type KeyGroupProvider = 'anthropic' | 'openai' | 'domestic' | 'other'
 
@@ -20,11 +20,23 @@ const PROVIDER_BY_PLATFORM: Record<GroupPlatform, KeyGroupProvider> = {
   typesafe: 'other',
   command_code: 'other',
   cline: 'other',
-  mistral: 'other'
+  ollama_cloud: 'other',
+  mistral: 'other',
+  qwen: 'other',
+  mimo: 'other',
+  doubao: 'other',
+  hunyuan: 'other'
 }
 
 export function getKeyGroupProvider(platform: GroupPlatform): KeyGroupProvider {
   return PROVIDER_BY_PLATFORM[platform] ?? 'other'
+}
+
+export function configuredKeyGroupIDs(key: Pick<ApiKey, 'group_id' | 'group_ids'>): number[] {
+  return [...new Set([
+    ...(key.group_id === null ? [] : [key.group_id]),
+    ...(key.group_ids ?? [])
+  ])]
 }
 
 // Collections use representative provider marks rather than an invented brand logo.

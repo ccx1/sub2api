@@ -122,13 +122,33 @@ func validateAccountGatewayUpdate(account *Account, input *UpdateAccountInput) e
 	if err := validateAccountModelCapabilities(&target, input.Extra); err != nil {
 		return err
 	}
+	options := map[string]any{}
+	if value, exists := input.Extra[OpenAIChatSessionIDExtraKey]; exists {
+		options[OpenAIChatSessionIDExtraKey] = value
+	}
+	threshold := map[string]any{}
+	if value, exists := input.Credentials[accountSchedulingThresholdCredentialKey]; exists {
+		threshold[accountSchedulingThresholdCredentialKey] = value
+	}
+	if err := validateAccountGatewayPatch(&target, options, threshold); err != nil {
+		return err
+	}
 	extra := maps.Clone(input.Extra)
 	delete(extra, imageInputModelsExtraKey)
 	delete(extra, chatReasoningContentExtraKey)
-	return validateAccountGatewayPatch(account, extra, input.Credentials)
+	delete(extra, OpenAIChatSessionIDExtraKey)
+	credentials := maps.Clone(input.Credentials)
+	delete(credentials, accountSchedulingThresholdCredentialKey)
+	return validateAccountGatewayPatch(account, extra, credentials)
 }
 
 func clearInapplicableAccountModelCapabilities(account *Account) {
+	if !account.IsOpenAIApiKey() {
+		delete(account.Extra, OpenAIChatSessionIDExtraKey)
+	}
+	if !isAllowedSchedulingThresholdPlatform(account.Platform) {
+		delete(account.Credentials, accountSchedulingThresholdCredentialKey)
+	}
 	if !imageInputModelsPlatform(account.Platform) {
 		delete(account.Extra, imageInputModelsExtraKey)
 	}

@@ -63,6 +63,8 @@ func EvaluateAccountSchedulingThreshold(account *Account, thresholds map[string]
 		winner = pickLatestResetSchedulingCandidate(anthropicThresholdCandidates(account), threshold, now)
 	case PlatformGrok:
 		winner = pickLatestResetSchedulingCandidate(grokThresholdCandidates(account), threshold, now)
+	case PlatformOllamaCloud:
+		winner = pickLatestResetSchedulingCandidate(ollamaCloudThresholdCandidates(account), threshold, now)
 	case PlatformKimi, PlatformZhipu, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformMistral:
 		winner = pickLatestResetSchedulingCandidate(cnProviderThresholdCandidates(account, decision.Platform), threshold, now)
 	default:
@@ -420,6 +422,33 @@ func cnThresholdCandidate(extra map[string]any, provider, window string) *accoun
 		until:       parseSchedulingResetAt(extra[resetKey]),
 	}
 }
+
+func ollamaCloudThresholdCandidates(account *Account) []*accountSchedulingThresholdCandidate {
+	if account == nil || account.GetOllamaCloudAccountMode() != AccountModeOllamaLegacy {
+		return nil
+	}
+	snapshot := decodeOllamaCloudUsageSnapshot(account.Extra)
+	if snapshot == nil || snapshot.Status != OllamaCloudUsageStatusOK || snapshot.Data == nil {
+		return nil
+	}
+	return []*accountSchedulingThresholdCandidate{
+		ollamaCloudThresholdCandidate(snapshot.Data.FiveHour, "5h"),
+		ollamaCloudThresholdCandidate(snapshot.Data.SevenDay, "weekly"),
+	}
+}
+
+func ollamaCloudThresholdCandidate(window *OllamaCloudUsageWindow, label string) *accountSchedulingThresholdCandidate {
+	if window == nil {
+		return nil
+	}
+	return &accountSchedulingThresholdCandidate{
+		window:      label,
+		scope:       PlatformOllamaCloud,
+		usedPercent: window.UsedPercent,
+		until:       cloneTimePtr(window.ResetAt),
+	}
+}
+
 
 func pickLatestResetSchedulingCandidate(candidates []*accountSchedulingThresholdCandidate, threshold int, now time.Time) *accountSchedulingThresholdCandidate {
 	var winner *accountSchedulingThresholdCandidate

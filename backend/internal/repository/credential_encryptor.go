@@ -54,7 +54,7 @@ func (e *credentialEncryptor) localEncryptor() (*AESEncryptor, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 65 {
+	if !info.Mode().IsRegular() || info.Size() > 65 {
 		return nil, errors.New("credential key must be a private regular file")
 	}
 	f, err := os.Open(e.keyPath)
@@ -62,6 +62,16 @@ func (e *credentialEncryptor) localEncryptor() (*AESEncryptor, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() > 65 {
+		return nil, errors.New("credential key changed while opening")
+	}
+	if err := checkPrivateCredentialKey(f, opened); err != nil {
+		return nil, err
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, 66))
 	if err != nil {
 		return nil, err
@@ -97,11 +107,21 @@ func (e *credentialEncryptor) EncryptionStatus() (service.CredentialEncryptionSt
 }
 
 func (e *credentialEncryptor) InitializeEncryption() (service.CredentialEncryptionStatus, error) {
+	return e.initializeEncryption(syncCredentialKeyDirectory)
+}
+
+func (e *credentialEncryptor) initializeEncryption(syncDirectory func(string) error) (service.CredentialEncryptionStatus, error) {
 	status, err := e.EncryptionStatus()
-	if err != nil || status.Configured {
+	if err != nil || e.fixed {
 		return status, err
 	}
 	dir := filepath.Dir(e.keyPath)
+	if status.Configured {
+		if err := syncDirectory(dir); err != nil {
+			return service.CredentialEncryptionStatus{}, err
+		}
+		return status, nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return status, err
 	}
@@ -109,7 +129,7 @@ func (e *credentialEncryptor) InitializeEncryption() (service.CredentialEncrypti
 	if _, err := rand.Read(key); err != nil {
 		return status, err
 	}
-	f, err := os.CreateTemp(dir, ".credential-key-*")
+	f, err := createPrivateCredentialKey(dir)
 	if err != nil {
 		return status, err
 	}
@@ -123,17 +143,10 @@ func (e *credentialEncryptor) InitializeEncryption() (service.CredentialEncrypti
 	if err = f.Close(); err != nil {
 		return status, err
 	}
-	// Link publishes a complete file atomically without replacing an existing
-	// key, including when another process wins a concurrent initialization.
-	if err = os.Link(f.Name(), e.keyPath); err != nil && !errors.Is(err, os.ErrExist) {
+	if err = publishPrivateCredentialKey(f.Name(), e.keyPath); err != nil {
 		return status, err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return status, err
-	}
-	defer func() { _ = d.Close() }()
-	if err = d.Sync(); err != nil {
+	if err = syncDirectory(dir); err != nil {
 		return status, err
 	}
 	return e.EncryptionStatus()

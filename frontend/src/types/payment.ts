@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'bepusdt' | `usdt.${string}` | `usdc.${string}` | 'tron.trx' | 'ethereum.eth' | 'bsc.bnb' | 'ton.gram'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'bepusdt' | 'binance_pay' | 'okx_pay' | `usdt.${string}` | `usdc.${string}` | 'tron.trx' | 'ethereum.eth' | 'bsc.bnb' | 'ton.gram'
 
 export type OrderType = 'balance' | 'subscription'
 export type SubscriptionRenewalMode = 'restart' | 'extend'
@@ -105,6 +105,10 @@ export interface CheckoutInfoResponse {
 // ==================== Orders ====================
 
 export interface PaymentOrder {
+  binance_pay?: { receiver_id: string; exact_amount: string; reference: string; receive_link?: string }
+  okx_pay?: { receiver_id: string; exact_amount: string; reference: string }
+  coupon?: { id: number; name: string; discount_amount: number; bonus_amount: number; review_required: boolean }
+  payment_review_required?: boolean
   id: number
   user_id: number
   amount: number
@@ -194,6 +198,11 @@ export interface ProviderInstance {
 // ==================== Request / Response ====================
 
 export interface CreateOrderRequest {
+  coupon_id?: number
+  expected_coupon_pay_amount?: number
+  coupon_instance_id?: string
+  expected_coupon_credited?: number
+  expected_coupon_currency?: string
   payment_subtype?: string
   amount: number
   payment_type: string

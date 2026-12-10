@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
@@ -38,24 +37,20 @@ func TestHandle429_OpenAIAPIKeyIgnoresRelayedQuotaWindows(t *testing.T) {
 				headers.Set("anthropic-ratelimit-unified-reset", "4102444800")
 			}
 
-			before := time.Now()
 			svc.HandleUpstreamError(context.Background(), account, http.StatusTooManyRequests, headers, body)
-			after := time.Now()
 
-			cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
-			require.Equal(t, account.ID, repo.rateLimitedID)
-			require.False(t, repo.rateLimitResetAt.Before(before.Add(cooldown)))
-			require.False(t, repo.rateLimitResetAt.After(after.Add(cooldown)))
+			require.Zero(t, repo.rateLimitedID)
+			require.True(t, repo.rateLimitResetAt.IsZero())
 			require.Empty(t, repo.updatedExtra, "relayed Codex quota must not become the key's snapshot")
 			require.Empty(t, repo.bulkUpdatedIDs)
-			require.Equal(t, []*Account{account}, blocker.accounts)
-			require.Equal(t, []string{"429_fallback"}, blocker.reasons)
-			require.Equal(t, repo.rateLimitResetAt, blocker.until[0])
+			require.Empty(t, blocker.accounts)
+			require.Empty(t, blocker.reasons)
+			require.Empty(t, blocker.until)
 		})
 	}
 }
 
-func TestHandle429_OpenAIAPIKeyQuotaRespectsFallbackSettings(t *testing.T) {
+func TestHandle429_OpenAIAPIKeyQuotaIgnoresFallbackSettings(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		name := "disabled"
 		if enabled {
@@ -74,19 +69,10 @@ func TestHandle429_OpenAIAPIKeyQuotaRespectsFallbackSettings(t *testing.T) {
 			account := &Account{ID: 126, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 			body := []byte(`{"error":{"type":"usage_limit_reached","plan_type":"pro","resets_at":4102444800}}`)
 
-			before := time.Now()
 			svc.handle429(context.Background(), account, http.Header{}, body)
-			after := time.Now()
 
-			if enabled {
-				require.Equal(t, account.ID, repo.rateLimitedID)
-				require.False(t, repo.rateLimitResetAt.Before(before.Add(12*time.Second)))
-				require.False(t, repo.rateLimitResetAt.After(after.Add(12*time.Second)))
-				require.Len(t, blocker.accounts, 1)
-			} else {
-				require.Zero(t, repo.rateLimitedID)
-				require.Empty(t, blocker.accounts)
-			}
+			require.Zero(t, repo.rateLimitedID)
+			require.Empty(t, blocker.accounts)
 			require.Empty(t, repo.updatedExtra)
 		})
 	}

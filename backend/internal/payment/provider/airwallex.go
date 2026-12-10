@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -284,11 +285,16 @@ func (a *Airwallex) Refund(ctx context.Context, req payment.RefundRequest) (*pay
 	}
 
 	var resp airwallexRefund
-	if err := a.doJSON(ctx, http.MethodPost, "/pa/refunds/create", token, payload, &resp); err != nil {
-		return nil, fmt.Errorf("airwallex refund: %w", err)
+	refundCtx, classify := payment.ObserveRefundRequest(ctx)
+	if err := a.doJSON(refundCtx, http.MethodPost, "/pa/refunds/create", token, payload, &resp); err != nil {
+		var apiErr *airwallexHTTPError
+		if errors.As(err, &apiErr) && apiErr.status >= 400 && apiErr.status < 500 && apiErr.status != 408 && apiErr.status != 409 {
+			return nil, fmt.Errorf("airwallex refund: %w", err)
+		}
+		return nil, classify(fmt.Errorf("airwallex refund: %w", err))
 	}
 	if strings.TrimSpace(resp.ID) == "" {
-		return nil, fmt.Errorf("airwallex refund: missing refund id")
+		return nil, payment.MarkRefundOutcomeUnknown(fmt.Errorf("airwallex refund: missing refund id"))
 	}
 	refundResp := &payment.RefundResponse{
 		RefundID: resp.ID,
@@ -416,6 +422,13 @@ func (a *Airwallex) tokenCacheKey() string {
 	return a.config["apiBase"] + "|" + a.config["clientId"] + "|" + strings.TrimSpace(a.config["accountId"]) + "|" + hex.EncodeToString(sum[:8])
 }
 
+type airwallexHTTPError struct {
+	status  int
+	summary string
+}
+
+func (e *airwallexHTTPError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.summary) }
+
 func (a *Airwallex) doJSON(ctx context.Context, method, path, token string, payload any, out any) error {
 	var bodyReader io.Reader
 	if payload != nil {
@@ -442,7 +455,7 @@ func (a *Airwallex) doJSON(ctx context.Context, method, path, token string, payl
 		return err
 	}
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return fmt.Errorf("HTTP %d: %s", status, summarizeAirwallexResponse(body))
+		return &airwallexHTTPError{status: status, summary: summarizeAirwallexResponse(body)}
 	}
 	if out == nil || len(bytes.TrimSpace(body)) == 0 {
 		return nil

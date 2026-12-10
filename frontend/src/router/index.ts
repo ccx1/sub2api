@@ -91,6 +91,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/auth/qq/callback',
+    name: 'QQOAuthCallback',
+    component: () => import('@/views/auth/QQCallbackView.vue'),
+    meta: { requiresAuth: false, title: 'QQ OAuth Callback', titleKey: 'auth.qqCallbackPageTitle' }
+  },
+  {
     path: '/auth/wechat/callback',
     name: 'WeChatOAuthCallback',
     component: () => import('@/views/auth/WechatCallbackView.vue'),
@@ -363,6 +369,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/coupons',
+    name: 'UserCoupons',
+    component: () => import('@/views/user/UserCouponsView.vue'),
+    meta: { requiresAuth: true, requiresPayment: true, titleKey: 'coupon.title' }
+  },
+  {
     path: '/orders',
     name: 'OrderList',
     component: () => import('@/views/user/UserOrdersView.vue'),
@@ -373,6 +385,24 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'nav.myOrders',
       requiresPayment: true
     }
+  },
+  {
+    path: '/payment/binance',
+    name: 'BinancePayment',
+    component: () => import('@/views/user/BinancePaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, requiresPayment: true, titleKey: 'uidPayment.binance.title' }
+  },
+  {
+    path: '/payment/crypto/:outTradeNo',
+    name: 'CryptoPayment',
+    component: () => import('@/views/user/CryptoPaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, requiresPayment: true, titleKey: 'payment.cryptoCheckout.title' }
+  },
+  {
+    path: '/payment/okx',
+    name: 'OKXPayment',
+    component: () => import('@/views/user/OKXPaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, requiresPayment: true, titleKey: 'uidPayment.okx.title' }
   },
   {
     path: '/payment/qrcode',
@@ -496,6 +526,18 @@ const routes: RouteRecordRaw[] = [
       title: 'Request Strategy',
       titleKey: 'codexRequestStrategy.title',
       descriptionKey: 'codexRequestStrategy.description'
+    }
+  },
+  {
+    path: '/admin/oauth-address-policy',
+    name: 'AdminOAuthAddressPolicy',
+    component: () => import('@/views/admin/OAuthAddressPolicyView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Address Policies',
+      titleKey: 'oauthAddressPolicy.title',
+      descriptionKey: 'oauthAddressPolicy.description'
     }
   },
   {
@@ -661,6 +703,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/admin/token-guard', name: 'AdminTokenGuard', component: () => import('@/views/admin/ops/TokenGuardView.vue'), meta: { requiresAuth: true, requiresAdmin: true, title: 'Credential Guard', titleKey: 'tokenGuard.title', descriptionKey: 'tokenGuard.description' } },
   { path: '/admin/token-guard-v2', name: 'AdminTokenGuardV2', component: () => import('@/views/admin/ops/TokenGuardV2View.vue'), meta: { requiresAuth: true, requiresAdmin: true, title: 'Credential Operations', titleKey: 'tokenGuardV2.title', descriptionKey: 'tokenGuardV2.description' } },
   { path: '/admin/account-ops', name: 'AdminAccountOps', component: () => import('@/views/admin/AccountOpsView.vue'), meta: { requiresAuth: true, requiresAdmin: true, title: 'Account operations', titleKey: 'accountOps.title', descriptionKey: 'accountOps.description' } },
+  { path: '/admin/media-generation', name: 'AdminMediaGeneration', component: () => import('@/views/admin/MediaGenerationView.vue'), meta: { requiresAuth: true, requiresAdmin: true, title: 'Media generation', titleKey: 'mediaGeneration.title', descriptionKey: 'mediaGeneration.description' } },
   {
     path: '/admin/account-quality',
     name: 'AdminAccountQuality',
@@ -832,6 +875,12 @@ const routes: RouteRecordRaw[] = [
     redirect: '/admin/affiliates/invites'
   },
   {
+    path: '/admin/affiliates/agents',
+    name: 'AdminAgentReseller',
+    component: () => import('@/views/admin/affiliates/AdminAgentResellerView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Agent Reseller', titleKey: 'nav.agentReseller' }
+  },
+  {
     path: '/admin/affiliates/invites',
     name: 'AdminAffiliateInvites',
     component: () => import('@/views/admin/affiliates/AdminAffiliateInvitesView.vue'),
@@ -895,6 +944,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/orders/coupons',
+    name: 'AdminCoupons',
+    component: () => import('@/views/admin/orders/AdminCouponsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, requiresPayment: true, titleKey: 'coupon.adminTitle' }
+  },
+  {
     path: '/admin/orders/plans',
     name: 'AdminPaymentPlans',
     component: () => import('@/views/admin/orders/AdminPaymentPlansView.vue'),
@@ -953,6 +1008,7 @@ const BACKEND_MODE_CALLBACK_PATHS = [
   '/auth/dingtalk/email-completion',
   '/auth/oidc/callback',
   '/auth/wechat/callback',
+  '/auth/qq/callback',
   '/auth/wechat/payment/callback',
 ]
 const BACKEND_MODE_PENDING_AUTH_PATHS = ['/register', '/email-verify']

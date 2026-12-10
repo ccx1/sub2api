@@ -78,7 +78,7 @@ func TestHandleUpstreamError_Cline429EchoedKeywordsDoNotCoolWallet(t *testing.T)
 	}
 }
 
-func TestHandleUpstreamError_ClineStructuredErrorsPreserveCooldown(t *testing.T) {
+func TestHandleUpstreamError_ClineStructuredErrorsRespectAPIKey429(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, body, scope, reason string
 		status                           int
@@ -136,6 +136,13 @@ func TestHandleUpstreamError_ClineStructuredErrorsPreserveCooldown(t *testing.T)
 				context.Background(), account, tc.status, http.Header{}, []byte(tc.body), tc.model)
 
 			require.False(t, shouldDisable)
+			if tc.status == http.StatusTooManyRequests {
+				require.Empty(t, repo.modelLimits)
+				require.False(t, account.isRateLimitActiveForKey(tc.scope))
+				require.Zero(t, repo.setErrorCalls)
+				require.Zero(t, repo.tempCalls)
+				return
+			}
 			require.Len(t, repo.modelLimits, 1)
 			require.WithinDuration(t, time.Now().Add(tc.wait), repo.modelLimits[tc.scope], time.Second)
 			require.True(t, strings.HasPrefix(repo.reasons[tc.scope], tc.reason), repo.reasons[tc.scope])

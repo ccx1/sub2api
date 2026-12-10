@@ -277,3 +277,55 @@ func TestOpenAIVideoChannelPrice(t *testing.T) {
 		})
 	}
 }
+
+func TestRanxiSeedanceVideoResolutionInputs(t *testing.T) {
+	for _, tc := range []struct {
+		model, explicit, name, size, want string
+	}{
+		{"seedance-2.5", "", "", "", "720p"},
+		{"seedance-2.5", "4K", "", "", "4k"},
+		{"seedance-2.5", "", "", "3840x2160", "4k"},
+		{"seedance-2.5", "", "", "2160x3840", "4k"},
+		{"seedance-2.5-480p", "", "", "", "480p"},
+		{"seedance-2.5-4k", "", "", "", "4k"},
+		{"seedance-2.5-720p", "480p", "", "", "480p"},
+		{"seedance-2.5", "720p", "hd", "1280x720", "720p"},
+	} {
+		tier, err := seedanceVideoResolution(tc.model, tc.explicit, tc.name, tc.size)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, tier)
+	}
+	for _, values := range [][]string{{"unknown"}, {"480p", "720p"}, {"", "", "768x1024"}} {
+		_, err := seedanceVideoResolution("seedance-2.5", values...)
+		require.Error(t, err)
+	}
+}
+
+func TestRanxiSeedanceVideoRequestResolution(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"model":"seedance-2.5","seconds":5}`, "720p"},
+		{`{"model":"seedance-2.5-720p","seconds":5,"resolution":"480p"}`, "480p"},
+		{`{"model":"seedance-2.5-4k","seconds":30}`, "4k"},
+		{`{"model":"seedance-2.5","seconds":5,"resolution":"4K","size":"3840x2160"}`, "4k"},
+		{`{"model":"other-video","seconds":5}`, "480p"},
+	} {
+		info, err := ParseOpenAIVideoRequest("application/json", []byte(tc.body))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, info.Resolution)
+	}
+	for _, body := range []string{
+		`{"model":"seedance-2.5","seconds":5,"resolution":"unknown"}`,
+		`{"model":"seedance-2.5","seconds":5,"resolution":"480p","size":"1280x720"}`,
+		`{"model":"seedance-2.5","seconds":5,"size":"768x1024"}`,
+	} {
+		_, err := ParseOpenAIVideoRequest("application/json", []byte(body))
+		require.Error(t, err)
+	}
+	contentType, body := openAIVideoTestMultipart(t, []openAIVideoTestPart{
+		{"resolution", "4k", ""}, {"resolution_name", "2160p", ""}, {"size", "2160x3840", ""},
+	})
+	body = bytes.Replace(body, []byte("example"), []byte("seedance-2.5"), 1)
+	info, err := ParseOpenAIVideoRequest(contentType, body)
+	require.NoError(t, err)
+	require.Equal(t, "4k", info.Resolution)
+}

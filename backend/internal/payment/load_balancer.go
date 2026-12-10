@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -99,7 +100,11 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	}
 
 	// Step 2: batch-fetch daily usage for all candidates.
-	candidates := lb.attachDailyUsage(ctx, instances)
+	opts := instanceSelectionOptions(ctx)
+	candidates, usageErr := lb.attachDailyUsage(ctx, instances)
+	if usageErr != nil && (opts.preview || opts.pinnedID != "") {
+		return nil, usageErr
+	}
 	if quoter := quoteContext(ctx).quote; quoter != nil {
 		for i := range candidates {
 			candidates[i].quote, err = quoter(candidates[i].inst)
@@ -112,6 +117,9 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	// Step 3: filter by limits.
 	available := filterByLimits(candidates, paymentType, orderAmount)
 	if len(available) == 0 {
+		if opts.preview || opts.pinnedID != "" {
+			return nil, fmt.Errorf("no eligible instance within payment limits for %s", paymentType)
+		}
 		slog.Warn("all instances exceeded limits, using full candidate list",
 			"provider", providerKey, "payment_type", paymentType,
 			"order_amount", orderAmount, "count", len(candidates))
@@ -119,7 +127,7 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	}
 
 	// Step 4: pick by strategy.
-	selected := lb.pickByStrategy(available, strategy)
+	selected := lb.pickByStrategy(available, strategy, opts.preview)
 	selection, err := lb.buildSelection(selected.inst)
 	if err != nil {
 		return nil, err
@@ -139,6 +147,13 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 ) ([]*dbent.PaymentProviderInstance, error) {
 	query := lb.db.PaymentProviderInstance.Query().
 		Where(paymentproviderinstance.Enabled(true))
+	if pinned := instanceSelectionOptions(ctx).pinnedID; pinned != "" {
+		id, err := strconv.ParseInt(pinned, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("invalid payment instance ID")
+		}
+		query = query.Where(paymentproviderinstance.IDEQ(id))
+	}
 	if providerKey != "" {
 		query = query.Where(paymentproviderinstance.ProviderKey(providerKey))
 	}
@@ -192,7 +207,7 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 func (lb *DefaultLoadBalancer) attachDailyUsage(
 	ctx context.Context,
 	instances []*dbent.PaymentProviderInstance,
-) []instanceCandidate {
+) ([]instanceCandidate, error) {
 	todayStart := startOfDay(time.Now())
 
 	// Collect instance IDs.
@@ -235,7 +250,7 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 			dailyUsed: usageMap[fmt.Sprintf("%d", inst.ID)],
 		}
 	}
-	return candidates
+	return candidates, err
 }
 
 // filterByLimits removes instances that cannot accommodate the order:
@@ -298,11 +313,14 @@ func getInstanceChannelLimits(inst *dbent.PaymentProviderInstance, paymentType P
 }
 
 // pickByStrategy selects one instance from the available candidates.
-func (lb *DefaultLoadBalancer) pickByStrategy(candidates []instanceCandidate, strategy Strategy) instanceCandidate {
+func (lb *DefaultLoadBalancer) pickByStrategy(candidates []instanceCandidate, strategy Strategy, preview bool) instanceCandidate {
 	if strategy == StrategyLeastAmount && len(candidates) > 1 {
 		return pickLeastAmount(candidates)
 	}
 	// Default: round-robin.
+	if preview {
+		return candidates[(lb.counter.Load()+1)%uint64(len(candidates))]
+	}
 	idx := lb.counter.Add(1) % uint64(len(candidates))
 	return candidates[idx]
 }

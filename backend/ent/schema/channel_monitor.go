@@ -56,6 +56,9 @@ func (ChannelMonitor) Fields() []ent.Field {
 			Default("chat_completions").
 			MaxLen(32).
 			Comment("OpenAI request protocol: chat_completions or responses; non-OpenAI uses chat_completions"),
+		field.Bool("stream").
+			Default(false).
+			Comment("Probe request uses streaming SSE when the provider supports it"),
 		// endpoint: 探活模式必填（service 层校验）；quota 模式存空串
 		// （列保持 NOT NULL，去掉 NotEmpty 校验器即可）。
 		field.String("endpoint").

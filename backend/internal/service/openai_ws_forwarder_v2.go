@@ -385,7 +385,6 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			}
 			return nil, &agentIdentityTaskRecoveredError{}
 		}
-		s.handleOpenAIWSDialTransientFailure(ctx, account, mappedModel, err)
 		dialStatus, dialClass, dialCloseStatus, dialCloseReason, dialRespServer, dialRespVia, dialRespCFRay, dialRespReqID := summarizeOpenAIWSDialError(err)
 		logOpenAIWSModeInfo(
 			"acquire_fail account_id=%d account_type=%s transport=%s reason=%s dial_status=%d dial_class=%s dial_close_status=%s dial_close_reason=%s dial_resp_server=%s dial_resp_via=%s dial_resp_cf_ray=%s dial_resp_x_request_id=%s cause=%s preferred_conn_id=%s force_new_conn=%v ws_host=%s ws_path=%s proxy_enabled=%v",
@@ -422,6 +421,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 				&http.Response{StatusCode: dialErr.StatusCode, Header: dialErr.ResponseHeaders},
 				c, account, payloadAsJSONBytes(payload), dialErr.ResponseBody)
 		}
+		s.handleOpenAIWSDialTransientFailure(ctx, account, mappedModel, err)
 		if errors.As(err, &dialErr) && dialErr != nil && dialErr.StatusCode == http.StatusTooManyRequests {
 			s.persistOpenAIWSRateLimitSignal(ctx, account, dialErr.ResponseHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), mappedModel)
 		}
@@ -756,6 +756,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	emitStreamMessage := func(message []byte, forceFlush bool) {
 		if clientDisconnected {
 			return
+		}
+		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
+			message = stripped
 		}
 		if err := observeOpenAIAgentRecoveryOutput(c, message, true); err != nil {
 			markClientDisconnected("recovery_store_unavailable")
@@ -1239,7 +1242,7 @@ readLoop:
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
 		}
 
-		if err := deliverOpenAINonStreamingBody(c, http.StatusOK, "application/json", finalResponse); err != nil {
+		if err := deliverOpenAINonStreamingBody(c, http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse)); err != nil {
 			markClientDisconnected("downstream_write_error")
 			return resultWithUsage(), &openAINonStreamingDeliveryError{err: err}
 		}

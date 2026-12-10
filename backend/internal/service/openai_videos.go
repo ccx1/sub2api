@@ -114,7 +114,14 @@ func (s *OpenAIGatewayService) ForwardOpenAIVideo(
 	if err != nil {
 		return nil, nil, err
 	}
-	target, err := url.Parse(buildOpenAIEndpointURL(base, "/v1/videos"))
+	upstreamEndpoint := "/v1/videos"
+	if endpoint == OpenAIVideoEndpointCreate {
+		upstreamEndpoint, err = openAIVideoCreatePath(account)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	target, err := url.Parse(buildOpenAIEndpointURL(base, upstreamEndpoint))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -169,6 +176,7 @@ func (s *OpenAIGatewayService) ForwardOpenAIVideo(
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxy = account.Proxy.URL()
 	}
+	SetActualOpenAIUpstreamEndpoint(c, upstreamEndpoint)
 	resp, err := s.doOpenAIUpstream(req, proxy, account)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(start).Milliseconds())
 	if err != nil {

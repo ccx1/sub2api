@@ -12,7 +12,8 @@ type PendingPurchase = PurchasePreview & { key: string; count: number }
 type OperationKind = 'draw' | 'exchange' | 'purchase'
 type Pending = { key: string; count: 1 | 10 } | PendingExchange | PendingPurchase
 const rejectedCodes = new Set(['LOTTERY_INVALID', 'LOTTERY_CONFLICT', 'LOTTERY_DISABLED',
-  'LOTTERY_NOT_STARTED', 'LOTTERY_ENDED', 'LOTTERY_NOT_FOUND', 'LOTTERY_USER_NOT_FOUND'])
+  'LOTTERY_NOT_STARTED', 'LOTTERY_ENDED', 'LOTTERY_NOT_FOUND', 'LOTTERY_USER_NOT_FOUND',
+  'COUPON_ISSUE_LIMIT', 'COUPON_UNAVAILABLE', 'COUPON_INVALID', 'LOTTERY_INVALID_COUPON'])
 
 function storedOperation<T extends Pending>(key: string, kind: OperationKind): T | null {
   try {

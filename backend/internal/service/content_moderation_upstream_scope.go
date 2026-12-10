@@ -43,7 +43,7 @@ func ModerationUpstreamAccountEligible(a *Account) bool {
 		return a.Type == AccountTypeOAuth || a.Type == AccountTypeAPIKey || a.Type == AccountTypeServiceAccount || a.Type == AccountTypeUpstream
 	case PlatformAntigravity, PlatformGrok:
 		return a.Type == AccountTypeOAuth || a.Type == AccountTypeAPIKey
-	case PlatformDeepseek, PlatformKimi, PlatformZhipu, PlatformMiniMax, PlatformQwen, PlatformTypeSafe, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformMistral:
+	case PlatformDeepseek, PlatformKimi, PlatformZhipu, PlatformMiniMax, PlatformQwen, PlatformTypeSafe, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformMistral, PlatformMiMo, PlatformDoubao, PlatformHunyuan:
 		return a.Type == AccountTypeAPIKey
 	default:
 		return false

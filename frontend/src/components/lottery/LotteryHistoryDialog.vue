@@ -8,7 +8,7 @@
     <div class="overflow-x-auto">
       <table class="w-full min-w-[520px] text-left text-sm">
         <thead><tr><th>{{ t('lottery.user.drawnAt') }}</th><th>{{ t('lottery.user.recordId') }}</th><th>{{ t('lottery.user.prize') }}</th><th>{{ t('lottery.user.status') }}</th></tr></thead>
-        <tbody><tr v-for="record in records" :key="record.id"><td>{{ formatDateTime(record.drawn_at) }}</td><td>#{{ record.id }}</td><td>{{ record.prize.name }}<span v-if="record.prize.guarantee_mode" data-testid="guaranteed-history" class="ml-2 text-xs text-[var(--primary)]">{{ t('lottery.user.guaranteed') }}</span><p v-if="record.prize.type === 'fragment'" class="mt-1 text-xs text-[var(--text-soft)]">{{ fragmentPrizeText(record.prize, t) }}</p></td><td>{{ t(`lottery.status.${record.status}`) }}</td></tr></tbody>
+        <tbody><tr v-for="record in records" :key="record.id"><td>{{ formatDateTime(record.drawn_at) }}</td><td>#{{ record.id }}</td><td>{{ record.prize.name }}<span v-if="record.prize.guarantee_mode" data-testid="guaranteed-history" class="ml-2 text-xs text-[var(--primary)]">{{ t('lottery.user.guaranteed') }}</span><p v-if="record.prize.type === 'fragment'" class="mt-1 text-xs text-[var(--text-soft)]">{{ fragmentPrizeText(record.prize, t) }}</p><p v-if="record.prize.type === 'coupon'" class="mt-1 text-xs text-[var(--text-soft)]">{{ t('lottery.user.couponPrize', { name: record.prize.coupon_name || record.prize.name }) }}</p><RouterLink v-if="record.prize.type === 'coupon' && record.status === 'fulfilled'" to="/coupons" class="mt-1 block text-xs text-[var(--primary)] underline" @click="$emit('close')">{{ t('lottery.user.myCoupons') }}</RouterLink></td><td>{{ t(`lottery.status.${record.status}`) }}</td></tr></tbody>
       </table>
       <p v-if="!records.length" class="py-10 text-center text-sm text-[var(--text-soft)]">{{ t(loading ? 'lottery.user.loading' : 'lottery.user.noRecords') }}</p>
     </div>
@@ -19,6 +19,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import BaseDialog from './LotteryDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import lotteryAPI from '@/api/lottery'

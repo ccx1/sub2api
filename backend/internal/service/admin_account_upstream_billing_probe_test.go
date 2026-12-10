@@ -745,7 +745,7 @@ func TestBulkUpdateAccountsInvalidatesProbeSnapshotForProxyUpdate(t *testing.T) 
 }
 
 func TestBulkUpdateAccountsKeepsProbeSnapshotForUnrelatedCredentials(t *testing.T) {
-	repo := &upstreamBillingProbeAccountRepo{}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{1: {ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}}}
 	input := &BulkUpdateAccountsInput{
 		AccountIDs:  []int64{1},
 		Credentials: map[string]any{"model_mapping": map[string]any{"gpt-old": "gpt-new"}},

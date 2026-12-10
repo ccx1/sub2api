@@ -118,8 +118,23 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// rejectGeminiAccountOnAnthropicChain 防止 Gemini 凭据进入 Anthropic 出站链路。
+func rejectGeminiAccountOnAnthropicChain(account *Account) error {
+	if account != nil && account.Platform == PlatformGemini {
+		return fmt.Errorf("account %d is a gemini account and cannot be forwarded through the anthropic protocol chain", account.ID)
+	}
+	return nil
+}
+
 // Forward 转发请求到Claude API
 func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest) (result *ForwardResult, err error) {
+	defer func() {
+		attachClaudeRecoveryAttempts(c, result)
+		var failure *UpstreamFailoverError
+		if claudeToolRecoveryResent(c) && errors.As(err, &failure) {
+			err = fmt.Errorf("Claude recovery retry ended without replayable output: %v", err)
+		}
+	}()
 	if err := CheckUpstreamModeration(ctx, c, account); err != nil {
 		return nil, err
 	}
@@ -127,6 +142,26 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	startTime := time.Now()
 	if parsed == nil {
 		return nil, fmt.Errorf("parse request: empty request")
+	}
+	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
+		return nil, err
+	}
+	if account.IsAnthropicPayloadPassthroughEnabled() {
+		if err := s.validateAnthropicPayloadPolicies(ctx, c, account, parsed); err != nil {
+			return nil, err
+		}
+		beginUpstreamResponseModelObservation(c)
+		result, err := s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
+			Body: parsed.Body.Bytes(), Parsed: parsed, RequestModel: parsed.Model, OriginalModel: parsed.Model,
+			RequestStream: parsed.Stream, StartTime: startTime,
+		})
+		if result != nil {
+			result.ServiceTier = anthropicSpeedServiceTier(account, parsed.Speed, parsed.Model)
+			if account.IsCacheTTLBillingFromRequestEnabled() {
+				result.RequestedCacheTTL = requestedAnthropicCacheTTL(parsed.Body.Bytes())
+			}
+		}
+		return result, err
 	}
 	requestedTTL := ""
 	if account.IsCacheTTLBillingFromRequestEnabled() {
@@ -184,7 +219,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				passthroughModel = mappedModel
 			}
 		}
-		return s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
+		return s.forwardAnthropicAPIKeyCompatibilityWithInput(ctx, c, account, anthropicPassthroughForwardInput{
 			Body:          passthroughBody,
 			Parsed:        parsed,
 			RequestModel:  passthroughModel,
@@ -374,6 +409,13 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			return nil, err
 		}
 	}
+	// 账号级强制 TTL 优先于全局注入；对 API Key 账号也生效，改完请求上游按真实
+	// TTL 计费/回报 usage（见 GetRequestCacheTTLOverrideTarget）。
+	if target, ok := account.GetRequestCacheTTLOverrideTarget(); ok {
+		if err := replaceBody(forceEphemeralCacheControlTTL(body, target)); err != nil {
+			return nil, err
+		}
+	}
 
 	// 获取凭证
 	token, tokenType, err := s.GetAccessToken(ctx, account)
@@ -435,6 +477,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// 重试循环
 	var resp *http.Response
 	lastWireBody := body
+	var recoveryRequest *http.Request
 	retryStart := time.Now()
 	retriedRotatedToken := false
 	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
@@ -445,6 +488,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		// 记录本次实际发送的 wire body；只有请求成功后才写回 ParsedRequest，避免 400 retry 基于已签名 CCH 再改写。
 		lastWireBody = wireBody
+		recoveryRequest = upstreamReq
 
 		// 发送请求
 		resp, err = s.httpUpstream.DoWithTLS(withAccountRegionalEgress(upstreamReq, account), proxyURL, account.ID, account.Concurrency, tlsProfile)
@@ -537,6 +581,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 							if retryResp.StatusCode < 400 {
 								// 重试请求被上游接受后同步 ParsedRequest，保证 usage/日志看到真实请求体。
 								lastWireBody = retryWireBody
+								recoveryRequest = retryReq
 								if err := replaceBody(retryWireBody); err != nil {
 									_ = retryResp.Body.Close()
 									return nil, err
@@ -581,6 +626,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 											if retryResp2.StatusCode < 400 {
 												// 二阶段工具块降级成功时也必须更新当前 body。
 												lastWireBody = retryWireBody2
+												recoveryRequest = retryReq2
 												if err := replaceBody(retryWireBody2); err != nil {
 													_ = retryResp2.Body.Close()
 													return nil, err
@@ -665,6 +711,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 								if budgetRetryResp.StatusCode < 400 {
 									// budget 修正请求成功后，ParsedRequest 也要描述被接受的修正版。
 									lastWireBody = budgetWireBody
+									recoveryRequest = budgetRetryReq
 									if err := replaceBody(budgetWireBody); err != nil {
 										_ = budgetRetryResp.Body.Close()
 										return nil, err
@@ -896,11 +943,21 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if reqStream {
+		var recoveryResult *streamingResult
+		var recoveryErr error
+		resp, recoveryResult, recoveryErr = prepareClaudeToolRecovery(ctx, c, account, lastWireBody, resp, s.resendClaudeRecovery(c, recoveryRequest, account, proxyURL), anthropicNativeStreamInterval(s.cfg))
+		if recoveryErr != nil {
+			return partialStreamUsageResult(c, resp, recoveryResult, originalModel, mappedModel, startTime, recoveryErr), recoveryErr
+		}
 		writerSizeBeforeStream := c.Writer.Size()
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
+		recordClaudeRecoveryFinal(c, account, streamResult)
 		if err != nil {
 			var sseErr *sseStreamErrorEventError
 			if errors.As(err, &sseErr) {
+				if claudeToolRecoveryResent(c) || newAnthropicTextToolMarkupGuard(c) != nil && (c.Writer.Size() != writerSizeBeforeStream || streamResult != nil && streamResult.usage.hasObservedTokens()) {
+					return partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, err), err
+				}
 				return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() != writerSizeBeforeStream)
 			}
 			// 流中断（缺失 terminal 事件、读错误、数据间隔超时等）时保留已观测到的
@@ -1021,6 +1078,15 @@ func (s *GatewayService) checkChannelPricingRestriction(ctx context.Context, gro
 	if groupID == nil || s.channelService == nil || requestedModel == "" {
 		return false
 	}
+	if !GenericCompositePoolActive(ctx) {
+		return s.channelPricingRestrictedOnPlatform(ctx, groupID, requestedModel)
+	}
+	return checkCompositePoolChannelPricingRestriction(ctx, func(scope context.Context) bool {
+		return s.channelPricingRestrictedOnPlatform(scope, groupID, requestedModel)
+	})
+}
+
+func (s *GatewayService) channelPricingRestrictedOnPlatform(ctx context.Context, groupID *int64, requestedModel string) bool {
 	mapping := s.channelService.ResolveChannelMapping(ctx, *groupID, requestedModel)
 	billingModel := billingModelForRestriction(mapping.BillingModelSource, requestedModel, mapping.MappedModel)
 	if billingModel == "" {

@@ -86,6 +86,10 @@ type NewAPIToken struct {
 	Group           string   `json:"group"`
 	CrossGroupRetry bool     `json:"cross_group_retry"`
 	RouteGroups     []string `json:"route_groups"`
+	Status          *int     `json:"status"`
+	ExpiredTime     *int64   `json:"expired_time"`
+	UnlimitedQuota  *bool    `json:"unlimited_quota"`
+	RemainQuota     *float64 `json:"remain_quota"`
 }
 type newAPIData struct {
 	wallet float64
@@ -280,7 +284,15 @@ func (s *UpstreamBillingProbeService) fetchNewAPI(ctx context.Context, a *Accoun
 func newAPIFinite(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 func newAPISnapshot(a *Account, t NewAPIToken, d *newAPIData, interval int, now time.Time) *UpstreamBillingProbeSnapshot {
 	fresh := now.Add(2 * time.Duration(interval) * time.Minute)
-	snap := &UpstreamBillingProbeSnapshot{Status: UpstreamBillingProbeStatusUnsupported, LastAttemptAt: now, NextProbeAt: now.Add(nextProbeDelay(interval, 0)), LastError: "unsupported_group", Data: map[string]any{"provider": "new_api", "group": sanitizeUpstreamBalanceText(t.Group, 128), "token_id": t.ID, "object": "new_api.group_billing", "schema_version": 1, "billing_scope": "group"}, Balance: &UpstreamBalanceSnapshot{Status: UpstreamBillingProbeStatusOK, LastAttemptAt: now, ReceivedAt: probeTimePtr(now), FreshUntil: probeTimePtr(fresh), Data: map[string]any{"is_valid": true, "mode": "unrestricted", "wallet_balance": d.wallet, "remaining": d.wallet, "unit": "USD", "source": "new_api"}}}
+	balance := map[string]any{"is_valid": true, "mode": "unrestricted", "wallet_balance": d.wallet, "remaining": d.wallet, "unit": "USD", "source": "new_api"}
+	// Wallet collection and key eligibility are independent. Missing token fields
+	// keep the balance visible but cannot automatically reopen a blocked account.
+	if t.Status != nil && *t.Status == 1 &&
+		t.ExpiredTime != nil && (*t.ExpiredTime == -1 || *t.ExpiredTime > now.Unix()) &&
+		t.UnlimitedQuota != nil && (*t.UnlimitedQuota || (t.RemainQuota != nil && newAPIFinite(*t.RemainQuota) && *t.RemainQuota > 0)) {
+		balance["recovery_ready"] = true
+	}
+	snap := &UpstreamBillingProbeSnapshot{Status: UpstreamBillingProbeStatusUnsupported, LastAttemptAt: now, NextProbeAt: now.Add(nextProbeDelay(interval, 0)), LastError: "unsupported_group", Data: map[string]any{"provider": "new_api", "group": sanitizeUpstreamBalanceText(t.Group, 128), "token_id": t.ID, "object": "new_api.group_billing", "schema_version": 1, "billing_scope": "group"}, Balance: &UpstreamBalanceSnapshot{Status: UpstreamBillingProbeStatusOK, LastAttemptAt: now, ReceivedAt: probeTimePtr(now), FreshUntil: probeTimePtr(fresh), Data: balance}}
 	if rate, ok := d.ratios[t.Group]; ok && t.Group != "auto" && !t.CrossGroupRetry && len(t.RouteGroups) <= 1 {
 		snap.Status = UpstreamBillingProbeStatusOK
 		snap.LastError = ""

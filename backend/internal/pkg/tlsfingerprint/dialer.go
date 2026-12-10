@@ -47,6 +47,7 @@ type HTTPProxyDialer struct {
 	profile        *Profile
 	proxyURL       *url.URL
 	proxyTLSConfig *tls.Config
+	dialTCP        proxyTCPDialer
 }
 
 // SOCKS5ProxyDialer creates TLS connections through SOCKS5 proxies with custom fingerprints.
@@ -54,6 +55,25 @@ type HTTPProxyDialer struct {
 type SOCKS5ProxyDialer struct {
 	profile  *Profile
 	proxyURL *url.URL
+	dialTCP  proxyTCPDialer
+}
+
+// 仅标记已选代理的 TCP socket；CONNECT、目标 TLS 与请求取消不混入此阶段。
+type proxyTCPDialer func(context.Context, string, string) (net.Conn, error)
+
+func (dial proxyTCPDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	conn, err := dial(ctx, network, addr)
+	if err != nil {
+		return nil, &net.OpError{Op: "proxyconnect", Net: network, Err: err}
+	}
+	return conn, nil
+}
+
+func (dial proxyTCPDialer) Dial(network, addr string) (net.Conn, error) {
+	return dial.DialContext(context.Background(), network, addr)
 }
 
 // Default TLS fingerprint values captured from Claude Code (Node.js 24.x)
@@ -166,7 +186,7 @@ func (d *SOCKS5ProxyDialer) DialTLSContext(ctx context.Context, network, addr st
 		proxyAddr = net.JoinHostPort(d.proxyURL.Hostname(), "1080") // Default SOCKS5 port
 	}
 
-	socksDialer, err := proxy.SOCKS5("tcp", proxyAddr, auth, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second})
+	socksDialer, err := proxy.SOCKS5("tcp", proxyAddr, auth, d.dialTCP)
 	if err != nil {
 		slog.Debug("tls_fingerprint_socks5_dialer_failed", "error", err)
 		return nil, fmt.Errorf("create SOCKS5 dialer: %w", err)
@@ -209,8 +229,7 @@ func (d *HTTPProxyDialer) DialTLSContext(ctx context.Context, network, addr stri
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
+	conn, err := d.dialTCP.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		slog.Debug("tls_fingerprint_http_proxy_connect_failed", "error", err)
 		return nil, fmt.Errorf("connect to proxy: %w", err)

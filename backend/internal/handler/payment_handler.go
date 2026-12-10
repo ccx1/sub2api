@@ -234,16 +234,21 @@ func (h *PaymentHandler) GetLimits(c *gin.Context) {
 
 // CreateOrderRequest is the request body for creating a payment order.
 type CreateOrderRequest struct {
-	PaymentSubtype    string  `json:"payment_subtype"`
-	Amount            float64 `json:"amount"`
-	PaymentType       string  `json:"payment_type" binding:"required"`
-	OpenID            string  `json:"openid"`
-	WechatResumeToken string  `json:"wechat_resume_token"`
-	ReturnURL         string  `json:"return_url"`
-	PaymentSource     string  `json:"payment_source"`
-	OrderType         string  `json:"order_type"`
-	PlanID            int64   `json:"plan_id"`
-	RenewalMode       string  `json:"renewal_mode"`
+	CouponID                int64    `json:"coupon_id,omitempty"`
+	ExpectedCouponPayAmount *float64 `json:"expected_coupon_pay_amount,omitempty"`
+	ExpectedCouponCredited  *float64 `json:"expected_coupon_credited,omitempty"`
+	ExpectedCouponCurrency  string   `json:"expected_coupon_currency,omitempty"`
+	CouponInstanceID        string   `json:"coupon_instance_id,omitempty"`
+	PaymentSubtype          string   `json:"payment_subtype"`
+	Amount                  float64  `json:"amount"`
+	PaymentType             string   `json:"payment_type" binding:"required"`
+	OpenID                  string   `json:"openid"`
+	WechatResumeToken       string   `json:"wechat_resume_token"`
+	ReturnURL               string   `json:"return_url"`
+	PaymentSource           string   `json:"payment_source"`
+	OrderType               string   `json:"order_type"`
+	PlanID                  int64    `json:"plan_id"`
+	RenewalMode             string   `json:"renewal_mode"`
 	// IsMobile lets the frontend declare its mobile status directly. When
 	// nil we fall back to User-Agent heuristics (which miss iPadOS / some
 	// embedded browsers that strip the "Mobile" keyword).
@@ -280,22 +285,27 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	result, err := h.paymentService.CreateOrder(c.Request.Context(), service.CreateOrderRequest{
-		PaymentSubtype:  req.PaymentSubtype,
-		UserID:          subject.UserID,
-		Amount:          req.Amount,
-		PaymentType:     req.PaymentType,
-		OpenID:          req.OpenID,
-		ClientIP:        c.ClientIP(),
-		IsMobile:        mobile,
-		IsWeChatBrowser: isWeChatBrowser(c),
-		SrcHost:         c.Request.Host,
-		SrcURL:          c.Request.Referer(),
-		ReturnURL:       req.ReturnURL,
-		PaymentSource:   req.PaymentSource,
-		OrderType:       req.OrderType,
-		PlanID:          req.PlanID,
-		RenewalMode:     req.RenewalMode,
-		Locale:          c.GetHeader("Accept-Language"),
+		CouponID:                req.CouponID,
+		ExpectedCouponPayAmount: req.ExpectedCouponPayAmount,
+		ExpectedCouponCredited:  req.ExpectedCouponCredited,
+		ExpectedCouponCurrency:  req.ExpectedCouponCurrency,
+		CouponInstanceID:        req.CouponInstanceID,
+		PaymentSubtype:          req.PaymentSubtype,
+		UserID:                  subject.UserID,
+		Amount:                  req.Amount,
+		PaymentType:             req.PaymentType,
+		OpenID:                  req.OpenID,
+		ClientIP:                c.ClientIP(),
+		IsMobile:                mobile,
+		IsWeChatBrowser:         isWeChatBrowser(c),
+		SrcHost:                 c.Request.Host,
+		SrcURL:                  c.Request.Referer(),
+		ReturnURL:               req.ReturnURL,
+		PaymentSource:           req.PaymentSource,
+		OrderType:               req.OrderType,
+		PlanID:                  req.PlanID,
+		RenewalMode:             req.RenewalMode,
+		Locale:                  c.GetHeader("Accept-Language"),
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -322,6 +332,16 @@ func applyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *service.WeC
 		if requestPaymentType != "" && requestPaymentType != paymentType {
 			return infraerrors.BadRequest("INVALID_WECHAT_PAYMENT_RESUME_TOKEN", "wechat payment resume token payment type mismatch")
 		}
+	}
+	if claims.CouponID < 0 || (req.CouponID != 0 && req.CouponID != claims.CouponID) {
+		return infraerrors.BadRequest("INVALID_WECHAT_PAYMENT_RESUME_TOKEN", "coupon selection does not match signed payment context")
+	}
+	req.CouponID = claims.CouponID
+	if claims.CouponID > 0 {
+		req.CouponInstanceID = claims.CouponInstanceID
+		req.ExpectedCouponPayAmount = claims.ExpectedCouponPayAmount
+		req.ExpectedCouponCredited = claims.ExpectedCouponCredited
+		req.ExpectedCouponCurrency = claims.ExpectedCouponCurrency
 	}
 	req.PaymentType = paymentType
 	req.OpenID = openid
@@ -503,27 +523,29 @@ func (h *PaymentHandler) VerifyOrder(c *gin.Context) {
 // proves possession of the checkout session, so the result keeps the legacy
 // frontend contract needed by payment result pages.
 type PublicOrderResult struct {
-	ID                  int64      `json:"id"`
-	OutTradeNo          string     `json:"out_trade_no"`
-	Amount              float64    `json:"amount"`
-	PayAmount           float64    `json:"pay_amount"`
-	FeeRate             float64    `json:"fee_rate"`
-	BonusAmount         float64    `json:"bonus_amount"`
-	Currency            string     `json:"currency"`
-	PaymentType         string     `json:"payment_type"`
-	OrderType           string     `json:"order_type"`
-	Status              string     `json:"status"`
-	CreatedAt           time.Time  `json:"created_at"`
-	ExpiresAt           time.Time  `json:"expires_at"`
-	PaidAt              *time.Time `json:"paid_at,omitempty"`
-	CompletedAt         *time.Time `json:"completed_at,omitempty"`
-	RefundAmount        float64    `json:"refund_amount"`
-	RefundReason        *string    `json:"refund_reason,omitempty"`
-	RefundRequestedAt   *time.Time `json:"refund_requested_at,omitempty"`
-	RefundRequestedBy   *string    `json:"refund_requested_by,omitempty"`
-	RefundRequestReason *string    `json:"refund_request_reason,omitempty"`
-	PlanID              *int64     `json:"plan_id,omitempty"`
-	RenewalMode         string     `json:"renewal_mode,omitempty"`
+	BinancePay          *service.BinanceCustomerPaymentDetails `json:"binance_pay,omitempty"`
+	OKXPay              *service.OKXCustomerPaymentDetails     `json:"okx_pay,omitempty"`
+	ID                  int64                                  `json:"id"`
+	OutTradeNo          string                                 `json:"out_trade_no"`
+	Amount              float64                                `json:"amount"`
+	PayAmount           float64                                `json:"pay_amount"`
+	FeeRate             float64                                `json:"fee_rate"`
+	BonusAmount         float64                                `json:"bonus_amount"`
+	Currency            string                                 `json:"currency"`
+	PaymentType         string                                 `json:"payment_type"`
+	OrderType           string                                 `json:"order_type"`
+	Status              string                                 `json:"status"`
+	CreatedAt           time.Time                              `json:"created_at"`
+	ExpiresAt           time.Time                              `json:"expires_at"`
+	PaidAt              *time.Time                             `json:"paid_at,omitempty"`
+	CompletedAt         *time.Time                             `json:"completed_at,omitempty"`
+	RefundAmount        float64                                `json:"refund_amount"`
+	RefundReason        *string                                `json:"refund_reason,omitempty"`
+	RefundRequestedAt   *time.Time                             `json:"refund_requested_at,omitempty"`
+	RefundRequestedBy   *string                                `json:"refund_requested_by,omitempty"`
+	RefundRequestReason *string                                `json:"refund_request_reason,omitempty"`
+	PlanID              *int64                                 `json:"plan_id,omitempty"`
+	RenewalMode         string                                 `json:"renewal_mode,omitempty"`
 }
 
 // PublicOrderVerifyResult is returned by the legacy anonymous out_trade_no
@@ -540,6 +562,8 @@ type PublicOrderVerifyResult struct {
 
 func buildPublicOrderResult(order *dbent.PaymentOrder) PublicOrderResult {
 	return PublicOrderResult{
+		BinancePay:          service.PaymentOrderBinanceCustomerDetails(order),
+		OKXPay:              service.PaymentOrderOKXCustomerDetails(order),
 		ID:                  order.ID,
 		OutTradeNo:          order.OutTradeNo,
 		Amount:              order.Amount,
@@ -650,29 +674,32 @@ func isMobile(c *gin.Context) bool {
 }
 
 type PaymentOrderResult struct {
-	ID                  int64      `json:"id"`
-	UserID              int64      `json:"user_id"`
-	Amount              float64    `json:"amount"`
-	PayAmount           float64    `json:"pay_amount"`
-	FeeRate             float64    `json:"fee_rate"`
-	BonusAmount         float64    `json:"bonus_amount"`
-	Currency            string     `json:"currency"`
-	PaymentType         string     `json:"payment_type"`
-	OutTradeNo          string     `json:"out_trade_no"`
-	Status              string     `json:"status"`
-	OrderType           string     `json:"order_type"`
-	CreatedAt           time.Time  `json:"created_at"`
-	ExpiresAt           time.Time  `json:"expires_at"`
-	PaidAt              *time.Time `json:"paid_at,omitempty"`
-	CompletedAt         *time.Time `json:"completed_at,omitempty"`
-	RefundAmount        float64    `json:"refund_amount"`
-	RefundReason        *string    `json:"refund_reason,omitempty"`
-	RefundRequestedAt   *time.Time `json:"refund_requested_at,omitempty"`
-	RefundRequestedBy   *string    `json:"refund_requested_by,omitempty"`
-	RefundRequestReason *string    `json:"refund_request_reason,omitempty"`
-	PlanID              *int64     `json:"plan_id,omitempty"`
-	RenewalMode         string     `json:"renewal_mode,omitempty"`
-	ProviderInstanceID  *string    `json:"provider_instance_id,omitempty"`
+	BinancePay          *service.BinanceCustomerPaymentDetails `json:"binance_pay,omitempty"`
+	OKXPay              *service.OKXCustomerPaymentDetails     `json:"okx_pay,omitempty"`
+	Coupon              *service.PaymentCouponSummary          `json:"coupon,omitempty"`
+	ID                  int64                                  `json:"id"`
+	UserID              int64                                  `json:"user_id"`
+	Amount              float64                                `json:"amount"`
+	PayAmount           float64                                `json:"pay_amount"`
+	FeeRate             float64                                `json:"fee_rate"`
+	BonusAmount         float64                                `json:"bonus_amount"`
+	Currency            string                                 `json:"currency"`
+	PaymentType         string                                 `json:"payment_type"`
+	OutTradeNo          string                                 `json:"out_trade_no"`
+	Status              string                                 `json:"status"`
+	OrderType           string                                 `json:"order_type"`
+	CreatedAt           time.Time                              `json:"created_at"`
+	ExpiresAt           time.Time                              `json:"expires_at"`
+	PaidAt              *time.Time                             `json:"paid_at,omitempty"`
+	CompletedAt         *time.Time                             `json:"completed_at,omitempty"`
+	RefundAmount        float64                                `json:"refund_amount"`
+	RefundReason        *string                                `json:"refund_reason,omitempty"`
+	RefundRequestedAt   *time.Time                             `json:"refund_requested_at,omitempty"`
+	RefundRequestedBy   *string                                `json:"refund_requested_by,omitempty"`
+	RefundRequestReason *string                                `json:"refund_request_reason,omitempty"`
+	PlanID              *int64                                 `json:"plan_id,omitempty"`
+	RenewalMode         string                                 `json:"renewal_mode,omitempty"`
+	ProviderInstanceID  *string                                `json:"provider_instance_id,omitempty"`
 }
 
 func sanitizePaymentOrdersForResponse(orders []*dbent.PaymentOrder) []PaymentOrderResult {
@@ -690,6 +717,9 @@ func sanitizePaymentOrderForResponse(order *dbent.PaymentOrder) *PaymentOrderRes
 		return nil
 	}
 	return &PaymentOrderResult{
+		BinancePay:          service.PaymentOrderBinanceCustomerDetails(order),
+		OKXPay:              service.PaymentOrderOKXCustomerDetails(order),
+		Coupon:              service.PaymentOrderCoupon(order),
 		ID:                  order.ID,
 		UserID:              order.UserID,
 		Amount:              order.Amount,

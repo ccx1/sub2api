@@ -980,6 +980,12 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 		return nil, err
 	}
 
+	// 主组移除时清整个 Key 绑定；附加组移除只清对应连接。
+	keyRepo := &apiKeyRepository{client: exec}
+	if _, err := keyRepo.ClearGroupIDByGroupID(ctx, id); err != nil {
+		return nil, err
+	}
+
 	// 3. Delete account_groups join rows.
 	if _, err := exec.ExecContext(ctx, "DELETE FROM account_groups WHERE group_id = $1", id); err != nil {
 		return nil, err

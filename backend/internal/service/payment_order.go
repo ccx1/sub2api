@@ -13,6 +13,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
+	"github.com/Wei-Shaw/sub2api/internal/coupon"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -63,6 +64,9 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 		s.notificationEmailService.RememberRecipientLocale(ctx, req.UserID, user.Email, req.Locale)
 	}
 	feeRate := cfg.RechargeFeeRate
+	if existing, err := s.prepareUIDOrder(ctx, req); existing != nil || err != nil {
+		return existing, err
+	}
 	methodCurrency := payment.DefaultPaymentCurrency
 	if s.configService != nil {
 		methodCurrency, err = s.configService.ValidateMethodCurrencyConsistency(ctx, req.PaymentType)
@@ -82,6 +86,24 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 		limitAmount = quote.PayBase
 		bonusAmount = quote.Bonus
 		orderAmount = quote.Credited
+	}
+	if req.CouponID != 0 {
+		if req.CouponID < 0 || req.OrderType != payment.OrderTypeBalance {
+			return nil, coupon.ErrInvalid
+		}
+		if !validCouponExpectation(req) {
+			return nil, infraerrors.Conflict("COUPON_QUOTE_CHANGED", "请重新确认优惠券报价后下单")
+		}
+		owned, readErr := coupon.ReadOwned(ctx, s.entClient, req.CouponID, req.UserID, false)
+		if readErr != nil {
+			return nil, readErr
+		}
+		quote, quoteErr := couponRechargeQuote(owned, cfg, req.Amount, methodCurrency)
+		if quoteErr != nil {
+			return nil, quoteErr
+		}
+		req.couponQuote = quote
+		limitAmount, bonusAmount, orderAmount = quote.PayBase, quote.BonusAmount, quote.Credited
 	}
 	payAmountStr, payAmount, err := calculateCreateOrderPayAmountForOrderType(limitAmount, feeRate, methodCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
 	if err != nil {
@@ -109,6 +131,9 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 		}
 		return &payment.InstanceQuote{FeeRate: rate, FeeSource: source, PaymentSubtype: subtype, PayAmount: amount, PayAmountText: amountText}, nil
 	})
+	if req.CouponID > 0 {
+		quoteCtx = payment.WithInstanceSelection(quoteCtx, req.CouponInstanceID, false)
+	}
 	sel, err := s.selectCreateOrderInstance(quoteCtx, req, cfg, payAmount)
 	if err != nil {
 		return nil, err
@@ -130,6 +155,18 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 			return nil, err
 		}
 	}
+	if req.CouponID > 0 {
+		if selectedCurrency != req.couponQuote.Currency {
+			return nil, coupon.ErrInvalid
+		}
+		instanceID := ""
+		if sel != nil {
+			instanceID = sel.InstanceID
+		}
+		if err := validateCouponFinalSelection(req, couponFinalSelection{InstanceID: instanceID, Currency: selectedCurrency, PayAmount: payAmount, Credited: orderAmount}); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
@@ -140,13 +177,28 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if oauthResp != nil {
 		return oauthResp, nil
 	}
+	if err := s.quoteUIDOrder(ctx, &req, sel, selectedCurrency, payAmountStr); err != nil {
+		return nil, err
+	}
+	if err := s.quoteChainOrder(ctx, &req, sel, selectedCurrency); err != nil {
+		return nil, err
+	}
 	order, err := s.createOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeRate, payAmount, bonusAmount, sel)
 	if err != nil {
 		return nil, err
 	}
+	if isUIDPayment(req.PaymentType) && strings.TrimSpace(psStringValue(order.PayURL)) != "" {
+		return resumedUIDOrder(order), nil
+	}
 	resp, err := s.invokeProvider(ctx, order, req, cfg, limitAmount, payAmountStr, payAmount, plan, sel)
 	if err != nil {
-		_, _ = s.entClient.PaymentOrder.UpdateOneID(order.ID).
+		if req.CouponID > 0 {
+			if releaseErr := s.releaseFailedOrderCoupon(ctx, order.ID); releaseErr != nil {
+				return nil, releaseErr
+			}
+			return nil, err
+		}
+		_, _ = s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(order.ID), paymentorder.StatusEQ(OrderStatusPending), paymentorder.PaidAtIsNil()).
 			SetStatus(OrderStatusFailed).
 			Save(ctx)
 		return nil, err
@@ -200,6 +252,9 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if existing, err := s.admitUIDOrder(ctx, tx, req, sel); existing != nil || err != nil {
+		return existing, err
+	}
 	if err := s.checkPendingLimit(ctx, tx, req.UserID, cfg.MaxPendingOrders); err != nil {
 		return nil, err
 	}
@@ -210,6 +265,10 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	if tm <= 0 {
 		tm = defaultOrderTimeoutMin
 	}
+	tm, err = uidOrderTimeout(sel, tm)
+	if err != nil {
+		return nil, err
+	}
 	exp := time.Now().Add(time.Duration(tm) * time.Minute)
 	outTradeNo, err := s.allocateOutTradeNo(ctx, tx)
 	if err != nil {
@@ -217,6 +276,7 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	}
 	providerSnapshot := buildPaymentOrderProviderSnapshot(sel, req)
 	providerSnapshot = addLotteryQualificationSnapshot(providerSnapshot, sel, req, limitAmount)
+	providerSnapshot = addRechargeCouponSnapshot(providerSnapshot, req, cfg)
 	selectedInstanceID := ""
 	selectedProviderKey := ""
 	if sel != nil {
@@ -266,6 +326,13 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	order, err := b.Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create order: %w", err)
+	}
+	order, err = reserveUIDOrder(ctx, tx, order, sel)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.reserveOrderCoupon(ctx, tx, req, order, cfg); err != nil {
+		return nil, err
 	}
 	code := fmt.Sprintf("PAY-%d-%d", order.ID, time.Now().UnixNano()%100000)
 	order, err = tx.PaymentOrder.UpdateOneID(order.ID).SetRechargeCode(code).Save(ctx)
@@ -317,6 +384,11 @@ func buildPaymentOrderProviderSnapshot(sel *payment.InstanceSelection, req Creat
 	snapshot["schema_version"] = 2
 	if sel.ProviderKey == payment.TypeBEpusdt {
 		snapshot["currency"] = paymentProviderConfigCurrency(sel.ProviderKey, sel.Config)
+		mode := strings.TrimSpace(sel.Config["mode"])
+		if mode == "" {
+			mode = "external"
+		}
+		snapshot["collection_mode"] = mode
 	}
 	if req.PaymentSubtype != "" {
 		snapshot["payment_subtype"] = req.PaymentSubtype
@@ -369,6 +441,8 @@ func buildPaymentOrderProviderSnapshot(sel *payment.InstanceSelection, req Creat
 		snapshot["currency"] = paymentProviderConfigCurrency(providerKey, sel.Config)
 	}
 
+	addUIDOrderSnapshot(snapshot, sel, req)
+	addChainOrderSnapshot(snapshot, req)
 	if len(snapshot) == 1 {
 		return nil
 	}
@@ -511,6 +585,8 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 		ReturnURL:      providerReturnURL,
 	}, sel, outTradeNo, payAmountStr, subject)
 	providerReq.ExpiresAt = order.ExpiresAt
+	providerReq.LocalOrderID = order.ID
+	providerReq.ExchangeRate = psSnapshotStringValue(order.ProviderSnapshot["chain_rate"])
 	providerReq.AlipayMobilePrecreate = shouldUseAlipayMobilePrecreate(req, cfg, sel)
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
 	pr, err := prov.CreatePayment(ctx, providerReq)
@@ -832,6 +908,17 @@ func buildWeChatPaymentOAuthStartURL(req CreateOrderRequest, scope string) (stri
 	q.Set("payment_type", strings.TrimSpace(req.PaymentType))
 	if req.Amount > 0 {
 		q.Set("amount", strconv.FormatFloat(req.Amount, 'f', -1, 64))
+		if req.CouponID > 0 {
+			q.Set("coupon_id", strconv.FormatInt(req.CouponID, 10))
+			q.Set("coupon_instance_id", req.CouponInstanceID)
+			q.Set("expected_coupon_currency", req.ExpectedCouponCurrency)
+			if req.ExpectedCouponPayAmount != nil {
+				q.Set("expected_coupon_pay_amount", strconv.FormatFloat(*req.ExpectedCouponPayAmount, 'f', -1, 64))
+			}
+			if req.ExpectedCouponCredited != nil {
+				q.Set("expected_coupon_credited", strconv.FormatFloat(*req.ExpectedCouponCredited, 'f', -1, 64))
+			}
+		}
 	}
 	if orderType := strings.TrimSpace(req.OrderType); orderType != "" {
 		q.Set("order_type", orderType)

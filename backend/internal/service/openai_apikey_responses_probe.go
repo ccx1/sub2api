@@ -137,16 +137,32 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 		// Responses 端点，落标 force_responses；其余协议显式重置为 auto，避免
 		// 切换后残留强制模式。
 		if account.UsesNativeCNResponses() {
-			_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
+			if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
 				openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeForceResponses),
 				openai_compat.ExtraKeyResponsesSupported: true,
-			})
+			}); err != nil {
+				slog.Warn("openai_responses_probe_marker_persist_failed",
+					"account_id", account.ID,
+					"account_name", account.Name,
+					"platform", account.Platform,
+					"responses_mode", string(openai_compat.ResponsesSupportModeForceResponses),
+					"err", err,
+				)
+			}
 			return
 		}
-		_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
+		if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
 			openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeAuto),
 			openai_compat.ExtraKeyResponsesSupported: false,
-		})
+		}); err != nil {
+			slog.Warn("openai_responses_probe_marker_persist_failed",
+				"account_id", account.ID,
+				"account_name", account.Name,
+				"platform", account.Platform,
+				"responses_mode", string(openai_compat.ResponsesSupportModeAuto),
+				"err", err,
+			)
+		}
 		return
 	}
 	if account.Platform != PlatformOpenAI {

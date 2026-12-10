@@ -1339,7 +1339,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 
 	// OpenAI APIKey: credentials 修改后重新探测上游能力（base_url/api_key 可能变更）。
 	// 异步执行，探测失败不影响账号更新响应。
-	if len(req.Credentials) > 0 {
+	if len(req.Credentials) > 0 || (account.Platform == service.PlatformDeepseek && (req.ProxyID != nil || req.Extra != nil)) {
 		h.scheduleOpenAIResponsesProbe(account)
 	}
 
@@ -1354,20 +1354,25 @@ func (h *AccountHandler) Update(c *gin.Context) {
 // 网关会按"现状即证据"默认走 Responses。
 func (h *AccountHandler) scheduleOpenAIResponsesProbe(account *service.Account) {
 	if account == nil || account.Type != service.AccountTypeAPIKey ||
-		(account.Platform != service.PlatformOpenAI && !account.RoutesProtocolByInbound()) {
+		(account.Platform != service.PlatformOpenAI && account.Platform != service.PlatformDeepseek && !account.RoutesProtocolByInbound()) {
 		return
 	}
 	if h.accountTestService == nil {
 		return
 	}
 	accountID := account.ID
+	isDeepseek := account.Platform == service.PlatformDeepseek
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("openai_responses_probe_panic", "account_id", accountID, "recover", r)
 			}
 		}()
-		h.accountTestService.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), accountID)
+		if isDeepseek {
+			h.accountTestService.ProbeDeepseekToolsSupport(context.Background(), accountID)
+		} else {
+			h.accountTestService.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), accountID)
+		}
 	}()
 }
 

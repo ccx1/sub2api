@@ -32,6 +32,7 @@ func expectSharedReimportDeleted(mock sqlmock.Sqlmock) {
 }
 
 func expectSharedReimportWrites(mock sqlmock.Sqlmock, ownerID int64, failure string) error {
+	expectOAuthInitialPolicyDisabled(mock)
 	failureErr := errors.New("fixture " + failure + " failure")
 	account := mock.ExpectQuery(`INSERT INTO "accounts"`)
 	if failure == "account" {
@@ -164,6 +165,7 @@ func TestSharedPoolReimportUniqueRaceRollsBackNewAccount(t *testing.T) {
 	f.mock.ExpectBegin()
 	expectSharedImportGroup(f.mock, f.group)
 	expectSharedCredentialAbsent(f.mock)
+	expectOAuthInitialPolicyDisabled(f.mock)
 	f.mock.ExpectQuery(`INSERT INTO "accounts"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(41))
 	f.mock.ExpectExec("INSERT INTO shared_pool_accounts").WithArgs(int64(41), int64(19), "fixture-fingerprint", true, true).
 		WillReturnError(&pq.Error{Code: "23505", Constraint: "shared_pool_accounts_credential_fingerprint_key"})

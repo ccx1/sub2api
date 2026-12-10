@@ -36,6 +36,10 @@ export interface AccountOpsQuotaThreshold {
   notify_recovery?: boolean
 }
 export type AccountOpsObservationStatus = 'ok' | 'stale' | 'failed' | 'unsupported' | 'unknown'
+export interface AccountOpsBalanceRefreshResult {
+  account_id: number
+  balance_status: AccountOpsObservationStatus
+}
 export interface AccountOpsThresholdAccount {
   account_id: number
   account_name: string
@@ -47,6 +51,8 @@ export interface AccountOpsThresholdAccount {
   balance: number | null
   unit: string
   balance_status: AccountOpsObservationStatus
+  probe_enabled?: boolean
+  last_known_balance?: number | null
   received_at: string | null
   usage_windows: Array<{
     window: string
@@ -154,6 +160,12 @@ export async function saveAccountOpsSettings(config: AccountOpsConfigInput): Pro
 export async function getAccountOpsThresholdAccounts(): Promise<AccountOpsThresholdAccount[]> {
   const { data } = await apiClient.get<{ items: AccountOpsThresholdAccount[] }>('/admin/account-ops/threshold-accounts')
   return data.items ?? []
+}
+export async function refreshAccountOpsBalance(id: number): Promise<AccountOpsBalanceRefreshResult> {
+  const { data } = await apiClient.post<AccountOpsBalanceRefreshResult>(
+    `/admin/account-ops/accounts/${id}/balance/refresh`, undefined, { timeout: 45_000 }
+  )
+  return data
 }
 export async function getAccountOpsThresholdGroups(): Promise<AccountOpsGroup[]> {
   const { data } = await apiClient.get<{ groups: AccountOpsGroup[] }>('/admin/account-ops/groups')

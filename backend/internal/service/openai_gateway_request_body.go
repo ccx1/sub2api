@@ -144,6 +144,10 @@ func deleteOpenAIResponsesNoneReasoningEffortFromObject(account *Account, body m
 // 平台但 base_url 指向 api.deepseek.com 的映射账号同样走这条出站改写。
 // 非 CN / 非 DeepSeek 上游原样返回。
 func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte {
+	return normalizeCNResponsesRequestBody(account, body, false)
+}
+
+func normalizeCNResponsesRequestBody(account *Account, body []byte, preservePointer bool) []byte {
 	if account == nil {
 		return body
 	}
@@ -160,8 +164,10 @@ func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte
 			return body
 		}
 		normalized = patched
-		if stripped, err := sjson.DeleteBytes(normalized, "previous_response_id"); err == nil {
-			normalized = stripped
+		if !preservePointer {
+			if stripped, err := sjson.DeleteBytes(normalized, "previous_response_id"); err == nil {
+				normalized = stripped
+			}
 		}
 	}
 
@@ -2106,7 +2112,10 @@ func boundInvalidOpenAIServiceTierValue(raw string) string {
 //     unknown value → *ErrInvalidOpenAIServiceTier (handler maps to HTTP 400),
 //     matching OpenAI's enum validation semantics
 func ValidateOpenAIServiceTierField(body []byte) (string, error) {
-	tierResult := gjson.GetBytes(body, "service_tier")
+	return validateOpenAIServiceTierResult(gjson.GetBytes(body, "service_tier"))
+}
+
+func validateOpenAIServiceTierResult(tierResult gjson.Result) (string, error) {
 	if !tierResult.Exists() || tierResult.Type == gjson.Null {
 		return "", nil
 	}
@@ -2878,6 +2887,8 @@ func supportsOpenAIReasoningEffortMax(model string) bool {
 	normalized := strings.ToLower(lastOpenAIModelSegment(model))
 	normalized = strings.ReplaceAll(normalized, "_", "-")
 	switch {
+	case normalized == "minimax-m4":
+		return true
 	case strings.HasPrefix(normalized, "deepseek-v4"), strings.HasPrefix(normalized, "deepseek-flash"):
 		// deepseek-flash（= DeepSeek-V4.1-Flash）与 v4 系同为 low/high/max 档位。
 		return true

@@ -117,6 +117,7 @@ var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	"quota_weekly_reset_at": {},
 	// Provider observations, capability probes, and transient scheduling state.
 	"model_rate_limits":                      {},
+	"pool_error_guard_state":                 {},
 	"session_window_utilization":             {},
 	"passive_usage_7d_utilization":           {},
 	"passive_usage_7d_reset":                 {},
@@ -126,6 +127,7 @@ var duplicateAccountDiscardedExtraKeys = map[string]struct{}{
 	"grok_usage_snapshot":                    {},
 	"grok_billing_snapshot":                  {},
 	"openai_responses_supported":             {},
+	deepseekToolsSupportedExtraKey:           {},
 	"openai_compact_supported":               {},
 	"openai_compact_checked_at":              {},
 	"openai_compact_last_status":             {},
@@ -351,6 +353,9 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if err != nil {
 		return nil, err
 	}
+	if err := validateAccountPoolErrorGuard(duplicate); err != nil {
+		return nil, err
+	}
 	// A copied credential must be reviewed before it can share live traffic with its source.
 	duplicate.Schedulable = false
 	duplicate.Extra = maps.Clone(duplicate.Extra)
@@ -440,6 +445,10 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, input *Updat
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	delete(accountExtra, "pool_error_guard_state")
+	if err := NormalizeUpstreamCostGuardExtra(accountExtra); err != nil {
+		return nil, err
+	}
 	delete(accountExtra, OpenAITwoFAAdmissionExtraKey)
 	if err := ValidateOpenAIUploadTimeoutExtra(input.Platform, accountExtra); err != nil {
 		return nil, err
@@ -449,7 +458,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		return nil, err
 	}
 	DropRetiredAccountExtra(accountExtra)
-	if (input.Platform == PlatformTypeSafe || input.Platform == PlatformMistral || input.Platform == PlatformQwen) && input.Type != AccountTypeAPIKey {
+	if (input.Platform == PlatformOllamaCloud || input.Platform == PlatformTypeSafe || input.Platform == PlatformMistral || input.Platform == PlatformQwen || input.Platform == PlatformMiMo || input.Platform == PlatformDoubao || input.Platform == PlatformHunyuan) && input.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("%s accounts only support apikey credentials", input.Platform)
 	}
 	if input.Platform == PlatformQwen {
@@ -633,6 +642,12 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err != nil {
 		return nil, err
 	}
+	if account.Extra != nil {
+		delete(account.Extra, deepseekToolsSupportedExtraKey)
+	}
+	if err := validateOllamaCloudAccountModelPricingGate(s.ollamaCloudAccountPricing(), account); err != nil {
+		return nil, err
+	}
 	if err := validateAccountGatewayPatch(account, input.Extra, input.Credentials); err != nil {
 		return nil, err
 	}
@@ -661,6 +676,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		return nil, err
 	}
 	if err := validateAccountAdoptedOptions(account); err != nil {
+		return nil, err
+	}
+	if err := validateAccountPoolErrorGuard(account); err != nil {
 		return nil, err
 	}
 	if err := s.validateAdoptedAccountSettlement(account); err != nil {
@@ -732,6 +750,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if err := NormalizeUpstreamCostGuardExtra(input.Extra); err != nil {
+		return nil, err
+	}
 	if err := ValidateOpenAIImageSizeTiersExtra(input.Extra); err != nil {
 		return nil, err
 	}
@@ -751,6 +772,18 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		return nil, err
 	}
 	previousExecution := *account
+	previousDeepseekIdentity := cloneOpenAICodexTicketAccount(account)
+	previousOllamaPlatform := account.Platform
+	previousOllamaModels := ollamaCloudOutboundModelNames(account)
+	previousOllamaSchedulable := ollamaCloudSchedulableBySave(account)
+	if _, supplied := input.Extra[UpstreamCostGuardExtraKey]; supplied {
+		next, configErr := costGuardConfigFromExtra(input.Extra)
+		current, currentErr := costGuardConfigFromExtra(account.Extra)
+		if configErr != nil || currentErr != nil || next != current {
+			return nil, infraerrors.BadRequest("COST_GUARD_REVISION_REQUIRED", "Use the cost guard editor with its current revision to change this policy")
+		}
+		delete(input.Extra, UpstreamCostGuardExtraKey)
+	}
 	if err := validateAccountGatewayUpdate(account, input); err != nil {
 		return nil, err
 	}
@@ -769,7 +802,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Extra != nil {
 		input.Extra = preserveVM2APIManagedExtra(input.Extra, account.Extra)
 	}
-	if (account.Platform == PlatformTypeSafe || account.Platform == PlatformMistral || account.Platform == PlatformQwen) && input.Type != "" && input.Type != AccountTypeAPIKey {
+	if (account.Platform == PlatformOllamaCloud || account.Platform == PlatformTypeSafe || account.Platform == PlatformMistral || account.Platform == PlatformQwen || account.Platform == PlatformMiMo || account.Platform == PlatformDoubao || account.Platform == PlatformHunyuan) && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("%s accounts only support apikey credentials", account.Platform)
 	}
 	var normalizedExtra map[string]any
@@ -930,6 +963,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			UpstreamBillingRateSyncEnabledExtraKey,
 			UpstreamBillingGroupSyncEnabledExtraKey,
 			UpstreamBillingProbeExtraKey,
+			UpstreamCostGuardStateExtraKey,
+			UpstreamCostGuardExtraKey,
+			OAuthInitialProxyRequiredExtraKey,
 			OllamaCloudUsageSessionExtraKey,
 			OllamaCloudUsageAutoRefreshExtraKey,
 			OllamaCloudUsageSnapshotExtraKey,
@@ -979,6 +1015,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	BoundAccountProtectionConcurrency(account)
 	if err := validateAccountAdoptedOptions(account); err != nil {
+		return nil, err
+	}
+	if err := validateAccountPoolErrorGuard(account); err != nil {
 		return nil, err
 	}
 	if err := s.validateAdoptedAccountSettlement(account); err != nil {
@@ -1071,6 +1110,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			delete(account.Extra, OpenCodeGoUsageSnapshotExtraKey)
 		}
 	}
+	if account.Extra != nil && !isOpenAIAutoResetCreditAccount(account) {
+		stripOpenAIAutoResetCreditManagedExtra(account.Extra, true)
+	}
 	// 只在指针非 nil 时更新 Concurrency（支持设置为 0）
 	if input.Concurrency != nil {
 		account.Concurrency = normalizeAccountConcurrency(account.Platform, account.Type, *input.Concurrency)
@@ -1140,6 +1182,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 
 	account.Extra = codexTicketProxyExplicitExtra(account.Extra, input.Extra)
+	preserveDeepseekToolsObservation(previousDeepseekIdentity, account)
 	if err := validateVM2APIExecutionChange(ctx, s.settingService.VM2APIService(), &previousExecution, account); err != nil {
 		return nil, err
 	}
@@ -1151,6 +1194,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		return nil, err
 	}
 	billingSettingsAppliedAtomically := false
+	if ollamaCloudPricingGateRevalidationNeeded(previousOllamaPlatform, previousOllamaModels, previousOllamaSchedulable, account) {
+		if err := validateOllamaCloudAccountModelPricingGate(s.ollamaCloudAccountPricing(), account); err != nil {
+			return nil, err
+		}
+	}
 	updater := s.accountBillingRepo
 	if updater == nil {
 		// Unit tests and narrow internal callers may construct adminServiceImpl
@@ -1247,6 +1295,23 @@ func vm2apiAccountExpiryChanged(previous, current *Account) bool {
 // UpdateAccountExtra 仅对 Extra JSONB 做 key 级合并，避免覆盖其它运行态键
 // （如 model_rate_limits / passive_usage_* 等）。
 func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
+	updates = maps.Clone(updates)
+	delete(updates, "pool_error_guard_state")
+	if _, supplied := updates[OllamaCloudAllowedModelsExtraKey]; supplied {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.validateOllamaPricingPatch(account, &BulkUpdateAccountsInput{Extra: updates}); err != nil {
+			return err
+		}
+	}
+	if err := NormalizeUpstreamCostGuardExtra(updates); err != nil {
+		return err
+	}
+	if _, supplied := updates[UpstreamCostGuardExtraKey]; supplied {
+		return infraerrors.BadRequest("COST_GUARD_REVISION_REQUIRED", "Use the cost guard editor with its current revision to change this policy")
+	}
 	delete(updates, "vm2api_provider")
 	if hasAccountImportExtra(updates, []string{imageInputModelsExtraKey, chatReasoningContentExtraKey}) {
 		account, err := s.accountRepo.GetByID(ctx, id)
@@ -1406,6 +1471,12 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	if err := NormalizeUpstreamCostGuardExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if _, supplied := input.Extra[UpstreamCostGuardExtraKey]; supplied {
+		ctx = WithUpstreamCostGuardBulkWrite(ctx)
+	}
 	if input.GroupSyncEnabled != nil && *input.GroupSyncEnabled {
 		if input.ProbeEnabled != nil && !*input.ProbeEnabled {
 			return nil, ErrUpstreamBillingGroupSyncRequiresProbe
@@ -1549,7 +1620,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.GroupSyncEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) {
+	checkOllamaPricing := ollamaPricingPatchRelevant(input)
+	if checkOllamaPricing || len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.GroupSyncEnabled != nil || input.RateMultiplier != nil || hasCodexTicketProxyUpdates(input.Extra) || hasRandomProxyGroupUpdates(routingUpdates) {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1578,6 +1650,23 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 				if err := s.validateCodexTicketProxyAccountUpdate(ctx, account, normalized); err != nil {
 					return nil, err
 				}
+			}
+		}
+	}
+	if checkOllamaPricing {
+		for _, id := range input.AccountIDs {
+			if err := s.validateOllamaPricingPatch(targetsByID[id], input); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, configured := input.Credentials["pool_error_guard"]; configured {
+		if err := ValidatePoolErrorGuard(input.Credentials); err != nil {
+			return nil, err
+		}
+		for _, id := range input.AccountIDs {
+			if targetsByID[id] == nil {
+				return nil, ErrAccountNotFound
 			}
 		}
 	}
@@ -1639,6 +1728,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 		maps.Copy(copyAccount.Credentials, input.Credentials)
 		if err := validateAccountAdoptedOptions(&copyAccount); err != nil {
+			return nil, err
+		}
+		if err := validateAccountPoolErrorGuard(&copyAccount); err != nil {
 			return nil, err
 		}
 		if err := s.validateAdoptedAccountSettlement(&copyAccount); err != nil {
@@ -1739,6 +1831,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		Extra:                      input.Extra,
 		ProbeEnabled:               input.ProbeEnabled,
 		EnsureCodexFingerprintSeed: ShouldEnsureCodexFingerprintSeedForExtraUpdates(input.Extra),
+	}
+	if len(input.Credentials) > 0 || input.ProxyID != nil || hasDeepseekToolsRoutingUpdate(input.Extra) {
+		if repoUpdates.Extra == nil {
+			repoUpdates.Extra = make(map[string]any)
+		}
+		repoUpdates.Extra[deepseekToolsSupportedExtraKey] = nil
 	}
 	if input.ProbeEnabled != nil {
 		if repoUpdates.Extra == nil {
@@ -1960,6 +2058,13 @@ func (s *adminServiceImpl) RefreshAccountCredentials(ctx context.Context, id int
 }
 
 func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Account, error) {
+	before, loadErr := s.accountRepo.GetByID(ctx, id)
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	if err := s.validateOllamaPricingPatch(before, &BulkUpdateAccountsInput{Status: StatusActive}); err != nil {
+		return nil, err
+	}
 	if err := s.accountRepo.ClearError(ctx, id); err != nil {
 		return nil, err
 	}
@@ -1992,6 +2097,15 @@ func (s *adminServiceImpl) SetAccountError(ctx context.Context, id int64, errorM
 }
 
 func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error) {
+	if schedulable {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.validateOllamaPricingPatch(account, &BulkUpdateAccountsInput{Schedulable: &schedulable}); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.accountRepo.SetSchedulable(ctx, id, schedulable); err != nil {
 		return nil, err
 	}

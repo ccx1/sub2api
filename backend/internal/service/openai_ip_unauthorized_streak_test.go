@@ -171,7 +171,8 @@ func TestOpenAIIPUnauthorizedPermanentAuthErrorsUnchanged(t *testing.T) {
 			if tc.refresh {
 				account.Credentials = map[string]any{"refresh_token": "test-refresh"}
 			}
-			require.True(t, rateLimits.HandleUpstreamError(context.Background(), account, 401, nil, []byte(tc.body)))
+			repo.healthRow = credentialHealthFixtureSnapshot(account)
+			require.True(t, rateLimits.HandleUpstreamError(credentialHealthFixtureContext(context.Background(), account), account, 401, nil, []byte(tc.body)))
 			require.Equal(t, 1, repo.setErrorCalls)
 			require.Zero(t, repo.tempCalls)
 		})

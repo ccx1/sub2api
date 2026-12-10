@@ -83,7 +83,7 @@ func (r *openAICodexExtraListRepo) ListWithFilters(_ context.Context, params pag
 	return r.accounts, &pagination.PaginationResult{Total: int64(len(r.accounts)), Page: params.Page, PageSize: params.PageSize}, nil
 }
 
-func TestOpenAIGatewayService_Forward_WSv2ErrorEventUsageLimitPersistsRateLimit(t *testing.T) {
+func TestOpenAIGatewayService_Forward_WSv2ErrorEventUsageLimitSkipsAPIKeyRateLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	resetAt := time.Now().Add(2 * time.Hour).Unix()
@@ -159,20 +159,16 @@ func TestOpenAIGatewayService_Forward_WSv2ErrorEventUsageLimitPersistsRateLimit(
 	}
 
 	body := []byte(`{"model":"gpt-5.1","stream":false,"input":[{"type":"input_text","text":"hello"}]}`)
-	started := time.Now()
 	result, err := svc.Forward(context.Background(), c, &account, body)
 	require.Error(t, err)
 	require.Nil(t, result)
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	require.Nil(t, upstream.lastReq, "WS 限流 error event 不应回退到同账号 HTTP")
-	require.Len(t, repo.rateLimitCalls, 1)
-	cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
-	require.False(t, repo.rateLimitCalls[0].Before(started.Add(cooldown)))
-	require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
+	require.Empty(t, repo.rateLimitCalls)
 	require.Empty(t, repo.updateExtra, "API Key 不采信转发的 ChatGPT 额度窗口")
 }
 
-func TestOpenAIGatewayService_Forward_WSv2Handshake429PersistsRateLimit(t *testing.T) {
+func TestOpenAIGatewayService_Forward_WSv2Handshake429SkipsAPIKeyRateLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,16 +229,12 @@ func TestOpenAIGatewayService_Forward_WSv2Handshake429PersistsRateLimit(t *testi
 	}
 
 	body := []byte(`{"model":"gpt-5.1","stream":false,"input":[{"type":"input_text","text":"hello"}]}`)
-	started := time.Now()
 	result, err := svc.Forward(context.Background(), c, &account, body)
 	require.Error(t, err)
 	require.Nil(t, result)
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	require.Nil(t, upstream.lastReq, "WS 握手 429 不应回退到同账号 HTTP")
-	require.Len(t, repo.rateLimitCalls, 1)
-	cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
-	require.False(t, repo.rateLimitCalls[0].Before(started.Add(cooldown)))
-	require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
+	require.Empty(t, repo.rateLimitCalls)
 	require.Empty(t, repo.updateExtra, "API Key 握手的转发 x-codex 头不应冒充自身额度快照")
 }
 
@@ -292,7 +284,7 @@ func TestOpenAIGatewayService_Forward_WSv2Handshake502RecordsModelTransient(t *t
 	require.True(t, svc.isOpenAIAccountModelRuntimeBlocked(&account, "gpt-5.5"))
 }
 
-func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ErrorEventUsageLimitPersistsRateLimit(t *testing.T) {
+func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ErrorEventUsageLimitSkipsAPIKeyRateLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	cfg := newOpenAIWSV2TestConfig()
@@ -383,7 +375,6 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ErrorEventUsageL
 	require.NoError(t, err)
 	defer func() { _ = clientConn.CloseNow() }()
 
-	started := time.Now()
 	writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
 	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1","stream":false}`))
 	cancelWrite()
@@ -395,10 +386,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ErrorEventUsageL
 		var failoverErr *UpstreamFailoverError
 		require.ErrorAs(t, serverErr, &failoverErr)
 		require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
-		require.Len(t, repo.rateLimitCalls, 1)
-		cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
-		require.False(t, repo.rateLimitCalls[0].Before(started.Add(cooldown)))
-		require.False(t, repo.rateLimitCalls[0].After(time.Now().Add(cooldown)))
+		require.Empty(t, repo.rateLimitCalls)
 		require.Empty(t, repo.updateExtra, "API Key 不采信流内转发的 ChatGPT 额度窗口")
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
@@ -589,4 +577,16 @@ func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameAccountDeadline(t *testing
 	require.False(t, apiKeyErr.RetryableOnSameAccount)
 	require.True(t, apiKeyErr.SameAccountRetryDeadline.IsZero())
 	require.Zero(t, apiKeyErr.SameAccountRetryDelay)
+}
+
+func TestOpenAIWSUsageLimitStillCoolsOAuthAccount(t *testing.T) {
+	repo := &openAIWSRateLimitSignalRepo{}
+	svc := &OpenAIGatewayService{rateLimitService: NewRateLimitService(repo, nil, nil, nil, nil)}
+	account := &Account{ID: 906, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	resetAt := time.Now().Add(90 * time.Minute).Truncate(time.Second)
+	body := []byte(`{"type":"error","error":{"code":"rate_limit_exceeded","type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":` + strconv.FormatInt(resetAt.Unix(), 10) + `}}`)
+	svc.persistOpenAIWSRateLimitSignal(context.Background(), account, nil, body,
+		"rate_limit_exceeded", "usage_limit_reached", "The usage limit has been reached", "gpt-5.1")
+	require.Len(t, repo.rateLimitCalls, 1, "OAuth quota exhaustion must still persist its account cooldown")
+	require.WithinDuration(t, resetAt, repo.rateLimitCalls[0], time.Second)
 }

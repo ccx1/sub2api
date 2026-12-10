@@ -92,8 +92,8 @@ func isClientCanceledTransportError(ctx context.Context, err error) bool {
 // (Do/DoWithTLS returned a non-HTTP error: proxy/DNS/TCP/TLS). It:
 //  1. records the failure in Ops error logs (status 0, kind=request_error),
 //     except when the client disconnected (see isClientCanceledTransportError);
-//  2. temporarily unschedules the account (DB + in-memory) for reachability
-//     failures and rejected proxy credentials, with a cooldown for each class;
+//  2. temporarily unschedules the account for rejected proxy credentials and,
+//     outside pool mode, reachability failures unless attributed to a proxy;
 //  3. returns an error that is *UpstreamFailoverError (so the handler fails over
 //     to a healthy account) for all non-canceled errors, or a plain error for
 //     context.Canceled (client gone — no failover, no eviction).
@@ -161,7 +161,9 @@ func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Co
 
 	var reported *randomProxyReportedTransportError
 	if class := classifyUpstreamTransportError(err); class != upstreamTransportTransient && !errors.As(err, &reported) && !ReportRandomProxyTransportFailure(ctx, account, s.accountRepo, err) {
-		s.tempUnscheduleOpenAITransportError(ctx, account, safeErr, upstreamTransportCooldown(class))
+		if class != upstreamTransportReachability || !account.IsPoolMode() {
+			s.tempUnscheduleOpenAITransportError(ctx, account, safeErr, upstreamTransportCooldown(class))
+		}
 	}
 
 	return &UpstreamFailoverError{

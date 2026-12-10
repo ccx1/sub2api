@@ -15,6 +15,7 @@ import (
 
 type rateLimitAccountRepoStub struct {
 	mockAccountRepoForGemini
+	healthRow              *Account
 	setErrorCalls          int
 	tempCalls              int
 	rateLimitedCalls       int
@@ -29,6 +30,15 @@ type rateLimitAccountRepoStub struct {
 	lastRateLimitedID      int64
 	lastRateLimitedAt      time.Time
 	tempErr                error
+}
+
+func (r *rateLimitAccountRepoStub) SetOpenAICredentialHealthIfUnchanged(ctx context.Context, expected *Account, mutation OpenAICredentialHealthMutation) (bool, error) {
+	return applyCredentialHealthFixture(ctx, r.healthRow, expected, mutation, func() error {
+		if mutation.Permanent {
+			return r.SetError(ctx, expected.ID, mutation.Message)
+		}
+		return r.SetTempUnschedulable(ctx, expected.ID, time.Now().Add(mutation.Cooldown), mutation.Message)
+	})
 }
 
 func (r *rateLimitAccountRepoStub) SetError(ctx context.Context, id int64, errorMsg string) error {

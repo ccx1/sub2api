@@ -81,6 +81,12 @@ type SystemSettings struct {
 	LinuxDoConnectRedirectURL            string
 
 	// DingTalk Connect OAuth 登录
+	QQConnectEnabled                       bool
+	QQConnectAppID                         string
+	QQConnectAppKeyConfigured              bool
+	QQConnectRedirectURL                   string
+	QQConnectAppKey                        string
+	QQConnectFrontendRedirectURL           string
 	DingTalkConnectEnabled                 bool
 	DingTalkConnectClientID                string
 	DingTalkConnectClientSecret            string
@@ -192,6 +198,8 @@ type SystemSettings struct {
 	AdminRechargeRebateEnabled            bool
 	DefaultUserRPMLimit                   int
 	DefaultSubscriptions                  []DefaultSubscriptionSetting
+	AgentResellerEnabled bool
+	APIKeyMultiGroupEnabled bool
 
 	// Model fallback configuration
 	EnableModelFallback      bool   `json:"enable_model_fallback"`
@@ -420,6 +428,7 @@ type PublicSettings struct {
 	CustomEndpoints             string // JSON array of custom endpoints
 
 	LinuxDoOAuthEnabled      bool
+	QQOAuthEnabled           bool
 	DingTalkOAuthEnabled     bool
 	WeChatOAuthEnabled       bool
 	WeChatOAuthOpenEnabled   bool
@@ -471,7 +480,9 @@ type PublicSettings struct {
 	PluginManagementEnabled bool `json:"plugin_management_enabled"`
 
 	// Affiliate (邀请返利) feature toggle
-	AffiliateEnabled bool `json:"affiliate_enabled"`
+	AffiliateEnabled     bool `json:"affiliate_enabled"`
+	AgentResellerEnabled bool `json:"agent_reseller_enabled"`
+	APIKeyMultiGroupEnabled bool `json:"api_key_multi_group_enabled"`
 
 	// 风控中心功能开关
 	RiskControlEnabled bool `json:"risk_control_enabled"`

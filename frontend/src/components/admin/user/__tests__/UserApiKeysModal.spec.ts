@@ -38,6 +38,13 @@ async function switchUser(wrapper: Awaited<ReturnType<typeof open>>) {
 }
 
 describe('user API key loading', () => {
+  it('displays saved additional bindings while describing a primary-only edit', async () => {
+    const result = keys(1, 'multi-key')
+    getKeys.mockResolvedValue({ items: [{ ...result.items[0], group_id: 7, group_ids: [7, 8, 9] }] })
+    const wrapper = await open(); await flushPromises()
+    expect(wrapper.get('[data-testid="admin-key-additional-count"]').text()).toContain('keys.savedAdditionalGroupCount')
+    expect(wrapper.get('button[title="keys.primaryGroupEditHint"]').exists()).toBe(true)
+  })
   it('does not display the previous user keys when the next load fails', async () => {
     getKeys.mockResolvedValueOnce(keys(1, 'first-user-key')).mockRejectedValueOnce(new Error('unavailable'))
     const wrapper = await open(); await flushPromises()

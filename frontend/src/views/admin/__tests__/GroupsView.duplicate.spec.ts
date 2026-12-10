@@ -469,7 +469,7 @@ describe('GroupsView duplicate action', () => {
       await flushPromises()
       expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
         codex_models_manifest_config: {
-          enabled: true, account_ids: [5], fallback_to_scheduler: true
+          enabled: true, account_ids: [5], fallback_to_scheduler: true, keep_hidden_auto_modes: false
         }
       }))
 
@@ -482,6 +482,21 @@ describe('GroupsView duplicate action', () => {
       wrapper.unmount()
       vi.useRealTimers()
     }
+  })
+
+  it('saves hidden automatic modes independently of fixed manifest account selection', async () => {
+    updateGroup.mockResolvedValue(sourceGroup)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="codex-manifest-toggle"]').attributes('aria-checked')).toBe('false')
+    await wrapper.get('[data-testid="codex-manifest-keep-hidden-auto-modes-toggle"]').trigger('click')
+    await wrapper.get('#edit-group-form').trigger('submit'); await flushPromises()
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({ codex_models_manifest_config: {
+      enabled: false, account_ids: [], fallback_to_scheduler: false, keep_hidden_auto_modes: true
+    } }))
+    wrapper.unmount()
   })
 
 })

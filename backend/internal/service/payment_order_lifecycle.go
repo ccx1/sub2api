@@ -26,8 +26,17 @@ const (
 	rateLimitModeFixed         = "fixed"
 	checkPaidResultAlreadyPaid = "already_paid"
 	checkPaidResultCancelled   = "cancelled"
+	// checkPaidResultQueryFailed means the upstream status is unknown: the
+	// order may already be paid, so expiry must not close it yet.
+	checkPaidResultQueryFailed = "query_failed"
 
 	pendingPaymentReconcileLimit = 20
+
+	// paymentExpiryQueryRetryWindow bounds how long the expiry job keeps a
+	// timed-out order pending while the upstream status query keeps failing.
+	// After it the order expires anyway; a late success webhook still
+	// recovers it.
+	paymentExpiryQueryRetryWindow = time.Hour
 )
 
 type checkPaidOptions struct {
@@ -123,11 +132,35 @@ func (s *PaymentService) AdminCancelOrder(ctx context.Context, orderID int64) (s
 
 func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, fs, op, ad string) (string, error) {
 	if o.PaymentTradeNo != "" || o.PaymentType != "" {
-		if s.checkPaid(ctx, o) == checkPaidResultAlreadyPaid {
-			return checkPaidResultAlreadyPaid, nil
+		if isEmbeddedCollectionOrder(o) {
+			if s.reconcilePaid(ctx, o) == checkPaidResultAlreadyPaid {
+				return checkPaidResultAlreadyPaid, nil
+			}
+			if fs == OrderStatusCancelled {
+				prov, err := s.getOrderProvider(ctx, o)
+				if err != nil {
+					return "", err
+				}
+				cancel, ok := prov.(payment.CancelableProvider)
+				if !ok {
+					return "", fmt.Errorf("built-in payment cannot be cancelled")
+				}
+				if err := cancel.CancelPayment(ctx, o.PaymentTradeNo); err != nil {
+					return "", err
+				}
+			}
+		} else {
+			switch s.checkPaid(ctx, o) {
+			case checkPaidResultAlreadyPaid:
+				return checkPaidResultAlreadyPaid, nil
+			case checkPaidResultQueryFailed:
+				if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow {
+					return checkPaidResultQueryFailed, nil
+				}
+			}
 		}
 	}
-	c, err := s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(o.ID), paymentorder.StatusEQ(OrderStatusPending)).SetStatus(fs).Save(ctx)
+	c, err := s.cancelPendingCouponAware(ctx, o, fs)
 	if err != nil {
 		return "", fmt.Errorf("update order status: %w", err)
 	}
@@ -137,8 +170,17 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 			auditAction = "ORDER_EXPIRED"
 		}
 		s.writeAuditLog(ctx, o.ID, auditAction, op, map[string]any{"detail": ad})
+		return checkPaidResultCancelled, nil
 	}
-	return checkPaidResultCancelled, nil
+	if current, getErr := s.entClient.PaymentOrder.Get(ctx, o.ID); getErr == nil && current != nil {
+		if current.Status == OrderStatusPaid || current.Status == OrderStatusRecharging || current.Status == OrderStatusCompleted {
+			return checkPaidResultAlreadyPaid, nil
+		}
+		if current.Status == fs {
+			return checkPaidResultCancelled, nil
+		}
+	}
+	return "", infraerrors.Conflict("INVALID_STATUS", "order status changed during cancellation")
 }
 
 func (s *PaymentService) checkPaid(ctx context.Context, o *dbent.PaymentOrder) string {
@@ -159,13 +201,37 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		return ""
 	}
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
-	resp, err := prov.QueryOrder(ctx, queryRef)
+	var resp *payment.QueryOrderResponse
+	if contextual, ok := prov.(payment.OrderQueryProvider); ok {
+		d := PaymentOrderBinanceDetails(o)
+		amount, reference := "", ""
+		if d != nil {
+			amount, reference = d.ExactAmount, d.Reference
+		}
+		if d := PaymentOrderOKXDetails(o); d != nil {
+			amount, reference = d.ExactAmount, d.Reference
+		}
+		resp, err = contextual.QueryPaymentOrder(ctx, payment.OrderQueryRequest{OrderID: o.OutTradeNo, Amount: amount, Reference: reference, CreatedAt: o.CreatedAt, ExpiresAt: o.ExpiresAt})
+	} else {
+		resp, err = prov.QueryOrder(ctx, queryRef)
+	}
 	finishProviderCall()
-	if err != nil {
+	if err != nil || resp == nil {
 		slog.Warn("query upstream failed", "orderID", o.ID, "error", err)
-		return ""
+		return checkPaidResultQueryFailed
 	}
 	if resp.Status == payment.ProviderStatusPaid {
+		if isUIDPayment(prov.ProviderKey()) {
+			var matchErr error
+			if prov.ProviderKey() == payment.TypeBinancePay {
+				matchErr = normalizeBinanceSettlement(o, resp)
+			} else {
+				matchErr = normalizeOKXSettlement(o, resp)
+			}
+			if matchErr != nil {
+				return checkPaidResultQueryFailed
+			}
+		}
 		if !isValidProviderAmount(resp.Amount) {
 			s.writeAuditLog(ctx, o.ID, "PAYMENT_INVALID_AMOUNT", prov.ProviderKey(), map[string]any{
 				"expected": o.PayAmount,
@@ -182,18 +248,16 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		}
 		notificationTradeNo := o.PaymentTradeNo
 		if upstreamTradeNo := strings.TrimSpace(resp.TradeNo); paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, notificationTradeNo) {
-			if _, updateErr := s.entClient.PaymentOrder.Update().
-				Where(paymentorder.IDEQ(o.ID)).
-				SetPaymentTradeNo(upstreamTradeNo).
-				Save(ctx); updateErr != nil {
-				slog.Error("persist upstream trade no during checkPaid failed", "orderID", o.ID, "tradeNo", upstreamTradeNo, "error", updateErr)
-			} else {
-				o.PaymentTradeNo = upstreamTradeNo
-			}
+			// Persist upstream tradeNo atomically inside toPaid/confirmCouponOrder only
+			// after amount, metadata, and recovery-window checks pass. Updating the row
+			// beforehand would refresh updated_at and bypass the expiry grace window.
 			notificationTradeNo = upstreamTradeNo
 		}
 		if err := s.HandlePaymentNotification(ctx, &payment.PaymentNotification{TradeNo: notificationTradeNo, OrderID: o.OutTradeNo, Amount: resp.Amount, Status: payment.ProviderStatusSuccess, Metadata: resp.Metadata}, prov.ProviderKey()); err != nil {
 			slog.Error("fulfillment failed during checkPaid", "orderID", o.ID, "error", err)
+			if isUIDPayment(prov.ProviderKey()) {
+				return checkPaidResultQueryFailed
+			}
 			// Still return already_paid — order was paid, fulfillment can be retried
 		}
 		return checkPaidResultAlreadyPaid
@@ -290,7 +354,7 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
 	}
 	// Only verify orders that are still pending or recently expired
-	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired {
+	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired || (isUIDPayment(psStringValue(o.ProviderKey)) && o.Status == OrderStatusCancelled) {
 		result := s.reconcilePaid(ctx, o)
 		if result == checkPaidResultAlreadyPaid {
 			// Reload order to get updated status
@@ -391,6 +455,10 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 			slog.Info("order was paid during expiry", "orderID", o.ID)
 			continue
 		}
+		if outcome == checkPaidResultQueryFailed {
+			slog.Warn("upstream query failed, keeping order pending for the next expiry run", "orderID", o.ID)
+			continue
+		}
 		if outcome != "" {
 			n++
 		}
@@ -406,6 +474,17 @@ func (s *PaymentService) getOrderProvider(ctx context.Context, o *dbent.PaymentO
 		return nil, fmt.Errorf("load order provider instance: %w", err)
 	}
 	if inst != nil {
+		if psStringValue(o.ProviderKey) == payment.TypeBEpusdt {
+			mode := psSnapshotStringValue(o.ProviderSnapshot["collection_mode"])
+			if mode != "" {
+				cfg, err := s.loadBalancer.GetInstanceConfig(ctx, inst.ID)
+				if err != nil {
+					return nil, err
+				}
+				cfg["mode"] = mode
+				return createPaymentProviderFromInstance(payment.TypeBEpusdt, strconv.FormatInt(inst.ID, 10), cfg)
+			}
+		}
 		return s.createProviderFromInstance(ctx, inst)
 	}
 	if !paymentOrderAllowsRegistryFallback(o) {
@@ -420,6 +499,10 @@ func (s *PaymentService) getOrderProvider(ctx context.Context, o *dbent.PaymentO
 	}
 	s.EnsureProviders(ctx)
 	return s.registry.GetProvider(o.PaymentType)
+}
+
+func isEmbeddedCollectionOrder(o *dbent.PaymentOrder) bool {
+	return o != nil && psStringValue(o.ProviderKey) == payment.TypeBEpusdt && psSnapshotStringValue(o.ProviderSnapshot["collection_mode"]) == "embedded"
 }
 
 func paymentOrderAllowsRegistryFallback(order *dbent.PaymentOrder) bool {

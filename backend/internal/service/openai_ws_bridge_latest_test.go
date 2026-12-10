@@ -35,7 +35,7 @@ func TestOpenAIWSHTTPBridgeUsesLatestRPMAndCredential(t *testing.T) {
 	c.Set("api_key", &APIKey{ID: 7, GroupID: &group, AllowLongContext: true})
 	body := []byte(`{"type":"response.create","model":"gpt-6-astra","input":"synthetic-current-task"}`)
 	forward := func() error {
-		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, selected, "synthetic-old", body, len(body), "gpt-6-astra", "", "", "", "", 2, func([]byte) error { return nil })
+		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, selected, "synthetic-old", body, len(body), "gpt-6-astra", "", "", "", "", 2, nil, func([]byte) error { return nil })
 		return err
 	}
 	require.NoError(t, forward())

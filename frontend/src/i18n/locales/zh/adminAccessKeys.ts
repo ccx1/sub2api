@@ -247,6 +247,10 @@ export default {
       "label": "创建、修改和删除支付套餐",
       "category": "财务"
     },
+    "payment_drates_dwrite": {
+      "label": "修改或同步 UID 及链上收款汇率",
+      "category": "财务"
+    },
     "subscriptions_dread": {
       "label": "读取全站订阅记录",
       "category": "订阅"

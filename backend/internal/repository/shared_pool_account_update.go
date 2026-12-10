@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
@@ -22,6 +24,15 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 	defer tx.Rollback()
 	if err = lockSharedAccount(ctx, tx, ownerID, id); err != nil {
 		return err
+	}
+	if in.UpstreamCostGuard != nil {
+		var revision time.Time
+		if err = tx.QueryRowContext(ctx, "SELECT updated_at FROM accounts WHERE id=$1", id).Scan(&revision); err != nil {
+			return err
+		}
+		if in.UpstreamCostGuardRevision == nil || !revision.Equal(*in.UpstreamCostGuardRevision) {
+			return infraerrors.Conflict("COST_GUARD_STALE", "account changed; reload before saving the cost guard")
+		}
 	}
 	if in.Credentials != nil {
 		if err = ValidateExclusiveIdentityUpdate(ctx, tx, id, in.Credentials); err != nil {
@@ -64,7 +75,11 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 		credentials = string(raw)
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE accounts SET name=$2,concurrency=$3,
-		credentials=CASE WHEN $4::jsonb IS NULL THEN credentials ELSE $4::jsonb||jsonb_build_object('_token_version',
+		credentials=CASE WHEN $4::jsonb IS NULL THEN credentials ELSE
+			(CASE WHEN $4::jsonb ? 'account_scheduling_threshold' THEN $4::jsonb
+			ELSE CASE WHEN credentials ? 'account_scheduling_threshold'
+				THEN jsonb_build_object('account_scheduling_threshold',credentials->'account_scheduling_threshold')
+				ELSE '{}'::jsonb END || $4::jsonb END)||jsonb_build_object('_token_version',
 			GREATEST(COALESCE((credentials->>'_token_version')::bigint,0)+1,(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint)) END,
 		proxy_id=CASE WHEN $5 THEN $6::bigint ELSE proxy_id END,
 		extra=CASE WHEN NOT $5 THEN COALESCE(extra,'{}'::jsonb)
@@ -160,8 +175,38 @@ func (r *sharedPoolRepository) UpdateSharedAccount(ctx context.Context, ownerID,
 			return err
 		}
 	}
+	if in.UpstreamCostGuard != nil {
+		if err := service.ValidateUpstreamCostGuardConfig(*in.UpstreamCostGuard); err != nil {
+			return err
+		}
+		raw, e := json.Marshal(*in.UpstreamCostGuard)
+		if e != nil {
+			return e
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=(CASE WHEN $4 THEN COALESCE(extra,'{}'::jsonb) ELSE COALESCE(extra,'{}'::jsonb)-'upstream_cost_guard_state' END)||jsonb_build_object($2::text,$3::jsonb) WHERE id=$1`, id, service.UpstreamCostGuardExtraKey, string(raw), in.UpstreamCostGuard.Enabled); err != nil {
+			return err
+		}
+	}
 	if in.WebSearchEmulation != nil {
 		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::text) WHERE id=$1`, id, "web_search_emulation", *in.WebSearchEmulation); err != nil {
+			return err
+		}
+	}
+	if len(in.AccountSchedulingThreshold) > 0 {
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET credentials=COALESCE(credentials,'{}'::jsonb)||jsonb_build_object($2::text,$3::jsonb) WHERE id=$1`, id,
+			"account_scheduling_threshold", string(in.AccountSchedulingThreshold)); err != nil {
+			return err
+		}
+	}
+	if in.OpenAIChatSessionID != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::boolean) WHERE id=$1`, id,
+			service.OpenAIChatSessionIDExtraKey, *in.OpenAIChatSessionID); err != nil {
+			return err
+		}
+	}
+	if in.CodexRequestCompression != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object($2::text,$3::boolean) WHERE id=$1`, id,
+			"codex_request_compression", *in.CodexRequestCompression); err != nil {
 			return err
 		}
 	}

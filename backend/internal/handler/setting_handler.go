@@ -84,6 +84,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		TablePageSizeOptions:                settings.TablePageSizeOptions,
 		CustomMenuItems:                     dto.ParseUserVisibleMenuItems(settings.CustomMenuItems),
 		CustomEndpoints:                     dto.ParseCustomEndpoints(settings.CustomEndpoints),
+		QQOAuthEnabled:                      settings.QQOAuthEnabled,
+		QQConnectEnabled:                    settings.QQOAuthEnabled,
 		DingTalkOAuthEnabled:                settings.DingTalkOAuthEnabled,
 		LinuxDoOAuthEnabled:                 settings.LinuxDoOAuthEnabled,
 		WeChatOAuthEnabled:                  settings.WeChatOAuthEnabled,
@@ -125,6 +127,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		PluginManagementEnabled: settings.PluginManagementEnabled,
 
 		AffiliateEnabled: settings.AffiliateEnabled,
+		AgentResellerEnabled: settings.AgentResellerEnabled,
+		APIKeyMultiGroupEnabled: settings.APIKeyMultiGroupEnabled,
 
 		RiskControlEnabled: settings.RiskControlEnabled,
 

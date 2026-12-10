@@ -19,7 +19,7 @@
         <div class="space-y-2">
           <label class="flex items-center gap-2 text-sm font-medium">
             <input v-model="enabled.group_id" type="checkbox" class="checkbox" data-test="enable-group" />
-            {{ t('keys.groupLabel') }}
+            {{ t('keys.primaryGroup') }}
           </label>
           <Select
             v-if="enabled.group_id"
@@ -31,6 +31,7 @@
             searchable
             data-test="group-input"
           />
+          <p v-if="enabled.group_id" class="input-hint" data-test="primary-group-only-hint">{{ t('keys.primaryGroupEditHint') }}</p>
         </div>
 
         <div class="space-y-2">

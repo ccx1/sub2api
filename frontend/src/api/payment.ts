@@ -23,7 +23,16 @@ export interface PublicOrderVerifyResult {
   expires_at: string
 }
 
+export interface CryptoCheckout {
+  order_id: number; out_trade_no: string; status: string; network: string; crypto: string
+  address: string; crypto_amount: string; fiat_amount: string; currency: string; expires_at: string
+  confirming: boolean; transaction_hash?: string; network_status: string
+}
+
 export const paymentAPI = {
+  getCryptoCheckout(outTradeNo: string) {
+    return apiClient.get<CryptoCheckout>(`/payment/crypto/${encodeURIComponent(outTradeNo)}`)
+  },
   /** Get payment configuration (enabled types, limits, etc.) */
   getConfig() {
     return apiClient.get<PaymentConfig>('/payment/config')
@@ -57,6 +66,10 @@ export const paymentAPI = {
   /** Get a specific order by ID */
   getOrder(id: number) {
     return apiClient.get<PaymentOrder>(`/payment/orders/${id}`)
+  },
+
+  claimBinanceOrder(id: number, orderId: string) {
+    return apiClient.post<PaymentOrder>(`/payment/orders/${id}/binance-claim`, { order_id: orderId })
   },
 
   /** Cancel a pending order */

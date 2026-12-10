@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -349,17 +350,36 @@ func (a *Alipay) Refund(ctx context.Context, req payment.RefundRequest) (*paymen
 	}
 
 	outRequestNo := fmt.Sprintf("%s%s%s", req.OrderID, alipayRefundRequestSep, alipayRefundRequestNoSuffix(req.Amount))
-	result, err := alipayTradeRefund(ctx, client, alipay.TradeRefund{
+	refundCtx, classify := payment.ObserveRefundRequest(ctx)
+	result, err := alipayTradeRefund(refundCtx, client, alipay.TradeRefund{
 		OutTradeNo:   req.OrderID,
 		RefundAmount: req.Amount,
 		RefundReason: req.Reason,
 		OutRequestNo: outRequestNo,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("alipay TradeRefund: %w", err)
+		var apiErr alipay.Error
+		if errors.As(err, &apiErr) && apiErr.Code != "" && apiErr.IsFailure() && apiErr.Code != alipay.CodeUnknowError && apiErr.SubCode != "ACQ.SYSTEM_ERROR" {
+			return nil, fmt.Errorf("alipay TradeRefund: %w", err)
+		}
+		err = classify(fmt.Errorf("alipay TradeRefund: %w", err))
+		if payment.IsRefundOutcomeUnknown(err) {
+			return &payment.RefundResponse{RefundID: outRequestNo, Status: payment.ProviderStatusPending}, err
+		}
+		return nil, err
 	}
 	if result == nil {
-		return nil, fmt.Errorf("alipay TradeRefund: empty response")
+		return &payment.RefundResponse{RefundID: outRequestNo, Status: payment.ProviderStatusPending}, payment.MarkRefundOutcomeUnknown(fmt.Errorf("alipay TradeRefund: empty response"))
+	}
+	if result.Code == "" {
+		return &payment.RefundResponse{RefundID: outRequestNo, Status: payment.ProviderStatusPending}, payment.MarkRefundOutcomeUnknown(fmt.Errorf("alipay TradeRefund: missing result code"))
+	}
+	if result.IsFailure() {
+		err := fmt.Errorf("alipay TradeRefund: %w", result.Error)
+		if result.Code == alipay.CodeUnknowError || result.SubCode == "ACQ.SYSTEM_ERROR" {
+			return &payment.RefundResponse{RefundID: outRequestNo, Status: payment.ProviderStatusPending}, payment.MarkRefundOutcomeUnknown(err)
+		}
+		return nil, err
 	}
 
 	refundStatus := payment.ProviderStatusPending

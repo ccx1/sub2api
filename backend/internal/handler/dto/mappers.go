@@ -89,6 +89,7 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		Key:                k.Key,
 		Name:               k.Name,
 		GroupID:            k.GroupID,
+		GroupIDs:           k.ConfiguredGroupIDs(),
 		Status:             k.Status,
 		IPWhitelist:        k.IPWhitelist,
 		IPBlacklist:        k.IPBlacklist,
@@ -256,7 +257,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
 	var ollamaCloudUsage *service.OllamaCloudUsageState
-	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible {
+	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible || a.IsOllamaCloud() {
 		ollamaCloudUsage = state
 	}
 	var openCodeGoUsage *service.OpenCodeGoUsageState
@@ -743,6 +744,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		requestedModel = l.Model
 	}
 	return UsageLog{
+		ImageFailureReason:        l.ImageFailureReason,
 		ID:                        l.ID,
 		UserID:                    l.UserID,
 		APIKeyID:                  l.APIKeyID,
@@ -767,7 +769,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		CacheCreationCost:         l.CacheCreationCost,
 		CacheReadCost:             l.CacheReadCost,
 		TotalCost:                 l.TotalCost,
-		CustomerCostDetails:       l.CustomerCostDetails,
+		CustomerCostDetails:       userCustomerCostDetails(l.CustomerCostDetails),
 		ActualCost:                l.ActualCost,
 		RateMultiplier:            l.RateMultiplier,
 		LongContextBillingApplied: l.LongContextBillingApplied,
@@ -800,6 +802,15 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		Group:                     GroupFromServiceShallow(l.Group),
 		Subscription:              UserSubscriptionFromService(l.Subscription),
 	}
+}
+
+func userCustomerCostDetails(details *service.CustomerCostDetails) *service.CustomerCostDetails {
+	if details == nil || details.ClaudeRecovery == nil {
+		return details
+	}
+	copy := *details
+	copy.ClaudeRecovery = nil
+	return &copy
 }
 
 // UsageLogFromService converts a service UsageLog to DTO for regular users.
@@ -841,6 +852,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		return nil
 	}
 	usageLog := usageLogFromServiceUser(l)
+	usageLog.CustomerCostDetails = l.CustomerCostDetails
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
 	return &AdminUsageLog{
 		UsageLog:                usageLog,

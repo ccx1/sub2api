@@ -1,6 +1,7 @@
 export interface AccountModelCapabilitiesPatch {
   image_input_models?: string[]
   openai_chat_reasoning_content?: boolean
+  openai_chat_session_id?: boolean
 }
 
 export const supportsImageInputModels = (platform: string): boolean =>
@@ -22,7 +23,8 @@ export function readModelCapabilities(extra: Record<string, unknown> | null | un
   if (!extra) return {}
   return {
     ...(Array.isArray(extra.image_input_models) ? { image_input_models: normalizeImageInputModels(extra.image_input_models) } : {}),
-    ...(typeof extra.openai_chat_reasoning_content === 'boolean' ? { openai_chat_reasoning_content: extra.openai_chat_reasoning_content } : {})
+    ...(typeof extra.openai_chat_reasoning_content === 'boolean' ? { openai_chat_reasoning_content: extra.openai_chat_reasoning_content } : {}),
+    ...(typeof extra.openai_chat_session_id === 'boolean' ? { openai_chat_session_id: extra.openai_chat_session_id } : {})
   }
 }
 
@@ -34,5 +36,8 @@ export function applyModelCapabilitiesPatch(
   }
   if (platform === 'openai' && type === 'apikey' && patch.openai_chat_reasoning_content !== undefined) {
     extra.openai_chat_reasoning_content = patch.openai_chat_reasoning_content === true
+  }
+  if (platform === 'openai' && type === 'apikey' && patch.openai_chat_session_id !== undefined) {
+    extra.openai_chat_session_id = patch.openai_chat_session_id === true
   }
 }
