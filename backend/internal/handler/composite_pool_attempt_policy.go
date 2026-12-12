@@ -91,6 +91,9 @@ func (h *GatewayHandler) syncSelectionEffectiveGroup(
 	nextMapping := service.ChannelMappingResult{MappedModel: nextModel, Mapped: nextModel != reqModel}
 	if !nextPool && h != nil && h.gatewayService != nil {
 		resolvedMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(nextCtx, nextKey.GroupID, nextModel)
+		// 渠道归属独立于模型重命名，不能清空有效渠道，也不能抹掉显式路由标记。
+		nextMapping.ChannelID = resolvedMapping.ChannelID
+		nextMapping.BillingModelSource = resolvedMapping.BillingModelSource
 		if resolvedMapping.Mapped {
 			nextMapping = resolvedMapping
 		}

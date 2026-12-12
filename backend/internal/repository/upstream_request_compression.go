@@ -23,7 +23,10 @@ import (
 const (
 	minUpstreamCompressionSize = 2 << 10
 	maxUpstreamCompressionSize = 32 << 20
+	maxUpstreamGzipEncoders    = 4
 )
+
+var upstreamGzipEncoderSlots = make(chan struct{}, maxUpstreamGzipEncoders)
 
 type upstreamRequestCompressionTransport struct {
 	base      http.RoundTripper
@@ -214,6 +217,15 @@ func canCompressUpstreamRequest(req *http.Request) bool {
 func compressUpstreamRequestBody(req *http.Request, coding string, dst io.Writer) bool {
 	if req.Context().Err() != nil {
 		return false
+	}
+	if coding == "gzip" {
+		// 编码忙时直接沿用原正文，避免压缩排队或额外创建编码器。
+		select {
+		case upstreamGzipEncoderSlots <- struct{}{}:
+			defer func() { <-upstreamGzipEncoderSlots }()
+		default:
+			return false
+		}
 	}
 	src, err := req.GetBody()
 	if err != nil || src == nil {

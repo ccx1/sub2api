@@ -32,6 +32,10 @@ func parseOpenAIVideoMultipartRequest(contentType string, body []byte, info *Gro
 			return err
 		}
 		name := strings.TrimSpace(part.FormName())
+		if err := validateOpenAIVideoMultipartFieldName(part.Header.Get("Content-Disposition"), name); err != nil {
+			_ = part.Close()
+			return err
+		}
 		if name == "" {
 			_ = part.Close()
 			continue
@@ -99,4 +103,38 @@ func parseOpenAIVideoMultipartRequest(contentType string, body []byte, info *Gro
 			info.MaskImageURL = value
 		}
 	}
+}
+
+func validateOpenAIVideoMultipartFieldName(disposition, name string) error {
+	disposition = strings.TrimSpace(disposition)
+	if disposition == "" {
+		return nil
+	}
+	kind, params, err := mime.ParseMediaType(disposition)
+	if err != nil || (strings.EqualFold(kind, "form-data") && strings.TrimSpace(params["name"]) != name) {
+		return fmt.Errorf("invalid or ambiguous video multipart field name")
+	}
+	// Go 的兼容 MIME 解析会静默丢弃无效扩展值；字段名禁止扩展参数，但文件名仍允许。
+	quoted, escaped := false, false
+	for index, char := range disposition {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quoted && char == '\\' {
+			escaped = true
+			continue
+		}
+		if char == '"' {
+			quoted = !quoted
+			continue
+		}
+		if char == ';' && !quoted {
+			parameter, _, _ := strings.Cut(disposition[index+1:], "=")
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(parameter)), "name*") {
+				return fmt.Errorf("invalid or ambiguous video multipart field name")
+			}
+		}
+	}
+	return nil
 }

@@ -36,6 +36,33 @@ const enable = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('[data-te
 const submit = (wrapper: ReturnType<typeof mountModal>) => wrapper.get('form').trigger('submit')
 
 describe('AccountImportSettingsModal', () => {
+  it('round-trips and clears the custom OpenAI relay billing default independently', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    await enable(wrapper)
+    const selector = '[data-testid="import-openai-ignore-default-tier-downgrade"]'
+    expect(wrapper.get<HTMLSelectElement>(selector).element.value).toBe('preserve')
+    await wrapper.get(selector).setValue('enabled')
+    await submit(wrapper)
+    await flushPromises()
+    const saved = saveSettings.mock.lastCall?.[0]
+    expect(saved.extra.openai_ignore_default_service_tier_downgrade).toBe(true)
+    getSettings.mockResolvedValueOnce(saved)
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get<HTMLSelectElement>(selector).element.value).toBe('enabled')
+    await wrapper.get(selector).setValue('disabled')
+    await submit(wrapper)
+    await flushPromises()
+    expect(saveSettings.mock.lastCall?.[0].extra.openai_ignore_default_service_tier_downgrade).toBe(false)
+    await wrapper.get(selector).setValue('preserve')
+    await submit(wrapper)
+    await flushPromises()
+    expect(saveSettings.mock.lastCall?.[0].extra).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    expect(saveSettings.mock.lastCall?.[0].protection_enabled).toBe(true)
+    wrapper.unmount()
+  })
   it('saves and restores video path and pool guard defaults, then explicitly clears both', async () => {
     const wrapper = mountModal(); await flushPromises(); await enable(wrapper)
     await wrapper.get('[data-testid="import-adopted-platform"]').setValue('openai')

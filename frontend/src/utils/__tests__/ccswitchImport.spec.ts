@@ -53,6 +53,7 @@ describe('ccswitchImport utils', () => {
     expect(embedded.config).toContain('model_catalog_url = "https://api.example.com/v1/models"')
     expect(embedded.config).toMatch(/^requires_openai_auth = false$/m)
     expect(embedded.config).toContain('experimental_bearer_token = "sk-test"')
+    expect(embedded.config).toContain('http_headers = { "x-openai-actor-authorization" = "local-image-extension" }')
     expect(embedded.config).not.toContain('service_tier')
     expect(embedded.config).not.toContain('disable_response_storage')
     expect(embedded.config).not.toContain('supports_websockets')
@@ -70,6 +71,7 @@ describe('ccswitchImport utils', () => {
     expect(embedded.config).toContain(`supports_websockets = ${enabled}\n`)
     expect(embedded.config).toContain('model_catalog_url = "https://api.example.com/v1/models"')
     expect(embedded.config).toContain('requires_openai_auth = false')
+    expect(embedded.config.match(/x-openai-actor-authorization/g)).toHaveLength(1)
     expect(embedded.auth).toEqual({ OPENAI_API_KEY: baseInput.apiKey })
   })
 
@@ -128,7 +130,7 @@ describe('ccswitchImport utils', () => {
   })
 
   it('encodes Unicode provider names and escapes TOML credentials without inheriting login auth', () => {
-    const input = { ...baseInput, providerName: '中文 "provider"\\line\n\u007f', apiKey: 'synthetic"\\token\t\u0000' }
+    const input = { ...baseInput, providerName: '中文 "provider"\\line\n\u007f', apiKey: 'synthetic"\\token\t\u0000\u007f' }
     const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...input, platform: 'openai', clientType: 'claude' }))
     const embedded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(params.get('config')!), ch => ch.charCodeAt(0))))
     expect(embedded.auth.OPENAI_API_KEY).toBe(input.apiKey)

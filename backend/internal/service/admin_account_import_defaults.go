@@ -124,6 +124,9 @@ func (s *adminServiceImpl) applyAccountImportDefaults(ctx context.Context, input
 		}
 	}
 	if prepared.Platform == PlatformOpenAI {
+		if prepared.Type == AccountTypeAPIKey && isCustomOpenAITierEndpoint((&Account{Credentials: prepared.Credentials}).GetCredential("base_url")) {
+			copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{OpenAIIgnoreDefaultServiceTierDowngradeExtraKey})
+		}
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{AccountExtraOpenAIImageSizeTiers})
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{openAIRequestTimezoneExtraKey})
 		copyAccountImportExtraFamily(prepared.Extra, settings.Extra, []string{OpenAIUploadTimeoutExtraKey})

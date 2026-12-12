@@ -490,6 +490,16 @@ func mistralReasoningEffortFamilyFor(model string) mistralReasoningEffortFamily 
 	return mistralEffortFamilyNone
 }
 
+// Mistral 专有型号沿用原用量档位；只有已确认支持 max 的家族保留 max。
+// 这不扩展出站能力，也不把 OpenAI 未知未来型号的默认值用于 Mistral SKU。
+func mistralModelUsesLegacyMaxUsageScale(model string) bool {
+	model = strings.ReplaceAll(strings.ToLower(lastOpenAIModelSegment(model)), "_", "-")
+	if !strings.HasPrefix(model, "mistral-") && !strings.HasPrefix(model, "zai-glm-") {
+		return false
+	}
+	return mistralReasoningEffortFamilyFor(model) == mistralEffortFamilyNone
+}
+
 // canonicalMistralEffortToken lower-cases and strips separators so that
 // "Medium", "x-high", "extra_high" and "X High" compare equal.
 func canonicalMistralEffortToken(raw string) string {

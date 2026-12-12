@@ -238,6 +238,54 @@ func TestOpenAIVideoModerationMultipartPreservesMultipleImages(t *testing.T) {
 	require.Equal(t, "https://example.com/mask.png", info.MaskImageURL)
 }
 
+func TestOpenAIVideoMultipartDispositionNameConsistency(t *testing.T) {
+	for _, tc := range []struct {
+		name, disposition   string
+		wantError, wantMask bool
+	}{
+		{"canonical_mask", `form-data; name="mask"; filename="mask.png"`, false, true},
+		{"quoted_filename_parameter", `form-data; name="mask"; filename="safe;name*=opaque.png"`, false, true},
+		{"utf8_filename", `form-data; name="mask"; filename*=utf-8''%E5%9B%BE.png`, false, true},
+		{"utf8_extended_mask", `form-data; name*=utf-8''ma%C5%BFk; filename="mask.png"`, true, false},
+		{"ascii_extended_mask", `form-data; name*=utf-8''mask; filename="mask.png"`, true, false},
+		{"mixed_name_parameters", `form-data; name="opaque"; name*=utf-8''mask; filename="mask.png"`, true, false},
+		{"unicode_case_raw_mask", `form-data; name="maſk"; filename="mask.png"`, true, false},
+		{"missing_name", `form-data; filename="mask.png"`, false, false},
+		{"missing_disposition", "", false, false},
+		{"malformed_disposition", `form-data; name="mask`, true, false},
+		{"malformed_extended_name", `form-data; name*=utf-8''mask%ZZ; filename="mask.png"`, true, false},
+		{"duplicate_name", `form-data; name="opaque"; name="mask"; filename="mask.png"`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			require.NoError(t, writer.WriteField("model", "example"))
+			require.NoError(t, writer.WriteField("seconds", "5"))
+			header := textproto.MIMEHeader{"Content-Type": {"image/png"}}
+			if tc.disposition != "" {
+				header.Set("Content-Disposition", tc.disposition)
+			}
+			part, err := writer.CreatePart(header)
+			require.NoError(t, err)
+			_, err = part.Write([]byte("mask-pixels"))
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			info, err := ParseOpenAIVideoRequest(writer.FormDataContentType(), body.Bytes())
+			if tc.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if tc.wantMask {
+				require.NotNil(t, info.MaskUpload)
+				require.Equal(t, []byte("mask-pixels"), info.MaskUpload.Data)
+			} else {
+				require.Nil(t, info.MaskUpload)
+			}
+		})
+	}
+}
+
 func TestOpenAIVideoAccountOptIn(t *testing.T) {
 	account := seedanceTestAccount()
 	require.False(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVideos))

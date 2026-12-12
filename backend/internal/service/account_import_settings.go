@@ -245,7 +245,7 @@ func validateAccountImportExtra(extra map[string]any) error {
 		return err
 	}
 	allowed[anthropicStripClaudeCodeIdentityExtraKey] = true
-	for _, key := range []string{"cache_ttl_billing_from_request", "domestic_route_auto_schedule", grokSkipServerErrorPauseExtraKey} {
+	for _, key := range []string{"cache_ttl_billing_from_request", "domestic_route_auto_schedule", grokSkipServerErrorPauseExtraKey, OpenAIIgnoreDefaultServiceTierDowngradeExtraKey} {
 		allowed[key] = true
 		if value, exists := extra[key]; exists {
 			if _, ok := value.(bool); !ok {

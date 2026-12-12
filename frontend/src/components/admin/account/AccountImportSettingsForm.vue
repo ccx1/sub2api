@@ -77,6 +77,15 @@
         <span class="input-hint">{{ t('admin.accounts.openai.passthroughModelFilterDesc') }}</span>
       </label>
     </div>
+    <label class="block">
+      <span class="input-label">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}</span>
+      <select v-model="ignoreDefaultTierDowngradeDefault" class="input" data-testid="import-openai-ignore-default-tier-downgrade" :disabled="disabled">
+        <option value="preserve">{{ t('admin.accounts.gatewayOptions.preserve') }}</option>
+        <option value="enabled">{{ t('common.enabled') }}</option>
+        <option value="disabled">{{ t('common.disabled') }}</option>
+      </select>
+      <span class="input-hint">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}</span>
+    </label>
     <QwenCacheSettings v-model="qwenCacheOptions" allow-preserve :disabled="disabled" />
     <OpenAIRPMSettings v-model="openAIRPMLimit" :disabled="disabled" />
     <label class="flex items-center gap-2 text-sm"><input v-model="errorRulesConfigured" type="checkbox" :disabled="disabled" data-testid="import-error-rules-configured" />{{ t('admin.accounts.errorRules.defaults') }}</label>
@@ -164,6 +173,7 @@ import OpenAIRPMSettings from '@/components/account/OpenAIRPMSettings.vue'
 import { applyQwenCacheSettings, readQwenCacheSettings, qwenCacheKeys } from '@/components/account/qwenCacheSettings'
 import { applyOpenAIImageSizeTiersToExtra, readOpenAIImageSizeTiers, type OpenAIImageSizeTier } from '@/components/account/openaiImageSizeTiers'
 import { OPENAI_UPLOAD_TIMEOUT_KEY, openAIUploadTimeoutError, readOpenAIUploadTimeout } from '@/utils/openaiHTTPBudget'
+import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from '@/components/account/openaiServiceTierBilling'
 import CodexTicketProxySettings from '@/components/account/CodexTicketProxySettings.vue'
 import ExcelBPSOptionsFields from '@/components/account/ExcelBPSOptionsFields.vue'
 import PrismBrowserOptionsFields from '@/components/account/PrismBrowserOptionsFields.vue'
@@ -281,6 +291,7 @@ function importBooleanDefault(key: string) {
 }
 const passthroughDefault = importBooleanDefault('openai_passthrough')
 const passthroughFilterDefault = importBooleanDefault('openai_passthrough_model_filter')
+const ignoreDefaultTierDowngradeDefault = importBooleanDefault(OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY)
 const anthropicStripIdentity = computed({
   get: () => settings.value.extra.anthropic_strip_claude_code_identity === true,
   set: value => updateExtra({ anthropic_strip_claude_code_identity: value })

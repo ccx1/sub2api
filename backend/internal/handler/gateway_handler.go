@@ -829,6 +829,18 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			currentAPIKey, currentSubscription = selected.Key, selected.Subscription
 			reqModel, body, channelMapping = selected.Model, selected.Body, selected.Mapping
+			// 本次clone早于选号创建，换组可改写正文；同步不能依赖渠道是否重命名。
+			if err := attemptParsedReq.ReplaceBody(body); err != nil {
+				if release := selectionReleaseFunc(selection); release != nil {
+					release()
+				}
+				if selection.Account != nil {
+					h.gatewayService.ReleaseAccountSession(context.Background(), selection.Account, sessionKey)
+				}
+				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse selected request body", streamStarted)
+				return
+			}
+			attemptParsedReq.GroupID = currentAPIKey.GroupID
 			platform = effectiveAPIKeyPlatform(c, currentAPIKey)
 			account := selection.Account
 			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
