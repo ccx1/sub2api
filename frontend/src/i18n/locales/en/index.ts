@@ -1,3 +1,5 @@
+import digitalLife from './digitalLife'
+import dashboardUI from './dashboardUI'
 import vm2api from './vm2api'
 import lottery from './lottery'
 import billing from './billing'
@@ -51,6 +53,8 @@ import coupon from './coupon'
 import uidPayment from './uidPayment'
 
 export default {
+  dashboardUI,
+  digitalLife,
   uidPayment,
   coupon,
   creditDisplay: defaultCreditDisplayMessages('en'),

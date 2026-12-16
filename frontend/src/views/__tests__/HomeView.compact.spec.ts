@@ -10,6 +10,7 @@ const { appStore, authStore } = vi.hoisted(() => ({
     siteLogo: '',
     docUrl: '',
     publicSettingsLoaded: true,
+    backendModeEnabled: false,
     fetchPublicSettings: vi.fn(),
   },
   authStore: {
@@ -69,12 +70,30 @@ function modelPlazaDestination(wrapper: ReturnType<typeof mountHome>) {
 describe('HomeView compact mode', () => {
   beforeEach(() => {
     authStore.isAuthenticated = false
+    appStore.backendModeEnabled = false
     authStore.isAdmin = false
     authStore.user = null
     authStore.checkAuth.mockClear()
     appStore.fetchPublicSettings.mockClear()
     localStorage.clear()
     vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+  })
+
+  it('serves only the landing illustration for guests in backend mode', () => {
+    appStore.backendModeEnabled = true
+    const wrapper = mountHome({
+      home_content: 'https://example.com/custom',
+      compact_home_enabled: true,
+      model_plaza_enabled: true,
+      available_channels_enabled: true
+    })
+    expect(wrapper.find('.life-stage').exists()).toBe(true)
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    const links = wrapper.findAllComponents(RouterLinkStub).map(link => link.props('to'))
+    expect(links).toContain('/login')
+    expect(links).not.toContain('/available-channels')
+    expect(links).not.toContain('/model-plaza')
+    wrapper.unmount()
   })
 
   it('renders custom HTML ahead of compact mode', () => {
@@ -161,6 +180,27 @@ describe('HomeView compact mode', () => {
     })
 
     expect(modelPlazaDestination(wrapper)).toBe('/model-plaza')
+  })
+
+  it('connects every interactive model to the same portrait and supports pausing', async () => {
+    const wrapper = mountHome()
+    const providers = wrapper.findAll('.life-providers button')
+    expect(providers).toHaveLength(6)
+    await providers[2].trigger('click')
+    expect(wrapper.get('.life-insight').text()).toContain('Gemini')
+    expect(wrapper.get('.life-node[data-model="gemini"]').attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-motion]').trigger('click')
+    expect(wrapper.get('[data-motion]').attributes('aria-pressed')).toBe('true')
+    await wrapper.get('.life-insight button').trigger('click')
+    expect(wrapper.find('.life-insight').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps protected links and custom content separate from the portrait', () => {
+    const wrapper = mountHome({ home_content: '<h1>Custom</h1>' })
+    expect(wrapper.find('.life-stage').exists()).toBe(false)
+    expect(wrapper.text()).toBe('Custom')
+    wrapper.unmount()
   })
 
   it('shows the model plaza link in the default home header', () => {
