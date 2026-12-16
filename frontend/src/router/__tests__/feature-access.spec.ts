@@ -30,6 +30,8 @@ const appStore = vi.hoisted(() => ({
     risk_control_enabled?: boolean
     subscription_enabled?: boolean
     shared_pool_enabled?: boolean
+    video_tasks_enabled?: boolean
+    invoice_enabled?: boolean
     custom_menu_items?: []
   },
   fetchPublicSettings: vi.fn(),
@@ -150,6 +152,22 @@ describe('feature route guard', () => {
     expect(user.next).toHaveBeenCalledWith('/login')
   })
 
+  it.each([undefined, false, true])('gates invoice access by the saved flag (%s) while keeping admin checks', async enabled => {
+    const { loadLocaleMessages } = await import('@/i18n')
+    await loadLocaleMessages('en')
+    appStore.publicSettingsLoaded = true
+    appStore.cachedPublicSettings = { invoice_enabled: enabled }
+    const user = routerHarness.routes.find(item => item.path === '/invoices')!
+    const admin = routerHarness.routes.find(item => item.path === '/admin/invoices')!
+    const userGuard = runGuard(user.meta!, user.path)
+    await userGuard.navigation
+    if (enabled) expect(userGuard.next).toHaveBeenCalledWith()
+    else expect(userGuard.next).toHaveBeenCalledWith('/dashboard')
+    const guard = runGuard(admin.meta!, admin.path)
+    await guard.navigation
+    expect(guard.next).toHaveBeenCalledWith('/dashboard')
+  })
+
   it('waits for the first public-settings request before deciding payment access', async () => {
     const deferred = createDeferred<{ payment_enabled: boolean }>()
     appStore.fetchPublicSettings.mockImplementation(async () => {
@@ -207,6 +225,61 @@ describe('feature route guard', () => {
     expect(appStore.fetchPublicSettings).not.toHaveBeenCalled()
     expect(next).toHaveBeenCalledOnce()
     expect(next).toHaveBeenCalledWith(target)
+  })
+})
+
+describe('video task routes are opt-in', () => {
+  beforeEach(() => {
+    authStore.isAdmin = false
+    authStore.isSimpleMode = false
+    appStore.backendModeEnabled = false
+    appStore.publicSettingsLoaded = true
+    appStore.cachedPublicSettings = {}
+    appStore.fetchPublicSettings.mockReset()
+  })
+
+  it.each([undefined, false, true])('uses the saved switch (%s) for direct navigation', async enabled => {
+    const route = routerHarness.routes.find(item => item.path === '/video-tasks')!
+    expect(route.meta?.requiresVideoTasks).toBe(true)
+    appStore.cachedPublicSettings = { video_tasks_enabled: enabled }
+    const { navigation, next } = runGuard(route.meta!, route.path)
+    await navigation
+    if (enabled === true) expect(next).toHaveBeenCalledWith()
+    else expect(next).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('waits for the initial settings response before allowing an enabled panel', async () => {
+    appStore.publicSettingsLoaded = false
+    const deferred = createDeferred<{ video_tasks_enabled: boolean }>()
+    appStore.fetchPublicSettings.mockImplementation(async () => {
+      const settings = await deferred.promise
+      appStore.cachedPublicSettings = settings
+      appStore.publicSettingsLoaded = true
+      return settings
+    })
+    const { navigation, next } = runGuard({ requiresVideoTasks: true }, '/video-tasks')
+    await vi.waitFor(() => expect(appStore.fetchPublicSettings).toHaveBeenCalledOnce())
+    expect(next).not.toHaveBeenCalled()
+    deferred.resolve({ video_tasks_enabled: true })
+    await navigation
+    expect(next).toHaveBeenCalledWith()
+  })
+
+  it('keeps the panel closed when settings cannot be loaded', async () => {
+    appStore.publicSettingsLoaded = false
+    appStore.cachedPublicSettings = null
+    appStore.fetchPublicSettings.mockResolvedValue(null)
+    const { navigation, next } = runGuard({ requiresVideoTasks: true }, '/video-tasks')
+    await navigation
+    expect(next).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('also closes the personal video panel for administrators', async () => {
+    authStore.isAdmin = true
+    const { navigation, next } = runGuard({ requiresVideoTasks: true }, '/video-tasks')
+    await navigation
+    expect(next).toHaveBeenCalledWith('/admin/dashboard')
+    authStore.isAdmin = false
   })
 })
 

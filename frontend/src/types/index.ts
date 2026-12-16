@@ -265,6 +265,9 @@ export interface PublicSettings {
   compact_home_enabled: boolean
   hide_ccs_import_button: boolean
   payment_enabled: boolean
+  /** Opt-in combined order/redemption page; absent values keep separate entries. */
+  billing_redeem_merged?: boolean
+  invoice_enabled?: boolean
   risk_control_enabled: boolean
   table_default_page_size: number
   table_page_size_options: number[]
@@ -307,6 +310,8 @@ export interface PublicSettings {
   subscription_enabled: boolean
   /** When false, the user-facing shared account pool entry and API are closed. Default true. */
   shared_pool_enabled: boolean
+  /** 默认关闭的视频任务面板展示开关。 */
+  video_tasks_enabled?: boolean
   /** Mirrors payment config BALANCE_PAYMENT_DISABLED; true = balance top-up closed (subscription-only site). */
   payment_balance_disabled: boolean
   model_plaza_enabled: boolean
@@ -798,6 +803,7 @@ export interface CompositeRouteDecision {
 }
 
 export interface ApiKey {
+	allowed_account_ids?: number[]
 	model_mapping?: Record<string, string>
 	reasoning_effort?: string
 	allow_long_context?: boolean
@@ -2276,7 +2282,7 @@ export interface CodexSessionImportResult {
 
 // ==================== Usage & Redeem Types ====================
 
-export type RedeemCodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation' | 'shared_pool_transfer' | 'lottery_reward' | 'lottery_exchange' | 'lottery_purchase' | 'lottery_chances'
+export type RedeemCodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation' | 'shared_pool_transfer' | 'lottery_reward' | 'lottery_exchange' | 'lottery_purchase' | 'lottery_chances' | 'invoice_fee'
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber' | 'live'
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 export type ImageSizeBreakdown = Record<string, number>
@@ -3073,6 +3079,16 @@ export interface QualityBPSPolicy {
 }
 
 export interface PelicanTestConfig {
+  prompt_mode?: 'custom' | 'random'
+  pelican_question?: {
+    id: string
+    version: string
+    round_id: string
+    source: string
+    prompt: string
+    criteria: string[]
+  }
+  actual_prompt?: string
   quality_restore_diagnostic?: { reason: string; disposition: string; scope: string; ownership_retained: boolean; account_status?: string; schedulable?: boolean }
   model_ids?: string[]
   quality_model_outcomes?: Record<string, string>

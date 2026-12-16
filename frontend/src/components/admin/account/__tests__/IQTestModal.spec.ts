@@ -3,6 +3,11 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import IQTestModal from '../IQTestModal.vue'
 
 enableAutoUnmount(afterEach)
+vi.mock('@/api/admin/accounts', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/admin/accounts')>()),
+  getAvailableModels: vi.fn().mockResolvedValue([]),
+  getModelReasoning: vi.fn().mockResolvedValue({ supported_reasoning_levels: ['low', 'medium', 'high'], default_reasoning_level: 'medium' })
+}))
 vi.mock('@/api/admin/scheduledTests', () => {
   const scheduledTestsAPI = { listPelicanHistory: vi.fn().mockResolvedValue({ items: [], next_cursor: 0 }), getResult: vi.fn() }
   return { scheduledTestsAPI, default: scheduledTestsAPI }

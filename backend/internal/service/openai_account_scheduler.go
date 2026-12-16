@@ -453,6 +453,15 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	ctx context.Context,
 	req OpenAIAccountScheduleRequest,
 ) (selection *AccountSelectionResult, decision OpenAIAccountScheduleDecision, err error) {
+	if s.service != nil && (NormalizeOpenAICompatiblePlatform(req.Platform) == PlatformOpenAI || openAICompositePoolActive(ctx)) {
+		ctx, err = s.service.restrictAPIKeyPreviousResponse(ctx, req.GroupID, req.PreviousResponseID)
+		if err != nil {
+			return nil, decision, err
+		}
+	}
+	if apiKeyAccountsRestricted(ctx) && strings.TrimSpace(req.PreviousResponseID) != "" {
+		req.PreviousResponseCanMove, req.StickyWeighted = false, false
+	}
 	ctx = withOpenAIRPMScheduling(ctx)
 	if recovery := openAIAgentRecoveryFromContext(ctx); recovery != nil {
 		if recovery.lookupErr != nil {
@@ -2024,6 +2033,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if account == nil {
 		return false, "account_nil"
 	}
+	if !accountAllowedByAPIKeyGroup(ctx, account) {
+		return false, "api_key_account_constraint"
+	}
 	if !s.service.openAI409AccountRouteSupported(ctx, account, req.RequestedModel) {
 		return false, "recovery_route_unsupported"
 	}
@@ -2623,6 +2635,16 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	previousResponseCanMove bool,
 	useUpstreamTokenCost bool,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	if NormalizeOpenAICompatiblePlatform(platform) == PlatformOpenAI || openAICompositePoolActive(ctx) {
+		var policyErr error
+		ctx, policyErr = s.restrictAPIKeyPreviousResponse(ctx, groupID, previousResponseID)
+		if policyErr != nil {
+			return nil, OpenAIAccountScheduleDecision{}, policyErr
+		}
+	}
+	if apiKeyAccountsRestricted(ctx) && strings.TrimSpace(previousResponseID) != "" {
+		previousResponseCanMove = false
+	}
 	ctx = withOpenAIProxyQuarantineTransport(ctx, requiredTransport)
 	ctx = withAstraSchedulingProxyRequest(ctx, requestedModel, !requireCompact && requiredImageCapability == "" && (requiredCapability == "" || requiredCapability == OpenAIEndpointCapabilityResponses))
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)

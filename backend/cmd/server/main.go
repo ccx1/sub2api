@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/server"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/setup"
 	"github.com/Wei-Shaw/sub2api/internal/web"
@@ -62,7 +64,12 @@ func main() {
 	// Parse command line flags
 	setupMode := flag.Bool("setup", false, "Run setup wizard in CLI mode")
 	showVersion := flag.Bool("version", false, "Show version information")
+	showLBCapabilities := flag.Bool("lb-capabilities", false, "Show supported maintenance protocol")
 	flag.Parse()
+	if *showLBCapabilities {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"maintenance_protocol": 1, "version": Version, "commit": Commit})
+		return
+	}
 
 	if *showVersion {
 		log.Printf("Sub2API %s (commit: %s, built: %s)\n", Version, Commit, Date)
@@ -123,7 +130,7 @@ func runSetupServer() {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           r,
+		Handler:           server.SetupHandler(r),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		Protocols:         protocols,
@@ -172,6 +179,10 @@ func runMainServer() {
 		}
 	}
 
+	trafficCtx, stopTrafficControl := context.WithCancel(context.Background())
+	defer stopTrafficControl()
+	app.Lifecycle.WatchTrafficControl(trafficCtx, setup.GetDataDir())
+
 	// 启动服务器
 	go func() {
 		if err := app.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -187,12 +198,16 @@ func runMainServer() {
 	<-quit
 
 	log.Println("Shutting down server...")
+	app.Lifecycle.BeginDrain()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := app.Server.Shutdown(ctx); err != nil {
 		log.Printf("Server forced to shutdown: %v", err)
+	}
+	if err := app.Lifecycle.Wait(ctx); err != nil {
+		log.Printf("Active business requests did not drain before shutdown: %v", err)
 	}
 
 	log.Println("Server exited")

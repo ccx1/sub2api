@@ -121,6 +121,7 @@ func cleanPrize(p Prize) Prize {
 	}
 	if p.Type == PrizeNone {
 		p.Stock = nil
+		p.IsGrandPrize = false
 	}
 	return p
 }

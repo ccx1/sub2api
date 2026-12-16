@@ -1,5 +1,21 @@
 export default {
     ops: {
+      codexOAuth: {
+        title: 'Codex OAuth gateway',
+        window: 'This instance · All groups · Last {minutes} min · {count} forwards',
+        ttft: 'Mean time to first token',
+        samples: '{count} samples',
+        interrupted: 'Upstream interruption rate',
+        retried: 'Retried requests',
+        failures: 'Conversion anomaly rate',
+        pending: 'No version check yet',
+        passed: 'Compatibility check passed',
+        review: 'Review compatibility',
+        unavailable: 'Check unavailable',
+        request: 'Request fields',
+        response: 'Response events',
+        templates: 'Model templates'
+      },
       balanceError: {
         user: 'Insufficient user balance',
         userHint: 'The local user balance does not meet the request requirement. Top up this user’s balance before retrying.',

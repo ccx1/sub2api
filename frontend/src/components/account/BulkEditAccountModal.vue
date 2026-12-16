@@ -10,7 +10,7 @@
         <label class="text-sm"><input v-model="participateAdoptedOptions" type="checkbox" data-testid="bulk-adopted-options" /> {{ t('common.edit') }} {{ t('ranxiManagement.domesticProbe') }} / {{ t('ranxiManagement.clientTTL') }} / Videos / {{ t('admin.accounts.poolErrorGuard.title') }}</label>
         <AccountAdoptedOptions v-if="participateAdoptedOptions" v-model="adoptedOptions" :platform="targetSelectedPlatforms[0]" :type="targetSelectedTypes[0]" :pool-enabled="null" :user-id="authStore.user?.id" :disabled="submitting" />
       </section>
-      <BatchWhitelistSync :account-ids="targetAccountIds" :disabled="submitting" />
+      <p class="input-hint">{{ t('batchUpstreamWhitelist.separateHint') }}</p>
       <ModelCapabilitiesFields v-model="modelCapabilities" :allow-image="imageInputModelsEligible" :allow-reasoning="allOpenAIAPIKey" :disabled="submitting" />
       <section v-if="allSchedulingThresholdEligible" class="space-y-2">
         <label class="flex items-center gap-2 text-sm"><input v-model="enableSchedulingThreshold" type="checkbox" :disabled="submitting" data-testid="bulk-scheduling-threshold-participate" />{{ t('common.edit') }} {{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
@@ -1870,6 +1870,15 @@
     @confirm="handleMixedChannelConfirm"
     @cancel="handleMixedChannelCancel"
   />
+  <ConfirmDialog
+    :show="showModelClearConfirm"
+    :title="t('batchUpstreamWhitelist.clearTitle', { count: modelClearTargetCount })"
+    :message="t('batchUpstreamWhitelist.clearMessage')"
+    :confirm-text="t('batchUpstreamWhitelist.clearConfirm')"
+    :danger="true"
+    @confirm="confirmModelClear"
+    @cancel="cancelModelClear"
+  />
 </template>
 
 <script setup lang="ts">
@@ -1892,7 +1901,6 @@ import { OPENAI_UPLOAD_TIMEOUT_KEY, openAIUploadTimeoutError } from '@/utils/ope
 import { applyExecutionSelection, executionSelectionError, readAccountExecution } from '@/utils/accountExecution'
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import BatchWhitelistSync from './BatchWhitelistSync.vue'
 import AccountAdoptedOptions from './AccountAdoptedOptions.vue'
 import ModelCapabilitiesFields from './ModelCapabilitiesFields.vue'
 import { applyModelCapabilitiesPatch, supportsImageInputModels, type AccountModelCapabilitiesPatch } from '@/utils/accountModelCapabilities'
@@ -2192,6 +2200,11 @@ const enableExecution = ref(false)
 const execution = ref(readAccountExecution())
 const submitting = ref(false)
 const showMixedChannelWarning = ref(false)
+const showModelClearConfirm = ref(false)
+const modelClearTargetCount = ref(0)
+let modelClearContextApproved: string | null = null
+let modelClearContextPending: string | null = null
+let bulkDialogGeneration = 0
 const mixedChannelWarningMessage = ref('')
 const pendingUpdatesForConfirm = ref<Record<string, unknown> | null>(null)
 const baseUrl = ref('')
@@ -2870,6 +2883,7 @@ const canPreCheck = () =>
   (targetSelectedPlatforms.value[0] === 'antigravity' || targetSelectedPlatforms.value[0] === 'anthropic')
 
 const handleClose = () => {
+  cancelModelClear()
   showMixedChannelWarning.value = false
   mixedChannelWarningMessage.value = ''
   pendingUpdatesForConfirm.value = null
@@ -2900,6 +2914,7 @@ const preCheckMixedChannelRisk = async (built: Record<string, unknown>): Promise
 }
 
 const handleSubmit = async () => {
+  if (showModelClearConfirm.value || !props.show) return
   const adoptedError = participateAdoptedOptions.value && adoptedOptionsValidationError(adoptedOptions.value)
   if (adoptedError) { appStore.showError(t(adoptedError)); return }
   if (participateAdoptedOptions.value && adoptedOptions.value.upstream_cost_guard_modified === true && !costGuardConfigValid(adoptedOptions.value.upstream_cost_guard as CostGuardConfig)) { appStore.showError(t('admin.accounts.costGuard.invalid')); return }
@@ -3044,6 +3059,13 @@ const handleSubmit = async () => {
     return
   }
 
+  if (clearsModelMapping(built) && modelClearContextApproved !== modelClearContext(built)) {
+    modelClearContextPending = modelClearContext(built)
+    modelClearTargetCount.value = targetMode.value === 'filtered' ? props.target?.previewCount ?? props.accountIds.length : targetAccountIds.value.length
+    showModelClearConfirm.value = true
+    return
+  }
+
   const canContinue = await preCheckMixedChannelRisk(built)
   if (!canContinue) return
 
@@ -3051,6 +3073,7 @@ const handleSubmit = async () => {
 }
 
 const submitBulkUpdate = async (baseUpdates: Record<string, unknown>) => {
+  if (clearsModelMapping(baseUpdates) && modelClearContextApproved !== modelClearContext(baseUpdates)) return
   // 无论是预检查确认还是 409 兜底确认，只要 mixedChannelConfirmed 为 true 就带上 flag
   const updates = mixedChannelConfirmed.value
     ? { ...baseUpdates, confirm_mixed_channel_risk: true }
@@ -3125,6 +3148,39 @@ const handleMixedChannelCancel = () => {
   showMixedChannelWarning.value = false
   pendingUpdatesForConfirm.value = null
 }
+
+function clearsModelMapping(updates: Record<string, unknown>): boolean {
+  const credentials = updates.credentials as Record<string, unknown> | undefined
+  const mapping = credentials?.model_mapping
+  return !!credentials && Object.prototype.hasOwnProperty.call(credentials, 'model_mapping') &&
+    mapping !== null && typeof mapping === 'object' && !Array.isArray(mapping) && Object.keys(mapping).length === 0
+}
+
+function modelClearContext(updates: Record<string, unknown>): string {
+  return JSON.stringify([bulkDialogGeneration, authStore.user?.id ?? null, authStore.isAdmin ?? null,
+    targetMode.value, targetMode.value === 'filtered' ? props.target?.filters : [...targetAccountIds.value], updates])
+}
+
+function cancelModelClear() {
+  showModelClearConfirm.value = false
+  modelClearContextPending = null
+  modelClearContextApproved = null
+}
+
+async function confirmModelClear() {
+  const built = buildUpdatePayload()
+  const pending = modelClearContextPending
+  cancelModelClear()
+  if (!props.show || !built || !pending || pending !== modelClearContext(built)) return
+  modelClearContextApproved = pending
+  await handleSubmit()
+}
+
+watch(() => [props.show, authStore.user?.id, authStore.isAdmin,
+  JSON.stringify(props.target ?? null), props.accountIds.join(',')], () => {
+  bulkDialogGeneration++
+  cancelModelClear()
+}, { flush: 'sync' })
 
 // Reset form when modal closes
 watch(

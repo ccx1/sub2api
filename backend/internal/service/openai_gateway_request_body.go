@@ -1748,8 +1748,12 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 		if err != nil {
 			return body, false, err
 		}
-		normalized = oauthBody
-		changed = changed || oauthChanged
+		var optionsChanged bool
+		normalized, optionsChanged, err = normalizeCodexStreamOptionsBody(oauthBody, opts.Compact || !usesCodexOAuthCompat(account))
+		if err != nil {
+			return body, false, err
+		}
+		changed = changed || oauthChanged || optionsChanged
 		for _, field := range openAIChatGPTInternalUnsupportedFields {
 			if !gjson.GetBytes(normalized, field).Exists() {
 				continue
@@ -1842,6 +1846,10 @@ func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *
 // 1) 删除 ChatGPT internal API 不支持的顶层 Responses 参数
 // 2) store=false 3) 非 compact 保持 stream=true；compact 强制 stream=false
 func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, bool, error) {
+	return normalizeOpenAIPassthroughBodyForProtocol(body, compact, true)
+}
+
+func normalizeOpenAIPassthroughBodyForProtocol(body []byte, compact, compat bool) ([]byte, bool, error) {
 	if len(body) == 0 {
 		return body, false, nil
 	}
@@ -1850,6 +1858,11 @@ func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, boo
 	if err != nil {
 		return body, false, err
 	}
+	normalized, optionsChanged, err := normalizeCodexStreamOptionsBody(normalized, compact || !compat)
+	if err != nil {
+		return body, false, err
+	}
+	changed = changed || optionsChanged
 	if reasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningMode(normalized, ""); reasoningErr != nil {
 		return body, false, reasoningErr
 	} else if reasoningChanged {

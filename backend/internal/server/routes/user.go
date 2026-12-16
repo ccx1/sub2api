@@ -28,6 +28,7 @@ func RegisterUserRoutes(
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	registerSharedPoolRoutes(authenticated, h.SharedPool)
 	registerLotteryUserRoutes(authenticated, h.Lottery)
+	registerVideoTaskRoutes(authenticated, h.VideoTask, panelRateLimiter, settingService)
 	{
 		// 用户接口
 		user := authenticated.Group("/user")

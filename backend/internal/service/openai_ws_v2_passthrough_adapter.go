@@ -873,6 +873,12 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
 	}
+	firstMapping := codexInstructionMapping{source: initialRequestModel, target: capturedSessionModel}
+	if mapped, mapErr := firstMapping.mapWSFrame(c, account, firstClientMessage); mapErr != nil {
+		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", mapErr)
+	} else {
+		firstClientMessage = mapped
+	}
 	if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(firstClientMessage, firstNonEmpty(capturedSessionModel, initialRequestModel), hooks); policyErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 	} else {
@@ -1400,6 +1406,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			if isResponseCreate && model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
 				payload = s.ReplaceModelInBody(payload, model)
+			}
+			if isResponseCreate {
+				mapping := codexInstructionMapping{source: requestModelForThisFrame, target: model}
+				mapped, mapErr := mapping.mapWSFrame(c, account, payload)
+				if mapErr != nil {
+					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", mapErr)
+				}
+				payload = mapped
 			}
 			// cancel/ping stay usable for the admitted in-flight turn. State
 			// mutations and new generations must not feed an ineligible socket.

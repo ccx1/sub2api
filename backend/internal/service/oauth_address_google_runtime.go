@@ -21,10 +21,12 @@ func ProvideGeminiMessagesCompatService(
 	antigravityGatewayService *AntigravityGatewayService,
 	cfg *config.Config,
 	settings *SettingService,
+	openAI *OpenAIGatewayService,
 ) *GeminiMessagesCompatService {
 	svc := NewGeminiMessagesCompatService(accountRepo, groupRepo, cache, schedulerSnapshot,
 		tokenProvider, rateLimitService, httpUpstream, antigravityGatewayService, cfg)
 	svc.SetOAuthAddressSettings(settings)
+	svc.upstreamBridge = openAI
 	return svc
 }
 

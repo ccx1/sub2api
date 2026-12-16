@@ -327,8 +327,14 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			return nil, fmt.Errorf("unmarshal for codex transform: %w", err)
 		}
 		isJSONObjectFormat := strings.EqualFold(strings.TrimSpace(gjson.GetBytes(responsesBody, "text.format.type").String()), "json_object")
+		baseSupplied := false
+		if isResponsesShape && usesCodexOAuthCompat(account) {
+			mapping := codexHTTPInstructions(ctx, account, codexInstructionMapping{source: originalModel, target: upstreamModel})
+			baseSupplied, _ = mapping.apply(reqBody)
+		}
 		codexResult := applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
-			SkipDefaultInstructions:             !isResponsesShape,
+			SkipDefaultInstructions:             !isResponsesShape || baseSupplied,
+			legacyProtocol:                      !usesCodexOAuthCompat(account),
 			OmitPromotedSystemMessagesFromInput: !isResponsesShape && !isJSONObjectFormat,
 		})
 		if codexResult.Error != nil {

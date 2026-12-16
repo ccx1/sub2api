@@ -692,6 +692,9 @@ func detachUpstreamContext(ctx context.Context, drainTimeout ...time.Duration) (
 	if ctx == nil {
 		return context.Background(), func() {}
 	}
+	if panel, _ := ctx.Value(videoTaskReadContextKey{}).(bool); panel {
+		return ctx, func() {}
+	}
 	detached := pkghttputil.DetachUpstreamContext(ctx, drainTimeout...)
 	return retainAPIKeyUpstreamOwner(ctx, detached)
 }

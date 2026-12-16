@@ -65,6 +65,7 @@ func (APIKey) Fields() []ent.Field {
 		field.String("reasoning_effort").Default(""),
 		field.Bool("allow_long_context").Default(true),
 		field.Int("context_token_limit").Default(0).NonNegative(),
+		field.JSON("allowed_account_ids", []int64{}).Default([]int64{}),
 
 		// ========== Quota fields ==========
 		// Quota limit in USD (0 = unlimited)

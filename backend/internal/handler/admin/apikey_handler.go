@@ -24,6 +24,7 @@ func NewAdminAPIKeyHandler(adminService service.AdminService) *AdminAPIKeyHandle
 
 // AdminUpdateAPIKeyGroupRequest represents the request to update an API key.
 type AdminUpdateAPIKeyGroupRequest struct {
+	AllowedAccountIDs   *[]int64           `json:"allowed_account_ids"`
 	ModelMapping        *map[string]string `json:"model_mapping"`
 	ReasoningEffort     *string            `json:"reasoning_effort"`
 	AllowLongContext    *bool              `json:"allow_long_context"`
@@ -49,7 +50,8 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 
 	result, err := h.adminService.AdminUpdateAPIKeySettings(c.Request.Context(), keyID, service.AdminUpdateAPIKeySettingsInput{
 		GroupID: req.GroupID, ModelMapping: req.ModelMapping, ReasoningEffort: req.ReasoningEffort,
-		AllowLongContext: req.AllowLongContext, ContextTokenLimit: req.ContextTokenLimit,
+		AllowedAccountIDs: req.AllowedAccountIDs,
+		AllowLongContext:  req.AllowLongContext, ContextTokenLimit: req.ContextTokenLimit,
 		ResetRateLimitUsage: req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage,
 	})
 	if err != nil {
@@ -57,12 +59,12 @@ func (h *AdminAPIKeyHandler) UpdateGroup(c *gin.Context) {
 		return
 	}
 	resp := struct {
-		APIKey                 *dto.APIKey `json:"api_key"`
-		AutoGrantedGroupAccess bool        `json:"auto_granted_group_access"`
-		GrantedGroupID         *int64      `json:"granted_group_id,omitempty"`
-		GrantedGroupName       string      `json:"granted_group_name,omitempty"`
+		APIKey                 *dto.AdminAPIKey `json:"api_key"`
+		AutoGrantedGroupAccess bool             `json:"auto_granted_group_access"`
+		GrantedGroupID         *int64           `json:"granted_group_id,omitempty"`
+		GrantedGroupName       string           `json:"granted_group_name,omitempty"`
 	}{
-		APIKey:                 dto.APIKeyFromService(result.APIKey),
+		APIKey:                 dto.APIKeyFromServiceAdmin(result.APIKey),
 		AutoGrantedGroupAccess: result.AutoGrantedGroupAccess,
 		GrantedGroupID:         result.GrantedGroupID,
 		GrantedGroupName:       result.GrantedGroupName,

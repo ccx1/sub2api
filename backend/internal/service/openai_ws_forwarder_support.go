@@ -677,6 +677,9 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 	if err != nil || accountID <= 0 {
 		return 0, nil, "", nil
 	}
+	if !apiKeyAllowsAccountID(ctx, accountID) {
+		return 0, nil, "", nil
+	}
 	if excludedIDs != nil {
 		if _, excluded := excludedIDs[accountID]; excluded {
 			return 0, nil, "", nil
@@ -687,7 +690,7 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 	// 池上下文中只在归属账号永久不可用时删除（previousResponseOwnerPermanentlyUnusable），
 	// 限流、过载、临时不可调度、运行时熔断、调度阈值门等瞬态与配额暂停、利润否决同语义，
 	// 只跳过本次复用、保留绑定。非池请求保持原语义：瞬态即删除，会话改锚到新账号。
-	keepOnTransient := openAICompositePoolActive(ctx)
+	keepOnTransient := openAICompositePoolActive(ctx) || apiKeyAccountsRestricted(ctx)
 	dropTransient := func() {
 		if !keepOnTransient {
 			_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)
@@ -703,7 +706,7 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 		return 0, nil, "", nil
 	}
 	if s.cfg.SimpleModeGroupIsolationEnabled() && !account.matchesSchedulingGroup(groupID) {
-		_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)
+		dropTransient()
 		return 0, nil, "", nil
 	}
 	// OAuth/SetupToken continuation state lives on the WSv2 session and cannot
@@ -772,7 +775,7 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 		if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
 			// 普通分组的成员策略可能随后恢复；保留绑定不意味着允许本次复用。
 			if s.cfg.SimpleModeGroupIsolationEnabled() {
-				_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)
+				dropTransient()
 			}
 			return 0, nil, "", nil
 		}

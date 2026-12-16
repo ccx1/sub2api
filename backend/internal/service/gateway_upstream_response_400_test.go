@@ -21,16 +21,23 @@ const genericAnthropic400 = `{"type":"error","error":{"type":"invalid_request_er
 func TestShouldFailoverOn400GenericUnprocessableRequest(t *testing.T) {
 	svc := &GatewayService{}
 	for name, body := range map[string]string{
-		"anthropic": genericAnthropic400,
-		"lowercase": strings.ToLower(genericAnthropic400),
-		"nested":    `{"error":{"message":"{\"error\":{\"message\":\"The request could not be processed. Please check the request parameters.\"}}"}}`,
+		"anthropic":                    genericAnthropic400,
+		"bare upstream request failed": `{"error":{"code":"upstream_error","message":"Upstream request failed","type":"invalid_request_error"}}`,
+		"lowercase":                    strings.ToLower(genericAnthropic400),
+		"nested":                       `{"error":{"message":"{\"error\":{\"message\":\"The request could not be processed. Please check the request parameters.\"}}"}}`,
 	} {
 		t.Run(name, func(t *testing.T) { require.True(t, svc.shouldFailoverOn400([]byte(body))) })
 	}
 	for name, body := range map[string]string{
-		"max tokens":    `{"error":{"message":"max_tokens: 9999999 > 64000"}}`,
-		"invalid model": `{"error":{"message":"model: unknown model id"}}`,
-		"empty":         "", "missing message": `{"error":{"type":"invalid_request_error"}}`,
+		"max tokens":              `{"error":{"message":"max_tokens: 9999999 > 64000"}}`,
+		"invalid model":           `{"error":{"message":"model: unknown model id"}}`,
+		"same message wrong code": `{"error":{"code":"invalid_request_error","message":"Upstream request failed","type":"invalid_request_error"}}`,
+		"diagnostic suffix":       `{"error":{"code":"upstream_error","message":"Upstream request failed: invalid field"}}`,
+		"wrong type":              `{"error":{"code":"upstream_error","message":"Upstream request failed","type":"content_filter"}}`,
+		"with param":              `{"error":{"code":"upstream_error","message":"Upstream request failed","param":"model"}}`,
+		"with detail":             `{"error":{"code":"upstream_error","message":"Upstream request failed","details":{"reason":"unsupported option"}}}`,
+		"envelope detail":         `{"error":{"code":"upstream_error","message":"Upstream request failed"},"detail":"invalid field"}`,
+		"empty":                   "", "missing message": `{"error":{"type":"invalid_request_error"}}`,
 	} {
 		t.Run(name, func(t *testing.T) { require.False(t, svc.shouldFailoverOn400([]byte(body))) })
 	}

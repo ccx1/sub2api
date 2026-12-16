@@ -112,6 +112,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return
 		}
 		for key, values := range attemptResponseHeaders {
+			c.Writer.Header().Del(key)
 			for _, value := range values {
 				c.Writer.Header().Add(key, value)
 			}
@@ -391,6 +392,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// both list the same call_id — counting both would ~2× the surcharge).
 	streamSearchSeen := make(map[string]struct{})
 	resultWithUsage := func() *openaiStreamingResult {
+		codexTurn(c, account).streamOutcome(sawTerminalEvent || sawFailedEvent, clientDisconnected, firstTokenMs)
 		if usage != nil && (clientDisconnected || !sawTerminalEvent || sawFailedEvent || (terminalEventType != "response.completed" && terminalEventType != "response.done")) {
 			usage.CacheReadKnown = false
 		}

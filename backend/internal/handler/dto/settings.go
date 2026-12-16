@@ -348,6 +348,7 @@ type SystemSettings struct {
 
 	// Available Channels feature switch (user-facing aggregate view)
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	VideoTasksEnabled        bool `json:"video_tasks_enabled"`
 
 	// Pelican showcase (user-facing gallery of scheduled Pelican HTML results)
 	PelicanShowcaseEnabled bool                          `json:"pelican_showcase_enabled"`
@@ -356,6 +357,7 @@ type SystemSettings struct {
 	// Subscription feature switch: gates the whole user-facing subscription surface
 	// (sidebar entries, purchase-page subscription tab, header badge, /subscriptions route).
 	SubscriptionEnabled bool `json:"subscription_enabled"`
+	BillingRedeemMerged bool `json:"billing_redeem_merged"`
 
 	// Shared account pool user entry switch (sidebar, /shared-pool route, user API).
 	SharedPoolEnabled bool `json:"shared_pool_enabled"`
@@ -500,9 +502,12 @@ type PublicSettings struct {
 	ChannelMonitorHideUserRanking        bool   `json:"channel_monitor_hide_user_ranking"`
 
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	VideoTasksEnabled        bool `json:"video_tasks_enabled"`
 	PelicanShowcaseEnabled   bool `json:"pelican_showcase_enabled"`
 
 	SubscriptionEnabled bool `json:"subscription_enabled"`
+	BillingRedeemMerged bool `json:"billing_redeem_merged"`
+	InvoiceEnabled      bool `json:"invoice_enabled"`
 	SharedPoolEnabled   bool `json:"shared_pool_enabled"`
 
 	ModelPlazaEnabled       bool `json:"model_plaza_enabled"`

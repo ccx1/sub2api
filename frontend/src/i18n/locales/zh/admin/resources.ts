@@ -334,6 +334,7 @@ export default {
         lottery_reward: '幸运抽奖获得',
         lottery_exchange: '幸运抽奖碎片兑换',
         lottery_purchase: '余额兑换抽奖次数',
+        invoice_fee: '开票手续费',
         lottery_chances: '抽奖次数',
         admin_concurrency: '并发数（管理员）'
       },

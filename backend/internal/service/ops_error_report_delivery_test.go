@@ -211,12 +211,21 @@ func TestOpsErrorReportDeliveryLazyOnceAndFailurePreservesAlert(t *testing.T) {
 					sends++
 					var payload resendSendEmailRequest
 					require.NoError(t, json.NewDecoder(request.Body).Decode(&payload))
-					require.Contains(t, payload.HTML, "GPT/OpenAI")
-					require.Contains(t, payload.Text, "GPT/OpenAI")
-					if queryError != nil {
-						require.Contains(t, payload.Text, "unavailable")
-					} else {
-						require.Contains(t, payload.Text, "Concurrency limit of 20")
+					for _, body := range []string{payload.HTML, payload.Text} {
+						require.Contains(t, body, "运维告警")
+						require.NotContains(t, body, "80.00%")
+						if queryError != nil {
+							require.Contains(t, body, "账号与分组明细暂时不可用")
+							require.NotContains(t, body, "North pool")
+							require.NotContains(t, body, "无异常")
+						} else {
+							require.Contains(t, body, "上游并发达到限制")
+							require.Contains(t, body, "North pool")
+							require.Contains(t, body, "Primary group")
+							require.Contains(t, body, "https://site.example.invalid/admin/usage?")
+							require.Contains(t, body, "account_id=42")
+							require.Contains(t, body, "group_id=7")
+						}
 					}
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"fixture"}`)), Header: make(http.Header)}, nil
 				}))
@@ -239,7 +248,7 @@ func TestOpsErrorReportDeliveryLazyOnceAndFailurePreservesAlert(t *testing.T) {
 				require.True(t, evaluator.maybeSendAlertEmail(t.Context(), nil, rule, event, window))
 				require.Equal(t, 2, sends)
 				require.Equal(t, 1, repo.queries)
-				require.Equal(t, 1, repo.platforms)
+				require.Zero(t, repo.platforms, "the digest must not query the partial platform denominator")
 				require.Equal(t, 1, repo.sent)
 			})
 		}

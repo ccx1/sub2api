@@ -11,6 +11,8 @@ afterEach(() => vi.restoreAllMocks())
 describe('minimal new feature preferences', () => {
   it('registers the current feature notice IDs without changing persisted identities', () => {
     expect(Object.values(NEW_FEATURE_NOTICES)).toEqual([
+      'load-balancer-control-panel-20261211',
+      'gemini-multiple-upstream-protocols-20261211',
       'pool-error-rate-guard-20261210',
       'bepusdt-embedded-payment-20261210',
       'bepusdt-rate-binance-20261210',

@@ -632,6 +632,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.AvailableChannelsEnabled != after.AvailableChannelsEnabled {
 		changed = append(changed, "available_channels_enabled")
 	}
+	if before.VideoTasksEnabled != after.VideoTasksEnabled {
+		changed = append(changed, "video_tasks_enabled")
+	}
 	if before.PelicanShowcaseEnabled != after.PelicanShowcaseEnabled {
 		changed = append(changed, "pelican_showcase_enabled")
 	}
@@ -640,6 +643,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.SubscriptionEnabled != after.SubscriptionEnabled {
 		changed = append(changed, "subscription_enabled")
+	}
+	if before.BillingRedeemMerged != after.BillingRedeemMerged {
+		changed = append(changed, "billing_redeem_merged")
 	}
 	if before.SharedPoolEnabled != after.SharedPoolEnabled {
 		changed = append(changed, "shared_pool_enabled")

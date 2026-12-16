@@ -1,4 +1,6 @@
 export const NEW_FEATURE_NOTICES = {
+  loadBalancer: 'load-balancer-control-panel-20261211',
+  geminiUpstreamProtocols: 'gemini-multiple-upstream-protocols-20261211',
   poolErrorGuard: 'pool-error-rate-guard-20261210',
 	bepusdtPayment: 'bepusdt-embedded-payment-20261210',
 	cryptoRateBinance: 'bepusdt-rate-binance-20261210',

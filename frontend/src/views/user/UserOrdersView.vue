@@ -1,11 +1,14 @@
 <template>
-  <AppLayout>
+  <component :is="embedded ? 'div' : AppLayout">
     <div class="space-y-4">
       <!-- Filters -->
       <div class="card p-4">
         <div class="flex flex-wrap items-center gap-3">
           <Select v-model="currentFilter" :options="statusFilters" class="w-36" @change="handlePageChange(1)" />
-          <div class="flex flex-1 items-center justify-end gap-2">
+          <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
+            <RouterLink v-if="appStore.cachedPublicSettings?.invoice_enabled === true" class="btn btn-secondary" to="/invoices">
+              <Icon name="document" size="sm" />{{ t('invoice.title') }}
+            </RouterLink>
             <button @click="fetchOrders" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
               <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
             </button>
@@ -78,10 +81,11 @@
         </div>
       </template>
     </BaseDialog>
-  </AppLayout>
+  </component>
 </template>
 
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { formatCreditValue } from '@/utils/creditDisplay'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'

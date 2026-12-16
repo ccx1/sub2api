@@ -8,6 +8,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/cyberevidence"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -296,6 +297,7 @@ func ProvideAccountTestService(
 	openAIGatewayService *OpenAIGatewayService,
 	settingService *SettingService,
 	pluginManager *PluginManager,
+	pelicanBank PelicanQuestionBankRepository,
 ) *AccountTestService {
 	service := NewAccountTestService(
 		accountRepo,
@@ -311,6 +313,7 @@ func ProvideAccountTestService(
 	service.SetOpenAIGatewayService(openAIGatewayService)
 	service.SetSettingService(settingService)
 	service.SetPluginManager(pluginManager)
+	service.SetPelicanQuestionBankRepository(pelicanBank)
 	if provider, ok := httpUpstream.(AstraGatewayRuntimeProvider); ok {
 		provider.SetAstraGatewayPreparer(service.prepareAstraGatewaySource)
 	}
@@ -900,8 +903,10 @@ func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo Sett
 	antigravity.SetUserAgentVersionResolver(svc.GetAntigravityUserAgentVersion)
 	// enforceCodexIdentityHeaders 是所有 Codex 出站路径共用的纯函数收口点，拿不到 ctx，
 	// 故注入无参解析器；解析器内部自带 60s TTL 缓存，热路径不触库。
-	SetCodexCanonicalUserAgentResolver(func() string {
+	setCodexVersionResolvers(func() string {
 		return svc.GetOpenAICodexCanonicalUserAgent(context.Background())
+	}, func() string {
+		return svc.codexCanonicalUserAgentWithDefault(context.Background(), codexNonOAuthDefaultVersion)
 	})
 	// Claude CLI 伪装版本号同理：运行期解析（面板手动值 → 后台同步值 → 内置基线），
 	// 解析器内部自带 60s TTL 缓存，热路径不触库。
@@ -1144,8 +1149,10 @@ func ProvideOpenAIGatewayOptions(excel *OpenAIExcelOAuthService, rpm RPMCache, g
 	}}
 }
 
-func ProvideContentModerationService(settings SettingRepository, repo ContentModerationRepository, hashes ContentModerationHashCache, groups GroupRepository, users UserRepository, proxies ProxyRepository, keys APIKeyAuthCacheInvalidator, email *EmailService, accounts AccountRepository) *ContentModerationService {
-	return NewContentModerationService(settings, repo, hashes, groups, users, proxies, keys, email, accounts)
+func ProvideContentModerationService(settings SettingRepository, repo ContentModerationRepository, hashes ContentModerationHashCache, groups GroupRepository, users UserRepository, proxies ProxyRepository, keys APIKeyAuthCacheInvalidator, email *EmailService, accounts AccountRepository, db *sql.DB, cipher SecretEncryptor, cfg *config.Config) *ContentModerationService {
+	service := NewContentModerationService(settings, repo, hashes, groups, users, proxies, keys, email, accounts)
+	ready := cfg != nil && cfg.Totp.EncryptionKeyConfigured
+	return service.WithCyberEvidence(cyberevidence.New(cyberevidence.NewSQLStore(db), cipher, ready))
 }
 
 func ProvideChannelMonitorV3Prober(repo ChannelMonitorV3Repository, runner *ChannelMonitorV3ProbeRunner, settings *SettingService, cfg *config.Config) *ChannelMonitorV3Prober {

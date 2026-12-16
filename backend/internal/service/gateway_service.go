@@ -709,10 +709,10 @@ type AudioUsage struct {
 }
 
 type ForwardResult struct {
-	ClaudeRecoveryAttempts []ClaudeRecoveryAttempt
+	ClaudeRecoveryAttempts     []ClaudeRecoveryAttempt
 	ClaudeRecoveryNoFinalUsage bool
-	antiDistillationRequestID string
-	RequestID                 string
+	antiDistillationRequestID  string
+	RequestID                  string
 	// UpstreamHeaders 是直接上游的响应头，用于按账户配置解析上游请求标识。
 	UpstreamHeaders    http.Header
 	UsageUnavailable   bool
@@ -1582,7 +1582,8 @@ func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *
 
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
 	cacheKey := modelsListCacheKey(groupID, platform)
-	if s.modelsListCache != nil {
+	useCache := s.modelsListCache != nil && !apiKeyAccountsRestricted(ctx)
+	if useCache {
 		if cached, found := s.modelsListCache.Get(cacheKey); found {
 			if models, ok := cached.([]string); ok {
 				modelsListCacheHitTotal.Add(1)
@@ -1594,6 +1595,12 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 
 	accounts, err := s.listModelCatalogAccounts(ctx, groupID)
 
+	if apiKeyAccountsRestricted(ctx) {
+		accounts = filterAPIKeyGroupAccounts(ctx, accounts)
+		if err != nil || len(accounts) == 0 {
+			return []string{}
+		}
+	}
 	if err != nil || len(accounts) == 0 {
 		return nil
 	}
@@ -1611,6 +1618,9 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		accounts = filtered
 	}
 
+	if apiKeyAccountsRestricted(ctx) && len(accounts) == 0 {
+		return []string{}
+	}
 	// Collect unique models from all accounts
 	modelSet := make(map[string]struct{})
 	hasAnyMapping := false
@@ -1673,7 +1683,7 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 	}
 	if !hasAnyMapping {
-		if s.modelsListCache != nil {
+		if useCache {
 			s.modelsListCache.Set(cacheKey, []string(nil), s.modelsListCacheTTL)
 			modelsListCacheStoreTotal.Add(1)
 		}
@@ -1697,7 +1707,7 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 	}
 
-	if s.modelsListCache != nil {
+	if useCache {
 		s.modelsListCache.Set(cacheKey, cloneStringSlice(models), s.modelsListCacheTTL)
 		modelsListCacheStoreTotal.Add(1)
 	}
@@ -1732,7 +1742,8 @@ func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, gro
 	}
 
 	cacheKey := compositeModelOwnershipCacheKey(groupID, model)
-	if s.modelsListCache != nil {
+	useCache := s.modelsListCache != nil && !apiKeyAccountsRestricted(ctx)
+	if useCache {
 		if cached, found := s.modelsListCache.Get(cacheKey); found {
 			if ownership, ok := cached.(CompositeModelOwnership); ok {
 				return cloneCompositeModelOwnership(ownership), nil
@@ -1746,6 +1757,7 @@ func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, gro
 	if err != nil {
 		return CompositeModelOwnership{}, err
 	}
+	accounts = filterAPIKeyGroupAccounts(ctx, accounts)
 
 	strongPlatforms := make(map[string]struct{})
 	wildcardPlatforms := make(map[string]struct{})
@@ -1795,7 +1807,7 @@ func (s *GatewayService) resolveCompositeModelOwnership(ctx context.Context, gro
 		}
 	}
 
-	if s.modelsListCache != nil {
+	if useCache {
 		s.modelsListCache.Set(cacheKey, cloneCompositeModelOwnership(ownership), s.modelsListCacheTTL)
 	}
 	return ownership, nil
@@ -1842,6 +1854,7 @@ func (s *GatewayService) GetSchedulablePlatforms(ctx context.Context, groupID *i
 	if err != nil {
 		return platforms
 	}
+	accounts = filterAPIKeyGroupAccounts(ctx, accounts)
 
 	for _, acc := range accounts {
 		platform := strings.TrimSpace(acc.Platform)

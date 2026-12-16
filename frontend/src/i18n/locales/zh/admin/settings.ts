@@ -137,6 +137,10 @@ export default {
           retentionDaysHint: '1–90 天',
           independentNote: '展示的作品是单独保存的副本，不受测试记录「保留 N 份、超过 7 天清理」的影响，删掉测试计划后也会继续展示，直到按这里的规则清理。',
         },
+        billingRedeemMerge: {
+          title: '合并订单与兑换',
+          hint: '开启后，侧栏只显示「账单与兑换」，隐藏独立「我的订单」入口；关闭后分别显示「我的订单」与「兑换码」。默认关闭，保存后生效。',
+        },
         siteBillingMode: {
           title: '站点类型',
           description: '决定用户端提供哪些购买方式。默认「充值 & 订阅」。',

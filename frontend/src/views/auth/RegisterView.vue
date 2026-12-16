@@ -105,7 +105,7 @@
               :disabled="registrationActionDisabled"
               class="input pl-11 pr-11"
               :class="{ 'input-error': errors.confirmPassword }"
-              :placeholder="t('auth.confirmPasswordPlaceholder')"
+              :placeholder="t('auth.confirmRegisterPasswordPlaceholder')"
             />
             <button
               type="button"
@@ -263,7 +263,7 @@
         </div>
 
         <!-- Turnstile Widget -->
-        <div v-if="captchaEnabled" data-testid="registration-turnstile">
+        <div v-if="captchaEnabled" v-show="!showAgreementModal" data-testid="registration-turnstile">
           <TurnstileWidget
             ref="turnstileRef"
             :turnstile-enabled="turnstileEnabled"

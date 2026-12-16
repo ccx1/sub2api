@@ -124,6 +124,11 @@ export const FeatureFlags = {
     mode: 'opt-in',
     label: 'Model Plaza',
   }),
+  videoTasks: defineFlag({
+    key: 'video_tasks_enabled',
+    mode: 'opt-in',
+    label: 'Video Tasks',
+  }),
   pluginManagement: defineFlag({
     key: 'plugin_management_enabled',
     mode: 'opt-in',
@@ -133,6 +138,16 @@ export const FeatureFlags = {
     key: 'payment_enabled',
     mode: 'opt-out',
     label: 'Payment',
+  }),
+  billingRedeemMerged: defineFlag({
+    key: 'billing_redeem_merged',
+    mode: 'opt-in',
+    label: 'Combined Orders and Redemption',
+  }),
+  invoice: defineFlag({
+    key: 'invoice_enabled',
+    mode: 'opt-in',
+    label: 'Self-service invoices',
   }),
   riskControl: defineFlag({
     key: 'risk_control_enabled',

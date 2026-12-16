@@ -1473,6 +1473,9 @@ func writeGrokMediaResponse(c *gin.Context, resp *http.Response, body []byte, fi
 	if contentType == "" {
 		contentType = "application/json"
 	}
+	if resp.StatusCode >= 200 && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		c.Header("Content-Length", strconv.Itoa(len(body)))
+	}
 	c.Data(resp.StatusCode, contentType, body)
 }
 

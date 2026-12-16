@@ -6,6 +6,7 @@ export default {
     reload: 'Reload settings', retry: 'Retry', refresh: 'Refresh', search: 'Search', loading: 'Loading…', failed: 'Operation failed. Please retry.',
     status: 'Status', actions: 'Actions', all: 'All', id: 'ID', time: 'Time', unlimited: 'Unlimited' },
   admin: {
+    grandPrize: 'Mark as grand prize', grandPrizeHint: 'Highlights this prize only after a win, without changing pool order, draw odds or stock.',
     couponTemplate: 'Coupon template', chooseCoupon: 'Choose a coupon template', couponUnavailable: 'Issuance unavailable',
     couponsFailed: 'Could not load coupon templates', noCouponTemplates: 'No templates yet. Create one in Recharge coupons first.',
     couponHint: 'Each win issues one coupon, valid from issuance. Template and lifetime user caps apply. Disabled or exhausted templates roll back the whole draw without spending chances, including all ten results in a batch.',
@@ -87,6 +88,7 @@ export default {
     }
   },
   user: {
+    grandPrize: 'Grand prize', grandPrizeResult: 'Congratulations on your grand prize', grandPrizeCount: '{count} grand prizes won',
     couponPrize: '{name} · 1 coupon', couponDelivered: 'The coupon is in your account and can be used for a recharge', myCoupons: 'View my coupons',
     guaranteed: 'Guaranteed win',
     prizePool: 'Prize pool', viewPrizePool: 'View prize pool', prizePoolEmpty: 'No prizes to display', previousPrizes: 'Previous prizes', nextPrizes: 'Next prizes',

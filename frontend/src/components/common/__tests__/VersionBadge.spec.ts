@@ -14,6 +14,7 @@ vi.mock('@/stores', async () => ({
   useAuthStore: () => auth
 }))
 vi.mock('@/api/admin/system', () => ({
+  getVersion: vi.fn(async () => ({ version: '0.2.8.17', in_progress: false, restart_required: false })),
   checkUpdates: vi.fn(), performUpdate: vi.fn(), restartService: vi.fn(),
   getRollbackVersions: vi.fn(), rollback: vi.fn()
 }))
@@ -47,7 +48,7 @@ function options(locale = 'zh') {
   return { global: { plugins: [pinia, createI18n({ legacy: false, locale, messages })] } }
 }
 
-beforeEach(() => { vi.clearAllMocks(); auth.isAdmin = true; localStorage.clear() })
+beforeEach(() => { vi.clearAllMocks(); auth.isAdmin = true; localStorage.clear(); sessionStorage.clear() })
 
 describe('VersionBadge sources', () => {
   it.each([[false, false], [true, false], [false, true], [true, true]])(
@@ -276,7 +277,7 @@ describe('VersionBadge sources', () => {
     await wrapper.findAll('button').find(button => button.text() === '立即更新')!.trigger('click')
     await flushPromises()
     expect(performUpdate).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('更新完成')
+    expect(wrapper.text()).toContain('服务待重启')
     expect(wrapper.get('[data-testid="version-badge"]').text()).toBe('v0.2.8.17')
     wrapper.unmount()
   })

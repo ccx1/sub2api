@@ -105,6 +105,7 @@ export interface FragmentWallet {
 }
 
 export interface PrizeSnapshot {
+  is_grand_prize?: boolean
   guarantee_mode?: GuaranteeMode
   id: string
   name: string

@@ -250,6 +250,10 @@ func loadCodexGroupCatalogAccounts(ctx context.Context, repo AccountRepository, 
 	if repo == nil {
 		return nil, nil, nil
 	}
+	defer func() {
+		visible = filterAPIKeyGroupAccounts(ctx, visible)
+		catalog = filterAPIKeyGroupAccounts(ctx, catalog)
+	}()
 	visible, err = repo.ListSchedulableByGroupID(ctx, groupID)
 	if err != nil {
 		return nil, nil, err
@@ -1878,7 +1882,7 @@ func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Contex
 
 	clientVersion = strings.TrimSpace(clientVersion)
 	if clientVersion == "" {
-		clientVersion = CodexCanonicalClientVersion()
+		clientVersion = resolveCodexAccountIdentity(credAccount, "").version
 	}
 
 	requestEndpoint := chatgptCodexModelsURL
@@ -1937,7 +1941,7 @@ func (s *OpenAIGatewayService) fetchNativeCodexModelsManifest(ctx context.Contex
 	if !useAPIKeyUpstream {
 		overrideUA = credAccount.GetOpenAIUserAgent()
 	}
-	identity := resolveCodexOutboundIdentity(overrideUA)
+	identity := resolveCodexAccountIdentity(credAccount, overrideUA)
 	headers.Set("Originator", identity.originator)
 	headers.Set("User-Agent", identity.userAgent)
 	// Version 头优先与 client_version 查询参数同源：客户端自报版本合法且不低于上游

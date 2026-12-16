@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 33 // 包含主组与附加组，旧快照必须重新读取授权集合。
+const apiKeyAuthSnapshotVersion = 34 // 旧快照必须重新读取管理员账号名单，避免遗漏限制。
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -367,6 +368,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 		ReasoningEffort:   apiKey.ReasoningEffort,
 		AllowLongContext:  apiKey.AllowLongContext,
 		ContextTokenLimit: apiKey.ContextTokenLimit,
+		AllowedAccountIDs: slices.Clone(apiKey.AllowedAccountIDs),
 		Quota:             apiKey.Quota,
 		QuotaUsed:         apiKey.QuotaUsed,
 		ExpiresAt:         apiKey.ExpiresAt,
@@ -495,6 +497,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 		ReasoningEffort:   snapshot.ReasoningEffort,
 		AllowLongContext:  snapshot.AllowLongContext,
 		ContextTokenLimit: snapshot.ContextTokenLimit,
+		AllowedAccountIDs: slices.Clone(snapshot.AllowedAccountIDs),
 		Quota:             snapshot.Quota,
 		QuotaUsed:         snapshot.QuotaUsed,
 		ExpiresAt:         snapshot.ExpiresAt,

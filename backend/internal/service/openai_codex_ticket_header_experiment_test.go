@@ -17,12 +17,15 @@ func TestCodexTicketExperimentHeadersFollowAccountIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, canonical, custom, originator, version string
 		force, disableEnforcement                           bool
+		preserveCustomUA                                    bool
 	}{
-		{name: "astra minimum", model: "gpt-6-astra", originator: openai.CodexCLIOriginator, version: "0.153.4"},
-		{name: "account identity", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: "0.153.4"},
-		{name: "account identity without enforcement", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", disableEnforcement: true, originator: "codex_vscode", version: "0.153.4"},
+		{name: "astra minimum", model: "gpt-6-astra", canonical: buildCodexCLIUserAgent("0.146.0"), originator: openai.CodexCLIOriginator, version: "0.153.4"},
+		{name: "astra default", model: "gpt-6-astra", originator: openai.CodexCLIOriginator, version: codexCLIVersion},
+		{name: "account identity", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: codexCLIVersion},
+		{name: "astra minimum without enforcement", model: "gpt-6-astra", canonical: buildCodexCLIUserAgent("0.146.0"), custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", disableEnforcement: true, originator: "codex_vscode", version: "0.153.4"},
+		{name: "account identity without enforcement", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", disableEnforcement: true, preserveCustomUA: true, originator: "codex_vscode", version: codexCLIVersion},
 		{name: "current version", model: "gpt-6-astra", canonical: "codex-tui/0.200.1 (Linux; x86_64) xterm", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: "0.200.1"},
-		{name: "force canonical", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", force: true, originator: openai.CodexCLIOriginator, version: "0.153.4"},
+		{name: "force canonical", model: "gpt-6-astra", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", force: true, originator: openai.CodexCLIOriginator, version: codexCLIVersion},
 		{name: "other model", model: "gpt-5.6-sol", custom: "codex_vscode/0.125.0 (Windows 11; x86_64) vscode", originator: "codex_vscode", version: codexCLIVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +47,12 @@ func TestCodexTicketExperimentHeadersFollowAccountIdentity(t *testing.T) {
 			require.Equal(t, pairedOriginator, req.Header.Get("originator"))
 			require.Equal(t, pairedUA, req.Header.Get("user-agent"))
 			require.Equal(t, tc.version, req.Header.Get("version"))
-			require.Equal(t, tc.version, openai.CodexUserAgentVersion(req.Header.Get("user-agent")))
+			if tc.preserveCustomUA {
+				// 关闭统一版本且无需最低版本修正时，沿用管理员显式指定的完整 UA。
+				require.Equal(t, tc.custom, req.Header.Get("user-agent"))
+			} else {
+				require.Equal(t, tc.version, openai.CodexUserAgentVersion(req.Header.Get("user-agent")))
+			}
 			if tc.custom != "" && !tc.force {
 				require.Contains(t, req.Header.Get("user-agent"), "(Windows 11; x86_64) vscode")
 			}

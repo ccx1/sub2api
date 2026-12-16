@@ -2770,9 +2770,9 @@ func TestOpenAIGatewayService_APIKeyPassthrough_PreservesBodyAndUsesResponsesEnd
 	require.Equal(t, "https://api.openai.com/v1/responses", upstream.lastReq.URL.String())
 	require.Equal(t, "Bearer sk-api-key", upstream.lastReq.Header.Get("Authorization"))
 	// 标准 OpenAI API-key 也使用统一身份；透传保留的是请求体和协议字段。
-	require.Equal(t, CodexCanonicalUserAgent(), upstream.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, buildCodexCLIUserAgent(codexNonOAuthDefaultVersion), upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, openai.CodexDefaultOriginator, upstream.lastReq.Header.Get("Originator"))
-	require.Equal(t, CodexCanonicalClientVersion(), upstream.lastReq.Header.Get("Version"))
+	require.Equal(t, codexNonOAuthDefaultVersion, upstream.lastReq.Header.Get("Version"))
 	require.Equal(t, "remote_compaction_v2", upstream.lastReq.Header.Get("x-codex-beta-features"))
 	require.Equal(t, "window-passthrough", upstream.lastReq.Header.Get("X-Codex-Window-ID"))
 	require.Equal(t, "installation-passthrough", upstream.lastReq.Header.Get("X-Codex-Installation-ID"))

@@ -29,6 +29,7 @@ import (
 
 type Application struct {
 	Server        *http.Server
+	Lifecycle     *server.Lifecycle
 	PromptAudit   *securityaudit.PromptService
 	PluginManager *service.PluginManager
 	Cleanup       func()
@@ -61,7 +62,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		provideCleanup,
 
 		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup"),
+		wire.Struct(new(Application), "Server", "Lifecycle", "PromptAudit", "PluginManager", "Cleanup"),
 	)
 	return nil, nil
 }
@@ -98,6 +99,7 @@ func provideCleanup(
 	opsScheduledReport *service.OpsScheduledReportService,
 	opsSystemLogSink *service.OpsSystemLogSink,
 	opsService *service.OpsService,
+	contentModeration *service.ContentModerationService,
 	opsIngressReject *service.OpsIngressRejectAggregator,
 	apiKeyService *service.APIKeyService,
 	concurrencyService *service.ConcurrencyService,
@@ -167,6 +169,12 @@ func provideCleanup(
 
 		// 应用层清理步骤可并行执行，基础设施资源（Redis/Ent）最后按顺序关闭。
 		parallelSteps := []cleanupStep{
+			{"ContentModerationService", func() error {
+				if contentModeration != nil {
+					contentModeration.Stop()
+				}
+				return nil
+			}},
 			{"BEpusdtCollection", func() error { bepusdt.Stop(); return nil }},
 			{"KeyRiskService", func() error { adminSettings.StopKeyRisk(); return nil }},
 			{"AccountTokenGuardV2Service", func() error {

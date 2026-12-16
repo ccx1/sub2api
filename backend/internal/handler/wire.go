@@ -177,6 +177,7 @@ func ProvideOpenAIGatewayHandler(
 	coordinator *securityaudit.Coordinator,
 	securityPolicyService *service.SecurityPolicyService,
 	compositeResolver *service.CompositeRouteResolver,
+	videoTasks service.VideoTaskRepository,
 ) *OpenAIGatewayHandler {
 	gatewayService.SetPluginManager(pluginManager)
 	h := NewOpenAIGatewayHandler(gatewayService, concurrencyService, billingCacheService, apiKeyService,
@@ -185,6 +186,7 @@ func ProvideOpenAIGatewayHandler(
 	h.securityAuditCoordinator = coordinator
 	h.securityPolicyService = securityPolicyService
 	h.grokMediaEligibilityProber = grokQuotaService
+	h.videoTasks = videoTasks
 	return h
 }
 
@@ -227,6 +229,7 @@ func ProvideAdminSettingHandler(settingService *service.SettingService, emailSer
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	videoTaskHandler *VideoTaskHandler,
 	lotteryHandler *LotteryHandler,
 	sharedPoolHandler *SharedPoolHandler,
 	authHandler *AuthHandler,
@@ -259,6 +262,7 @@ func ProvideHandlers(
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
 	return &Handlers{
+		VideoTask:        videoTaskHandler,
 		Lottery:          lotteryHandler,
 		SharedPool:       sharedPoolHandler,
 		Auth:             authHandler,
@@ -291,6 +295,7 @@ func ProvideHandlers(
 
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
+	ProvideVideoTaskHandler,
 	NewLotteryHandler,
 	admin.NewLotteryHandler,
 	ProvideSharedPoolHandler,

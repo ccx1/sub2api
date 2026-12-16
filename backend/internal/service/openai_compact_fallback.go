@@ -269,6 +269,13 @@ func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
 	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(retryBody, "model").String()), currentModel) {
 		return currentBody, "", false
 	}
+	if usesCodexOAuthCompat(account) {
+		mapping := codexInstructionMapping{source: currentModel, target: fallbackModel}
+		retryBody, err = mapping.compactRetry(c, account, retryBody)
+		if err != nil {
+			return currentBody, "", false
+		}
+	}
 	return retryBody, fallbackModel, true
 }
 

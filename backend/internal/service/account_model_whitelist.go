@@ -51,10 +51,12 @@ func (s *AccountTestService) SyncUpstreamModelWhitelist(ctx context.Context, acc
 			mapping[alias] = target
 		}
 	}
+	changed := !maps.Equal(account.GetModelMapping(), mapping)
 	if err := writer.ApplyAccountModelWhitelist(ctx, account, mapping); err != nil {
 		return nil, err
 	}
-	return &UpstreamModelCatalog{Models: models, DiscoverySource: "upstream"}, nil
+	applied := true
+	return &UpstreamModelCatalog{Models: models, DiscoverySource: "upstream", Applied: &applied, Changed: &changed}, nil
 }
 
 func (s *AccountTestService) fetchReadonlyWhitelistModels(ctx context.Context, account *Account) ([]string, []byte, error) {

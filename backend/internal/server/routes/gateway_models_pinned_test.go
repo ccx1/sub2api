@@ -99,7 +99,8 @@ func TestGatewayRoutesPinnedModelsDispatchesOrdinaryAndCodexRequests(t *testing.
 		require.Equal(t, "ordinary-upstream-model", response.Data[0].ID)
 	}
 	var nativeETag string
-	for _, path := range []string{"/v1/models?format=codex", "/models?format=codex", "/v1/models?format=codex&client_version=", "/v1/models?client_version=" + service.CodexCanonicalClientVersion(), "/models?client_version=" + service.CodexCanonicalClientVersion(), "/backend-api/codex/models"} {
+	// 固定目录使用 API Key 上游，默认查询与显式传入原版本应命中同一缓存。
+	for _, path := range []string{"/v1/models?format=codex", "/models?format=codex", "/v1/models?format=codex&client_version=", "/v1/models?client_version=0.146.0", "/models?client_version=0.146.0", "/backend-api/codex/models"} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
@@ -132,6 +133,11 @@ func TestGatewayRoutesPinnedModelsDispatchesOrdinaryAndCodexRequests(t *testing.
 	require.Equal(t, http.StatusNotModified, w.Code)
 	require.EqualValues(t, 1, upstream.ordinaryCalls.Load())
 	require.EqualValues(t, 1, upstream.codexCalls.Load())
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/models?client_version="+service.CodexCanonicalClientVersion(), nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.EqualValues(t, 2, upstream.codexCalls.Load(), "explicit version has a separate manifest")
 }
 
 type automaticCatalogRoutesUpstream struct {

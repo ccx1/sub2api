@@ -39,6 +39,48 @@ func IsOpenAIVideoTaskID(id string) bool {
 	return err == nil
 }
 
+// 只有与已验证任务号一致的字段才是别名；独立追踪号和元数据保持原值。
+func rewriteOpenAIVideoTask(body []byte, upstreamID, publicID, contentURL string) ([]byte, error) {
+	root := gjson.ParseBytes(body)
+	for _, prefix := range []string{"", "data."} {
+		obj := root
+		if prefix != "" {
+			obj = root.Get("data")
+			if !obj.IsObject() {
+				continue
+			}
+		}
+		for _, key := range []string{"id", "task_id", "request_id", "url", "status_url", "poll_url", "task_url"} {
+			value := obj.Get(key)
+			if value.Type != gjson.String {
+				continue
+			}
+			replacement := publicID
+			if key == "id" || key == "task_id" || key == "request_id" {
+				if value.Str != upstreamID {
+					continue
+				}
+			} else {
+				u, err := url.Parse(value.Str)
+				if err != nil || contentURL == "" {
+					continue
+				}
+				path := strings.TrimSuffix(u.Path, "/")
+				if !strings.HasSuffix(path, "/videos/"+upstreamID) && !strings.HasSuffix(path, "/videos/generations/"+upstreamID) {
+					continue
+				}
+				replacement = strings.TrimSuffix(contentURL, "/content")
+			}
+			var err error
+			body, err = sjson.SetBytes(body, prefix+key, replacement)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rewriteGrokMediaVideoContentURLs(body, upstreamID, contentURL), nil
+}
+
 func (s *OpenAIGatewayService) HasOpenAIVideoAccount(ctx context.Context, groupID *int64, platform string) (bool, error) {
 	accounts, err := s.listSchedulableAccounts(ctx, groupID, platform)
 	if err != nil {
@@ -238,14 +280,13 @@ func (s *OpenAIGatewayService) ForwardOpenAIVideo(
 		return nil, nil, fmt.Errorf("OpenAI Videos returned a different task ID")
 	}
 
-	responseBody, err = sjson.SetBytes(responseBody, "id", result.ResponseID)
+	contentURL := grokMediaContentProxyURL(c, result.ResponseID)
+	responseBody, err = rewriteOpenAIVideoTask(responseBody, upstreamTaskID, result.ResponseID, contentURL)
 	if err != nil {
 		return nil, nil, err
 	}
-	contentURL := grokMediaContentProxyURL(c, result.ResponseID)
-	responseBody = rewriteGrokMediaVideoContentURLs(responseBody, upstreamTaskID, contentURL)
 	for _, field := range []string{"url", "metadata.url", "download_url", "video_url"} {
-		if value := gjson.GetBytes(responseBody, field); value.Type == gjson.String && strings.TrimSpace(value.String()) != "" {
+		if value := gjson.GetBytes(responseBody, field); value.Type == gjson.String && strings.TrimSpace(value.String()) != "" && value.Str != strings.TrimSuffix(contentURL, "/content") {
 			responseBody, err = sjson.SetBytes(responseBody, field, contentURL)
 			if err != nil {
 				return nil, nil, err

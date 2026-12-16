@@ -1526,6 +1526,17 @@ func (h *GatewayHandler) singleGroupModels(c *gin.Context) {
 	if forcedPlatform, ok := middleware2.GetForcePlatformFromContext(c); ok && strings.TrimSpace(forcedPlatform) != "" {
 		platform = forcedPlatform
 	}
+	if apiKey != nil && len(apiKey.AllowedAccountIDs) > 0 {
+		probePlatform := platform
+		if platform == service.PlatformComposite {
+			probePlatform = ""
+		}
+		catalog := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, probePlatform)
+		if catalog != nil && len(catalog) == 0 {
+			writeModelsList(c, platform, []string{})
+			return
+		}
+	}
 
 	if platform == service.PlatformOpenAI && apiKey != nil && apiKey.Group != nil &&
 		apiKey.Group.Platform == service.PlatformOpenAI && apiKey.Group.CodexModelsManifestConfig.Enabled {
@@ -1553,6 +1564,10 @@ func (h *GatewayHandler) singleGroupModels(c *gin.Context) {
 
 	// Get available models from account configurations for the selected group platform.
 	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
+	if availableModels != nil && len(availableModels) == 0 {
+		writeModelsList(c, platform, availableModels)
+		return
+	}
 	if platform == service.PlatformAnthropic {
 		var group *service.Group
 		if apiKey != nil {
@@ -1624,6 +1639,19 @@ func (h *GatewayHandler) CodexModels(c *gin.Context) {
 		forcedPlatform = strings.TrimSpace(value)
 	}
 	modelIDs := h.codexModelIDsForGroup(c.Request.Context(), apiKey.Group, forcedPlatform)
+	if len(apiKey.AllowedAccountIDs) > 0 {
+		platform := forcedPlatform
+		if platform == "" {
+			platform = apiKey.Group.Platform
+		}
+		if platform == service.PlatformComposite {
+			platform = ""
+		}
+		catalog := h.gatewayService.GetAvailableModels(c.Request.Context(), &apiKey.Group.ID, platform)
+		if catalog != nil && len(catalog) == 0 {
+			modelIDs = []string{}
+		}
+	}
 	modelIDs = service.FilterCodexModelIDsForGroup(modelIDs, apiKey.Group)
 	modelIDs = service.FilterUserGroupDeniedModelIDs(modelIDs, apiKey.DeniedModelsInGroup())
 	body, err := h.gatewayService.BuildCodexModelsManifestForGroup(
@@ -1673,6 +1701,9 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 	}
 
 	availableModels := h.gatewayService.GetAvailableModels(ctx, groupID, platform)
+	if availableModels != nil && len(availableModels) == 0 {
+		return availableModels
+	}
 	fallbackModels := defaultCodexModelIDsForPlatform(platform)
 	if group.ModelAllowlistEnabled() {
 		return group.ModelAllowlist.FilterForListing(modelListingSource(platform, availableModels, fallbackModels))
@@ -1698,7 +1729,7 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 			continue
 		}
 		platformModels := h.gatewayService.GetAvailableModels(ctx, groupID, platform)
-		if len(platformModels) == 0 && (platform != service.PlatformOpenAI || platformModels == nil) {
+		if platformModels == nil {
 			// CN 供应商没有静态默认模型列表（defaultModelIDsForPlatform 的
 			// default 分支是 Claude 列表），composite 下只暴露账号映射键。
 			if _, ok := schedulablePlatforms[platform]; ok && !service.IsMultiProtocolAPIKeyProvider(platform) {
@@ -1847,7 +1878,7 @@ func writeOpenAIModelsList(c *gin.Context, modelIDs []string) {
 // 与平台默认列表（fallbackModels）。账号映射为空时回落默认列表；Anthropic
 // 平台两者取并集，其余平台以账号映射键为准。
 func modelListingSource(platform string, availableModels, fallbackModels []string) []string {
-	if platform == service.PlatformOpenAI && availableModels != nil {
+	if availableModels != nil && (platform == service.PlatformOpenAI || len(availableModels) == 0) {
 		return availableModels
 	}
 	if len(availableModels) == 0 {

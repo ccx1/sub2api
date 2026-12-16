@@ -52,6 +52,8 @@ type APIKey struct {
 	AllowLongContext bool `json:"allow_long_context,omitempty"`
 	// ContextTokenLimit holds the value of the "context_token_limit" field.
 	ContextTokenLimit int `json:"context_token_limit,omitempty"`
+	// AllowedAccountIds holds the value of the "allowed_account_ids" field.
+	AllowedAccountIds []int64 `json:"allowed_account_ids,omitempty"`
 	// Quota limit in USD for this API key (0 = unlimited)
 	Quota float64 `json:"quota,omitempty"`
 	// Used quota amount in USD
@@ -131,7 +133,7 @@ func (*APIKey) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case apikey.FieldIPWhitelist, apikey.FieldIPBlacklist, apikey.FieldModelMapping:
+		case apikey.FieldIPWhitelist, apikey.FieldIPBlacklist, apikey.FieldModelMapping, apikey.FieldAllowedAccountIds:
 			values[i] = new([]byte)
 		case apikey.FieldAllowLongContext:
 			values[i] = new(sql.NullBool)
@@ -268,6 +270,14 @@ func (_m *APIKey) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field context_token_limit", values[i])
 			} else if value.Valid {
 				_m.ContextTokenLimit = int(value.Int64)
+			}
+		case apikey.FieldAllowedAccountIds:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field allowed_account_ids", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.AllowedAccountIds); err != nil {
+					return fmt.Errorf("unmarshal field allowed_account_ids: %w", err)
+				}
 			}
 		case apikey.FieldQuota:
 			if value, ok := values[i].(*sql.NullFloat64); !ok {
@@ -449,6 +459,9 @@ func (_m *APIKey) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("context_token_limit=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ContextTokenLimit))
+	builder.WriteString(", ")
+	builder.WriteString("allowed_account_ids=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AllowedAccountIds))
 	builder.WriteString(", ")
 	builder.WriteString("quota=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Quota))

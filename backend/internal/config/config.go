@@ -795,6 +795,7 @@ type PricingConfig struct {
 }
 
 type ServerConfig struct {
+	ReadinessTimeoutSeconds int `mapstructure:"readiness_timeout_seconds"`
 	Host                     string    `mapstructure:"host"`
 	Port                     int       `mapstructure:"port"`
 	Mode                     string    `mapstructure:"mode"`                  // debug/release
@@ -2313,6 +2314,7 @@ func setDefaults() {
 	viper.SetDefault("server.enable_server_timing", false)
 	viper.SetDefault("server.frontend_url", "")
 	viper.SetDefault("server.read_header_timeout", 10) // 10秒读取请求头
+	viper.SetDefault("server.readiness_timeout_seconds", 1)
 	viper.SetDefault("server.max_header_bytes", 64*1024)
 	viper.SetDefault("server.idle_timeout", 120) // 120秒空闲超时
 	viper.SetDefault("server.max_request_body_size", int64(256*1024*1024))

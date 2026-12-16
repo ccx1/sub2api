@@ -33,6 +33,10 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 		return nil, err
 	}
 
+	if account.UsesGeminiUpstreamBridge() {
+		return s.forwardGeminiCompatible(ctx, c, account, body, APIProtocolChatCompletions)
+	}
+
 	startTime := time.Now()
 
 	var ccReq apicompat.ChatCompletionsRequest

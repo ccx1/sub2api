@@ -22,14 +22,22 @@
         <Select data-testid="question-select" :model-value="questionKind" :options="questionOptions" :disabled="running" @update:model-value="selectQuestion" />
         <p v-if="questionKind === 'candy'" class="mt-2 text-xs text-gray-500">{{ t('admin.accounts.pelicanTest.candyHint') }}</p>
       </div>
+      <div v-if="questionKind === 'pelican'" class="space-y-2">
+        <label class="input-label">{{ t('pelicanQuestionBank.mode') }}</label>
+        <Select data-testid="manual-prompt-mode" :model-value="promptMode" :options="promptModeOptions" :disabled="running" @update:model-value="selectPromptMode" />
+        <p v-if="promptMode === 'random'" class="input-hint">{{ t('pelicanQuestionBank.manualHint') }}</p>
+      </div>
+      <p v-if="preparationError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ preparationError }}</p>
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
         <TextArea
+          v-if="promptMode !== 'random'"
           v-model="prompt"
           :label="t('admin.accounts.pelicanTest.promptLabel')"
           :disabled="running"
           :rows="5"
           :hint="t('admin.accounts.pelicanTest.promptHint')"
         />
+        <div v-else class="whitespace-pre-wrap break-words rounded border border-gray-200 p-3 text-sm dark:border-dark-600" data-testid="manual-random-question">{{ manualQuestion?.prompt || t('pelicanQuestionBank.pendingQuestion') }}</div>
         <div class="space-y-3">
           <Select
             v-model="modelId"
@@ -92,7 +100,7 @@
 
       <ScheduledTestsPanel v-if="show && account && activeTab === 'schedule'" :key="account.id" :show="true" embedded
         :account-id="account.id" :default-model="modelId" :model-options="[{ value: modelId, label: modelId }]"
-        :pelican-config="{ question_kind: questionKind, prompt, reasoning_effort: reasoningEffort, parallel_count: Number(parallelCount) }"
+        :pelican-config="{ question_kind: questionKind, prompt_mode: promptMode, prompt, reasoning_effort: reasoningEffort, parallel_count: Number(parallelCount) }"
         :disabled="running" @preview="previewScheduled" @history="scheduledRecords = $event" />
       <div v-else-if="activeTab === 'history'" class="space-y-2">
         <button v-for="result in scheduledRecords" :key="`scheduled-${result.id}`" type="button"
@@ -143,6 +151,11 @@
               <div>{{ t(run.source === 'scheduled' ? 'admin.accounts.pelicanTest.sourceScheduled' : 'admin.accounts.pelicanTest.sourceManual') }} · {{ run.modelId || '—' }} / {{ run.reasoningEffort || '—' }}</div>
               <div>{{ t('admin.accounts.pelicanTest.generatedAt') }}：{{ run.startedAt ? formatDate(run.startedAt) : '—' }}</div>
               <div>{{ t('admin.accounts.pelicanTest.duration') }}：{{ run.durationMs == null ? '—' : `${(run.durationMs / 1000).toFixed(1)} s` }}</div>
+              <div v-if="run.pelicanQuestion">{{ run.pelicanQuestion.id }} · {{ run.pelicanQuestion.version }}</div>
+              <details v-if="run.pelicanQuestion?.criteria.length">
+                <summary class="cursor-pointer">{{ t('pelicanQuestionBank.review', { count: run.pelicanQuestion.criteria.length }) }}</summary>
+                <ul class="ml-4 list-disc"><li v-for="criterion in run.pelicanQuestion.criteria" :key="criterion">{{ criterion }}</li></ul>
+              </details>
             </div>
             <div v-if="run.html" class="aspect-[4/3] bg-white dark:bg-white">
               <iframe :srcdoc="run.html" class="h-full w-full border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="`${t('admin.accounts.pelicanTest.output')} ${index + 1}`"></iframe>
@@ -185,6 +198,8 @@ import { Icon } from '@/components/icons'
 import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { getAvailableModels, getModelReasoning } from '@/api/admin/accounts'
+import { newQuestion } from '@/api/admin/pelicanQuestionBank'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account, AccountListItem, PelicanTestConfig, ScheduledTestResult } from '@/types'
 import ScheduledTestsPanel from './ScheduledTestsPanel.vue'
 import PelicanRecordsDashboard from './PelicanRecordsDashboard.vue'
@@ -195,6 +210,7 @@ const STORAGE_PREFIX = 'sub2api-pelican-test:'
 
 type RunStatus = 'running' | 'success' | 'error'
 interface TestRun {
+  pelicanQuestion?: PelicanTestConfig['pelican_question']
   questionKind?: IntelligenceQuestion | typeof STATE_PROBE_QUESTION | 'random_reasoning'
   id: string
   status: RunStatus
@@ -209,6 +225,8 @@ interface TestRun {
   reasoningEffort?: string
 }
 interface TestRecord {
+  promptMode?: 'custom' | 'random'
+  pelicanQuestion?: PelicanTestConfig['pelican_question']
   questionKind?: IntelligenceQuestion
   id: string
   createdAt: string
@@ -223,6 +241,10 @@ const emit = defineEmits<{ (event: 'close'): void }>()
 
 const questionKind = ref<IntelligenceQuestion>('candy')
 const prompt = ref(questionPrompt('candy'))
+const promptMode = ref<'custom' | 'random'>('custom')
+const manualQuestion = ref<PelicanTestConfig['pelican_question']>()
+const preparationError = ref('')
+let runGeneration = 0
 // Claude accounts cannot serve the OpenAI default.
 const defaultModel = computed(() => props.account?.platform === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6-astra')
 const modelId = ref(defaultModel.value)
@@ -243,13 +265,23 @@ const controllers = new Map<string, AbortController>()
 
 const deliveryContract = computed(() => questionContract(questionKind.value))
 const questionOptions = computed(() => ['candy', 'pelican'].map(value => ({ value, label: t(`admin.accounts.pelicanTest.${value}Question`) })))
+const promptModeOptions = computed(() => [{ value: 'custom', label: t('pelicanQuestionBank.customMode') }, { value: 'random', label: t('pelicanQuestionBank.randomMode') }])
 function selectQuestion(value: string | number | boolean | null) {
   if (running.value || (value !== 'candy' && value !== 'pelican')) return
   questionKind.value = value
+  promptMode.value = 'custom'
+  manualQuestion.value = undefined
   prompt.value = questionPrompt(value)
 }
+function selectPromptMode(value: string | number | boolean | null) {
+  if (running.value || (value !== 'custom' && value !== 'random')) return
+  promptMode.value = value
+  manualQuestion.value = undefined
+  preparationError.value = ''
+  if (value === 'custom') prompt.value = questionPrompt('pelican')
+}
 const reasoningOptions = computed(() => reasoningLevels.value.map((value) => ({ value, label: value })))
-const canStart = computed(() => Boolean(props.account && prompt.value.trim() && modelId.value.trim() && normalizeCount() > 0))
+const canStart = computed(() => Boolean(props.account && (promptMode.value === 'random' || prompt.value.trim()) && modelId.value.trim() && normalizeCount() > 0))
 const hasDownloadable = computed(() => runs.value.some((run) => Boolean(run.output)))
 
 const storageKey = computed(() => `${STORAGE_PREFIX}${props.account?.id ?? 'unknown'}`)
@@ -286,6 +318,8 @@ function editSchedule(config: PelicanTestConfig, model: string) {
   if (running.value) return
   if (config.question_kind === 'random_reasoning') return
   if (config.question_kind === 'candy' || config.question_kind === 'pelican') questionKind.value = config.question_kind
+  promptMode.value = config.prompt_mode || 'custom'
+  manualQuestion.value = config.pelican_question
   prompt.value = config.prompt
   modelId.value = model
   reasoningEffort.value = config.reasoning_effort
@@ -305,6 +339,7 @@ function previewScheduled(result: ScheduledTestResult) {
   if (config) editSchedule(config, config.model_id || modelId.value)
   const html = isTextAnswerKind(config?.question_kind) ? '' : extractHtml(result.response_text)
   runs.value = [{ id: `scheduled-${result.id}`, questionKind: config?.question_kind || 'pelican', status: result.status === 'success' ? 'success' : 'error', output: result.response_text, html, error: result.error_message,
+    pelicanQuestion: config?.pelican_question,
     source: 'scheduled', startedAt: result.started_at, finishedAt: result.finished_at,
     durationMs: result.latency_ms, modelId: config?.model_id, reasoningEffort: config?.reasoning_effort
   }]
@@ -315,6 +350,8 @@ function previewScheduled(result: ScheduledTestResult) {
 function loadRecord(record: TestRecord) {
   if (running.value) return
   questionKind.value = record.questionKind || 'pelican'
+  promptMode.value = record.promptMode || 'custom'
+  manualQuestion.value = record.pelicanQuestion
   prompt.value = record.prompt
   modelId.value = record.modelId
   reasoningEffort.value = record.reasoningEffort || 'medium'
@@ -324,6 +361,7 @@ function loadRecord(record: TestRecord) {
 }
 
 function handleClose() {
+  runGeneration++
   dashboardOpen.value = false
   for (const controller of controllers.values()) controller.abort()
   controllers.clear()
@@ -331,8 +369,27 @@ function handleClose() {
   emit('close')
 }
 
-async function consumeRun(run: TestRun, signal: AbortSignal) {
-  const response = await fetch(buildApiUrl(`/admin/accounts/${props.account!.id}/pelican-test`), {
+interface ManualTestRequest {
+  accountID: number
+  modelID: string
+  prompt: string
+  reasoningEffort: string
+  pelicanQuestion?: PelicanTestConfig['pelican_question']
+}
+
+async function prepareManualTest(): Promise<ManualTestRequest> {
+  const request: ManualTestRequest = { accountID: props.account!.id, modelID: modelId.value.trim(), prompt: `${prompt.value.trim()}\n\n${deliveryContract.value}`, reasoningEffort: reasoningEffort.value }
+  if (promptMode.value === 'random') {
+    const issued = await newQuestion()
+    if (!issued.pelican_question || !issued.actual_prompt) throw new Error(t('pelicanQuestionBank.loadFailed'))
+    request.pelicanQuestion = issued.pelican_question
+    request.prompt = issued.actual_prompt
+  }
+  return request
+}
+
+async function consumeRun(run: TestRun, signal: AbortSignal, request: ManualTestRequest) {
+  const response = await fetch(buildApiUrl(`/admin/accounts/${request.accountID}/pelican-test`), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
@@ -340,10 +397,11 @@ async function consumeRun(run: TestRun, signal: AbortSignal) {
       [ADMIN_UI_REQUEST_HEADER]: '1'
     },
     body: JSON.stringify({
-      model_id: modelId.value.trim(),
-      prompt: `${prompt.value.trim()}\n\n${deliveryContract.value}`,
+      model_id: request.modelID,
+      prompt: request.prompt,
+      ...(request.pelicanQuestion ? { pelican_question: request.pelicanQuestion } : {}),
       mode: 'default',
-      reasoning_effort: reasoningEffort.value
+      reasoning_effort: request.reasoningEffort
     }),
     signal
   })
@@ -385,13 +443,13 @@ async function consumeRun(run: TestRun, signal: AbortSignal) {
   run.status = 'success'
 }
 
-async function startOne(run: TestRun) {
+async function startOne(run: TestRun, request: ManualTestRequest) {
   const started = performance.now()
   run.startedAt = new Date().toISOString()
   const controller = new AbortController()
   controllers.set(run.id, controller)
   try {
-    await consumeRun(run, controller.signal)
+    await consumeRun(run, controller.signal, request)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     run.status = 'error'
@@ -405,6 +463,22 @@ async function startOne(run: TestRun) {
 
 async function startTest() {
   if (running.value || !props.account || !canStart.value) return
+  const current = ++runGeneration
+  running.value = true
+  preparationError.value = ''
+  let request: ManualTestRequest
+  try {
+    request = await prepareManualTest()
+  } catch (cause) {
+    if (current === runGeneration) {
+      preparationError.value = extractApiErrorMessage(cause, t('pelicanQuestionBank.loadFailed'))
+      running.value = false
+    }
+    return
+  }
+  if (current !== runGeneration) return
+  manualQuestion.value = request.pelicanQuestion
+  if (request.pelicanQuestion) prompt.value = request.pelicanQuestion.prompt
   viewingScheduled.value = false
   const count = normalizeCount()
   parallelCount.value = count
@@ -416,20 +490,24 @@ async function startTest() {
     html: '',
     error: '',
     source: 'manual',
-    modelId: modelId.value.trim(),
-    reasoningEffort: reasoningEffort.value
+    modelId: request.modelID,
+    reasoningEffort: request.reasoningEffort,
+    pelicanQuestion: request.pelicanQuestion
   }))
   activeTab.value = 'results'
   running.value = true
-  await Promise.all(runs.value.map((run) => startOne(run)))
+  await Promise.all(runs.value.map((run) => startOne(run, request)))
+  if (current !== runGeneration) return
   running.value = false
   const record: TestRecord = {
     id: `${Date.now()}`,
     createdAt: new Date().toISOString(),
     questionKind: questionKind.value,
     prompt: prompt.value.trim(),
-    modelId: modelId.value.trim(),
-    reasoningEffort: reasoningEffort.value,
+    promptMode: promptMode.value,
+    pelicanQuestion: request.pelicanQuestion,
+    modelId: request.modelID,
+    reasoningEffort: request.reasoningEffort,
     runs: runs.value.map((run) => ({ ...run, questionKind: questionKind.value }))
   }
   records.value = [record, ...records.value.filter((item) => item.id !== record.id)]
@@ -452,7 +530,7 @@ function downloadAll() {
   runs.value.filter((run) => run.output).forEach((run) => downloadHtml(run))
 }
 
-onBeforeUnmount(() => { for (const controller of controllers.values()) controller.abort() })
+onBeforeUnmount(() => { runGeneration++; for (const controller of controllers.values()) controller.abort() })
 
 async function loadModels() {
   if (!props.account) return
@@ -480,6 +558,13 @@ async function loadReasoning() {
 watch(modelId, () => { if (props.show) void loadReasoning() })
 
 watch(() => [props.show, props.account?.id] as const, ([show]) => {
+  runGeneration++
+  for (const controller of controllers.values()) controller.abort()
+  controllers.clear()
+  running.value = false
+  promptMode.value = 'custom'
+  manualQuestion.value = undefined
+  preparationError.value = ''
   dashboardOpen.value = false
   if (show) {
     readRecords()

@@ -19,6 +19,9 @@
           >
             <template #after>
               <CodexTicketAlerts :accounts="accounts" />
+              <button v-if="authStore.isAdmin" type="button" class="btn btn-secondary" data-test="pelican-question-bank" @click="showPelicanQuestionBank = true">
+                {{ t('pelicanQuestionBank.title') }}
+              </button>
               <!-- Auto Refresh Dropdown -->
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button
@@ -108,6 +111,11 @@
                         </span>
                         <span class="flex-1 text-left">{{ t('admin.accountImportSettings.title') }}</span>
                       </button>
+                      <button v-if="authStore.isAdmin" class="account-tools-menu-item" :disabled="!selIds.length" data-testid="open-batch-upstream-sync" @click="openBatchUpstreamSync">
+                        <span class="account-tools-menu-icon bg-cyan-50 text-cyan-600 dark:bg-cyan-900/30 dark:text-cyan-300"><Icon name="sync" size="sm" /></span>
+                        <span class="flex-1 text-left">{{ t('batchUpstreamWhitelist.title') }}</span>
+                        <span class="text-xs text-gray-500">{{ selIds.length }}</span>
+                      </button>
                       <button class="account-tools-menu-item" @click="openExportDataDialogFromMenu">
                         <span class="account-tools-menu-icon bg-violet-50 text-violet-600 dark:bg-violet-900/30 dark:text-violet-300">
                           <Icon name="download" size="sm" />
@@ -183,6 +191,7 @@
         </div>
       </template>
       <template #table>
+        <BatchUpstreamWhitelistStatus v-if="batchSyncAdminID !== null && batchSyncRows.length" :rows="batchSyncRows" :busy="batchSyncBusy" :disabled="showBatchSync" @stop="stopBatchSync" @retry="retryBatchSync" />
         <AccountBulkActionsBar
           :can-export2fa="authStore.isAdmin"
           @export-2fa="export2faIds = [...selIds]"
@@ -559,10 +568,12 @@
     <ModelTraceDialog v-if="modelTraceAccount && authStore.isAdmin" :account="modelTraceAccount" @close="modelTraceAccount = null" />
     <IQTestModal :show="showIQTest" :account="iqTestingAcc" :accounts="accounts" @close="closeIQTestModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
+    <PelicanQuestionBankDialog v-if="authStore.isAdmin && showPelicanQuestionBank" @close="showPelicanQuestionBank = false" />
     <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" :show-model-trace="authStore.isAdmin" :show-codex-ticket-history="!!menu.acc && isCodexTicketAccount(menu.acc) && isCodexTicketEnabled(menu.acc)" :show-codex-model-quality="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-nodes="!!menu.acc && isCodexTicketAccount(menu.acc)" :show-codex-ticket-vault="!!menu.acc && isCodexTicketAccount(menu.acc)" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @codex-ticket-history="handleViewCodexTicketHistory" @codex-model-quality="handleViewCodexModelQuality" @codex-ticket-nodes="handleViewCodexTicketNodes" @codex-ticket-vault="handleViewCodexTicketVault" @schedule="handleSchedule" @iq-test="handleIQTest" @modeltrace="handleModelTrace" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
     <SyncFromCrsModal v-if="authStore.isAdmin" :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" :settings-open="showImportSettings" @close="showImportData = false" @settings="openImportSettings" @imported="handleDataImported" @imported-and-edit="handleDataImportedAndEdit" />
     <AccountImportSettingsModal v-if="authStore.isAdmin" :show="showImportSettings" @close="showImportSettings = false" />
+    <BatchUpstreamWhitelist v-if="authStore.isAdmin" :show="showBatchSync" :account-ids="batchSyncIDs" :rows="batchDialogRows" :can-start="batchSyncCanStart" :busy="batchSyncBusy" :disabled="batchSyncAdminID === null" @close="showBatchSync = false" @run="runBatchSync" @stop="stopBatchSync" />
     <BulkEditAccountModal
       :show="showBulkEdit"
       :account-ids="bulkEditTarget?.mode === 'selected' ? bulkEditTarget.accountIds : selIds"
@@ -609,6 +620,9 @@ import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useSwipeSelect, type SwipeSelectVirtualContext } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
+import { useBatchUpstreamWhitelist } from '@/composables/useBatchUpstreamWhitelist'
+import BatchUpstreamWhitelist from '@/components/account/BatchUpstreamWhitelist.vue'
+import BatchUpstreamWhitelistStatus from '@/components/account/BatchUpstreamWhitelistStatus.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -637,6 +651,7 @@ import CodexTicketAlerts from '@/components/account/CodexTicketAlerts.vue'
 import ModelTraceDialog from '@/components/admin/account/ModelTraceDialog.vue'
 import IQTestModal from '@/components/admin/account/IQTestModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
+import PelicanQuestionBankDialog from '@/components/admin/account/PelicanQuestionBankDialog.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import UpstreamCostGuardStatus from '@/components/account/UpstreamCostGuardStatus.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
@@ -831,6 +846,8 @@ const showCodexModelQuality = ref(false)
 const showCodexTicketNodes = ref(false)
 const showCodexTicketVault = ref(false)
 const showIQTest = ref(false)
+const showPelicanQuestionBank = ref(false)
+watch(() => authStore.user?.id, () => { showPelicanQuestionBank.value = false })
 const showErrorPassthrough = ref(false)
 const showTLSFingerprintProfiles = ref(false)
 
@@ -1417,6 +1434,27 @@ const {
 })
 
 const selectingAllResults = ref(false)
+const showBatchSync = ref(false)
+const batchSyncIDs = ref<number[]>([])
+const batchSyncAdminID = computed(() => authStore.isAdmin ? authStore.user?.id ?? null : null)
+const { rows: batchDialogRows, batchRows: batchSyncRows, busy: batchSyncBusy, canStart: batchSyncCanStart, run: runBatchSync, stop: stopBatchSync, retryBatch: retryBatchSync } = useBatchUpstreamWhitelist({
+  scope: () => batchSyncAdminID.value,
+  dialogOpen: () => showBatchSync.value,
+  selection: () => batchSyncIDs.value,
+  onComplete: (result, changed) => {
+    const message = t('batchUpstreamWhitelist.summary', result)
+    if (result.failed || result.stopped) appStore.showWarning(message)
+    else appStore.showSuccess(message)
+    if (changed) void reload()
+  }
+})
+
+function openBatchUpstreamSync() {
+  if (batchSyncAdminID.value === null || !selIds.value.length) return
+  batchSyncIDs.value = [...selIds.value]
+  showAccountToolsDropdown.value = false
+  showBatchSync.value = true
+}
 const selectedAllResultIDs = ref<Set<number> | null>(null)
 const selectionRequestVersion = ref(0)
 const allResultsSelected = computed(() => {
@@ -1740,6 +1778,7 @@ const isAnyModalOpen = computed(() => {
     showImportSettings.value ||
     showExportDataDialog.value ||
     showBulkEdit.value ||
+    showBatchSync.value ||
     showTempUnsched.value ||
     showDeleteDialog.value ||
     showReAuth.value ||
@@ -1749,7 +1788,7 @@ const isAnyModalOpen = computed(() => {
     showCodexModelQuality.value ||
     showCodexTicketNodes.value ||
     showCodexTicketVault.value ||
-    showIQTest.value ||
+    showIQTest.value || showPelicanQuestionBank.value ||
     showSchedulePanel.value ||
     showErrorPassthrough.value ||
     showTLSFingerprintProfiles.value

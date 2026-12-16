@@ -367,7 +367,7 @@ func TestApplyOpenCodeUpstreamUserAgent(t *testing.T) {
 			account:   &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
 			targetURL: "https://api.commandcode.ai/provider/v1/responses",
 			seed:      "Python-urllib/3.13",
-			want:      CodexCanonicalUserAgent(),
+			want:      buildCodexCLIUserAgent(codexNonOAuthDefaultVersion),
 		},
 		{
 			name:      "command code lookalike host keeps client UA",
@@ -488,7 +488,7 @@ func TestCommandCodeUpstreamUserAgentCanonicalizedAfterPassthrough(t *testing.T)
 		[]byte(`{"model":"gpt-5","input":"hello"}`), "token", false, "", false,
 	)
 	require.NoError(t, err)
-	require.Equal(t, CodexCanonicalUserAgent(), req.Header.Get("User-Agent"))
+	require.Equal(t, buildCodexCLIUserAgent(codexNonOAuthDefaultVersion), req.Header.Get("User-Agent"))
 }
 
 func TestOpenCodeUpstreamUserAgentYieldsToExplicitAccountOverride(t *testing.T) {

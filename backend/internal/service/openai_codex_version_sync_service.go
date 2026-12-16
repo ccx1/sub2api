@@ -134,6 +134,9 @@ func (s *OpenAICodexVersionSyncService) runOnce() {
 	current := NormalizeCodexClientVersion(s.currentSyncedVersion(ctx))
 	// 只向前推进：上游偶发返回旧数据或重新发布历史 tag 时不把已同步的版本号降级。
 	if current != "" && CompareVersions(latest, current) <= 0 {
+		if latest == current {
+			s.checkCodexContract(ctx, latest)
+		}
 		return
 	}
 	if err := s.settingRepo.Set(ctx, SettingKeyOpenAICodexClientVersionSynced, latest); err != nil {
@@ -142,6 +145,7 @@ func (s *OpenAICodexVersionSyncService) runOnce() {
 	}
 	s.settingService.InvalidateOpenAICodexClientVersionCache()
 	slog.Info("openai_codex_version_synced", "previous", current, "version", latest)
+	s.checkCodexContract(ctx, latest)
 }
 
 // fetchLatestStableVersion 取官方最新稳定版客户端版本号；取不到时返回空串，

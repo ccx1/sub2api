@@ -133,6 +133,16 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 	return out
 }
 
+func APIKeyFromServiceAdmin(k *service.APIKey) *AdminAPIKey {
+	if k == nil {
+		return nil
+	}
+	return &AdminAPIKey{
+		APIKey:            *APIKeyFromService(k),
+		AllowedAccountIDs: append([]int64{}, k.AllowedAccountIDs...),
+	}
+}
+
 func GroupFromServiceShallow(g *service.Group) *Group {
 	if g == nil {
 		return nil
@@ -714,7 +724,7 @@ func redeemCodeFromServiceBase(rc *service.RedeemCode) RedeemCode {
 	// 仅允许用户可见的余额来源说明，普通兑换码的管理员备注仍保持私有。
 	switch rc.Type {
 	case "admin_balance", "admin_concurrency", service.RedeemTypeSharedPoolTransfer,
-		service.RedeemTypeLotteryReward, service.RedeemTypeLotteryExchange, service.RedeemTypeLotteryPurchase:
+		service.RedeemTypeLotteryReward, service.RedeemTypeLotteryExchange, service.RedeemTypeLotteryPurchase, service.RedeemTypeInvoiceFee:
 		if rc.Notes != "" {
 			out.Notes = &rc.Notes
 		}

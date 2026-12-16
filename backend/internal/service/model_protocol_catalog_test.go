@@ -197,7 +197,7 @@ func TestModelProtocolCatalogKeyAndHeaders(t *testing.T) {
 
 	headers := modelProtocolCatalogHeaders(official, url)
 	require.Equal(t, "Bearer user_test_key", headers.Get("Authorization"))
-	require.Equal(t, CodexCanonicalUserAgent(), headers.Get("User-Agent"), "official host gets the canonical UA like forwarding")
+	require.Equal(t, buildCodexCLIUserAgent(codexNonOAuthDefaultVersion), headers.Get("User-Agent"), "API key catalog uses the same default as forwarding")
 
 	custom := commandCodeTestAccount(23)
 	custom.Credentials["api_base_urls"] = map[string]any{APIProtocolChatCompletions: "https://relay.example/v1"}

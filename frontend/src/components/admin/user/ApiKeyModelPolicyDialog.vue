@@ -14,6 +14,11 @@
         <p class="mt-1 text-sm text-gray-500 dark:text-dark-300">{{ t('apiKeyModelPolicy.scopeHint') }}</p>
       </div>
 
+      <ApiKeyAccountPicker :key="apiKey.id" v-model="allowedAccountIDs" :disabled="saving" />
+      <label v-if="clearingAccounts" class="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-300">
+        <input v-model="confirmAccountClear" type="checkbox" :disabled="saving" data-test="confirm-account-clear" />
+        {{ t('apiKeyAccountPolicy.clearConfirm') }}
+      </label>
       <fieldset :disabled="saving" class="space-y-3">
         <legend class="input-label">{{ t('apiKeyModelPolicy.modelMapping') }}</legend>
         <p class="text-sm text-gray-500 dark:text-dark-300">{{ t('apiKeyModelPolicy.mappingHint') }}</p>
@@ -95,13 +100,14 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import type { ApiKey } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import ApiKeyAccountPicker from './ApiKeyAccountPicker.vue'
 
 const props = defineProps<{ show: boolean; apiKey: ApiKey | null }>()
 const emit = defineEmits<{ close: []; updated: [key: ApiKey] }>()
@@ -114,6 +120,9 @@ const allowLongContext = ref(true)
 const contextTokenLimit = ref<number | string>('')
 const saving = ref(false)
 const error = ref('')
+const allowedAccountIDs = ref<number[]>([])
+const confirmAccountClear = ref(false)
+const clearingAccounts = computed(() => (props.apiKey?.allowed_account_ids?.length ?? 0) > 0 && allowedAccountIDs.value.length === 0)
 let nextRowID = 0
 let generation = 0
 
@@ -121,6 +130,8 @@ watch(() => [props.show, props.apiKey?.id] as const, () => {
   generation++
   saving.value = false
   error.value = ''
+  allowedAccountIDs.value = [...(props.apiKey?.allowed_account_ids ?? [])]
+  confirmAccountClear.value = false
   rows.value = Object.entries(props.apiKey?.model_mapping ?? {}).map(([source, target]) => ({ id: nextRowID++, source, target }))
   reasoningEffort.value = props.apiKey?.reasoning_effort ?? ''
   allowLongContext.value = props.apiKey?.allow_long_context ?? true
@@ -180,10 +191,20 @@ async function save() {
     return
   }
   const keyID = props.apiKey.id
+  if (allowedAccountIDs.value.length > 200 || new Set(allowedAccountIDs.value).size !== allowedAccountIDs.value.length || allowedAccountIDs.value.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    error.value = t('apiKeyAccountPolicy.invalid')
+    return
+  }
+  if (clearingAccounts.value && !confirmAccountClear.value) {
+    error.value = t('apiKeyAccountPolicy.clearRequired')
+    return
+  }
+  const accountsChanged = JSON.stringify([...allowedAccountIDs.value].sort((a, b) => a - b)) !== JSON.stringify([...(props.apiKey.allowed_account_ids ?? [])].sort((a, b) => a - b))
   const currentGeneration = generation
   saving.value = true
   try {
     const result = await adminAPI.apiKeys.updateApiKeyModelPolicy(keyID, {
+      ...(accountsChanged ? { allowed_account_ids: [...allowedAccountIDs.value] } : {}),
       model_mapping: Object.fromEntries(mappings),
       reasoning_effort: reasoningEffort.value,
       allow_long_context: allowLongContext.value,

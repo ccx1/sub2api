@@ -350,6 +350,9 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 		return NotificationEmailPreview{}, err
 	}
 	normalizedLocale := normalizeNotificationLocale(input.Locale)
+	if normalizedEvent == NotificationEmailEventOpsAlert {
+		normalizedLocale = notificationEmailLocaleChinese
+	}
 	subject := input.Subject
 	htmlBody := input.HTML
 	if strings.TrimSpace(subject) == "" || strings.TrimSpace(htmlBody) == "" {
@@ -370,7 +373,7 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 	variables := s.sampleVariables(ctx, normalizedEvent, normalizedLocale)
 	var rawHTML map[string]string
 	if normalizedEvent == NotificationEmailEventOpsAlert {
-		headline, table := previewOpsAlertPlatforms(normalizedLocale)
+		headline, table := previewOpsAlertDigest()
 		variables["platform_headline"] = headline
 		variables["triggered_at"] = "2026-07-18T01:00:00Z"
 		rawHTML = map[string]string{"platform_summary": table}
@@ -403,7 +406,9 @@ func (s *NotificationEmailService) Send(ctx context.Context, input NotificationE
 	}
 
 	locale := normalizeNotificationLocale(input.Locale)
-	if strings.TrimSpace(input.Locale) == "" {
+	if normalizedEvent == NotificationEmailEventOpsAlert {
+		locale = notificationEmailLocaleChinese
+	} else if strings.TrimSpace(input.Locale) == "" {
 		locale = s.ResolveRecipientLocale(ctx, input.UserID, recipient)
 	}
 	tmpl, err := s.GetTemplate(ctx, normalizedEvent, locale)
@@ -1471,24 +1476,12 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 	},
 	NotificationEmailEventOpsAlert: {
 		notificationEmailDefaultLocale: {
-			Subject: "[Ops Alert][{{severity}}] {{rule_name}}",
-			HTML: notificationEmailCard("#ea580c", "Ops alert", `
-<p><strong>Rule</strong>: {{rule_name}}</p>
-<p><strong>Severity</strong>: {{severity}}</p>
-<p><strong>Status</strong>: {{alert_status}}</p>
-<p><strong>Metric</strong>: {{metric_type}} {{operator}} {{metric_value}} (threshold {{threshold_value}})</p>
-<p><strong>Fired at</strong>: {{triggered_at}}</p>
-<p><strong>Description</strong>: {{alert_description}}</p>`),
+			Subject: "[运维告警][{{severity}}] {{site_name}} · {{platform_headline}}",
+			HTML:    notificationEmailCardWithFooter("#9a3412", "运维告警", `{{platform_summary}}`, "本邮件由 {{site_name}} 自动发送，请勿直接回复。"),
 		},
 		notificationEmailLocaleChinese: {
-			Subject: "[运维告警][{{severity}}] {{rule_name}}",
-			HTML: notificationEmailCard("#ea580c", "运维告警", `
-<p><strong>规则</strong>：{{rule_name}}</p>
-<p><strong>严重级别</strong>：{{severity}}</p>
-<p><strong>状态</strong>：{{alert_status}}</p>
-<p><strong>指标</strong>：{{metric_type}} {{operator}} {{metric_value}}（阈值 {{threshold_value}}）</p>
-<p><strong>触发时间</strong>：{{triggered_at}}</p>
-<p><strong>说明</strong>：{{alert_description}}</p>`),
+			Subject: "[运维告警][{{severity}}] {{site_name}} · {{platform_headline}}",
+			HTML:    notificationEmailCardWithFooter("#9a3412", "运维告警", `{{platform_summary}}`, "本邮件由 {{site_name}} 自动发送，请勿直接回复。"),
 		},
 	},
 	NotificationEmailEventOpsScheduledReport: {
@@ -1696,6 +1689,10 @@ func notificationEmailOpsScheduledReportTemplate(locale string) string {
 }
 
 func notificationEmailCard(accent, title, content string) string {
+	return notificationEmailCardWithFooter(accent, title, content, "This email was sent by {{site_name}}. Please do not reply directly.")
+}
+
+func notificationEmailCardWithFooter(accent, title, content, footer string) string {
 	return `<!DOCTYPE html>
 <html>
 <head>
@@ -1716,7 +1713,7 @@ func notificationEmailCard(accent, title, content string) string {
   <div class="container">
     <div class="header"><h1>` + title + `</h1></div>
     <div class="content">` + content + `</div>
-    <div class="footer">This email was sent by {{site_name}}. Please do not reply directly.</div>
+    <div class="footer">` + footer + `</div>
   </div>
 </body>
 </html>`

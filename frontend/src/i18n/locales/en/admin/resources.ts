@@ -395,6 +395,7 @@ export default {
         lottery_reward: 'Lucky draw reward',
         lottery_exchange: 'Lucky draw fragment exchange',
         lottery_purchase: 'Balance exchanged for draw chances',
+        invoice_fee: 'Invoice fee',
         lottery_chances: 'Draw chances',
         admin_concurrency: 'Concurrency (Admin)'
       },

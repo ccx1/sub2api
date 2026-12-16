@@ -66,6 +66,7 @@ func (h *GatewayHandler) multiGroupModels(c *gin.Context, groups []*service.APIK
 		sub := c.Copy()
 		sub.Writer = capture
 		ctx := service.WithoutCompositeRouteContext(c.Request.Context())
+		ctx = service.WithAPIKeyGroupConstraint(ctx, key)
 		ctx = context.WithValue(ctx, ctxkey.Group, key.Group)
 		ctx = service.WithHeaderOverrideRequestScope(ctx, key.UserID, key.ID, key.GroupID)
 		sub.Request = c.Request.Clone(ctx)

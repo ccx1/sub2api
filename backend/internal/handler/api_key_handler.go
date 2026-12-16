@@ -153,9 +153,9 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 		return
 	}
 
-	out := make([]dto.APIKey, 0, len(keys))
+	out := make([]any, 0, len(keys))
 	for i := range keys {
-		out = append(out, *dto.APIKeyFromService(&keys[i]).Localized(c.GetHeader("Accept-Language")))
+		out = append(out, userAPIKeyResponse(c, &keys[i]))
 	}
 	response.Paginated(c, out, result.Total, page, pageSize)
 }
@@ -187,7 +187,7 @@ func (h *APIKeyHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")))
+	response.Success(c, userAPIKeyResponse(c, key))
 }
 
 // Create handles creating a new API key
@@ -307,7 +307,7 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")))
+	response.Success(c, userAPIKeyResponse(c, key))
 }
 
 // Delete handles deleting an API key

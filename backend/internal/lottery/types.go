@@ -28,6 +28,7 @@ type RewardGrant struct {
 }
 
 type Prize struct {
+	IsGrandPrize       bool     `json:"is_grand_prize"`
 	ID                 string   `json:"id"`
 	Name               string   `json:"name"`
 	Type               string   `json:"type"`
@@ -131,6 +132,7 @@ type Config struct {
 }
 
 type PrizeSnapshot struct {
+	IsGrandPrize     bool    `json:"is_grand_prize"`
 	GuaranteeMode    string  `json:"guarantee_mode,omitempty"`
 	ID               string  `json:"id"`
 	Name             string  `json:"name"`

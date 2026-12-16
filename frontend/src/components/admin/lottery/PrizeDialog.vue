@@ -27,6 +27,13 @@
         <div v-if="model.type !== 'none'" class="space-y-2 text-sm"><label class="block" for="lottery-prize-stock">{{ t('lottery.admin.stock') }}</label><input id="lottery-prize-stock" :value="model.stock ?? ''" data-testid="prize-stock" :disabled="model.stock === null" type="number" min="0" step="1" class="input" @input="changeStock"><label class="flex items-center gap-2"><input :checked="model.stock === null" data-testid="prize-unlimited" type="checkbox" @change="toggleStock">{{ t('lottery.common.unlimited') }}</label></div>
       </div>
       <div class="flex flex-wrap gap-5 text-sm"><label class="flex items-center gap-2"><input v-model="model.enabled" data-testid="prize-enabled" type="checkbox">{{ t('lottery.admin.prizeEnabled') }}</label><label v-if="model.type !== 'none'" class="flex items-center gap-2"><input v-model="model.display_only" data-testid="prize-display-only" type="checkbox" @change="toggleDisplayOnly">{{ t('lottery.admin.displayOnly') }}</label><label class="flex items-center gap-2"><input v-model="model.hide_from_pool" data-testid="prize-hide-from-pool" type="checkbox" @change="toggleHidden">{{ t('lottery.admin.hideFromPool') }}</label></div>
+      <div v-if="model.type !== 'none'" class="space-y-1 text-sm">
+        <label class="flex items-center gap-2">
+          <input v-model="model.is_grand_prize" data-testid="prize-grand" type="checkbox" aria-describedby="lottery-grand-hint">
+          {{ t('lottery.admin.grandPrize') }}
+        </label>
+        <p id="lottery-grand-hint" class="text-xs text-[var(--text-soft)]">{{ t('lottery.admin.grandPrizeHint') }}</p>
+      </div>
       <p class="text-sm text-[var(--text-soft)]">{{ t('lottery.admin.displayOnlyHint') }}</p>
       <p class="text-sm text-[var(--text-soft)]">{{ t('lottery.admin.hideFromPoolHint') }}</p>
       <label v-if="model.type === 'custom'" class="block space-y-2 text-sm">{{ t('lottery.admin.description') }}<textarea v-model="model.description" data-testid="prize-description" rows="3" maxlength="500" class="input"></textarea><span class="block text-xs text-[var(--text-soft)]">{{ model.description.trim().length }} / 500</span></label>

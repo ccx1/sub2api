@@ -89,7 +89,8 @@ func TestOpenAIChatSessionIDHeaderDisabledKeepsHeaders(t *testing.T) {
 			expected := want.Clone()
 			if account.IsOpenAIApiKey() {
 				// 本地APIKey出站恒使用规范Codex身份；会话开关不应影响该独立策略。
-				identity := resolveCodexOutboundIdentity("")
+				identity := resolveCodexAccountIdentity(account, "")
+				require.Equal(t, "0.146.0", identity.version)
 				expected.Set("User-Agent", identity.userAgent)
 				expected.Set("Originator", identity.originator)
 				expected.Set("Version", identity.version)

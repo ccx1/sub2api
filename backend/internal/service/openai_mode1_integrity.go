@@ -39,6 +39,10 @@ func validateMode1RequestIntegrity(original, forwarded []byte) error {
 // compatibility conversions are allowed. Never run the full (lossy) transform
 // on the snapshot: doing so would conceal dropped tools or reasoning items.
 func validateMode1RequestIntegrityForAccount(account *Account, original, forwarded []byte) error {
+	return validateCodexRequestIntegrity(account, original, forwarded, codexTurnInfo{})
+}
+
+func validateCodexRequestIntegrity(account *Account, original, forwarded []byte, turn codexTurnInfo) error {
 	decode := func(raw []byte) (map[string]any, error) {
 		var v map[string]any
 		d := json.NewDecoder(bytes.NewReader(raw))
@@ -70,6 +74,9 @@ func validateMode1RequestIntegrityForAccount(account *Account, original, forward
 			if _, exists := after[key]; !exists {
 				delete(before, key)
 			}
+		}
+		if usesCodexOAuthCompat(account) {
+			compareCodexOAuthInstructions(account, before, after, turn)
 		}
 		if model, ok := before["model"].(string); ok {
 			if actual, ok := after["model"].(string); ok && strings.TrimSpace(actual) == normalizeOpenAIModelForUpstream(account, account.GetMappedModel(model)) {

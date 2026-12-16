@@ -27,6 +27,7 @@ export async function updateApiKeyGroup(id: number, groupId: number | null): Pro
 }
 
 export interface ApiKeyModelPolicy {
+	allowed_account_ids?: number[]
   model_mapping: Record<string, string>
   reasoning_effort: string
   allow_long_context: boolean

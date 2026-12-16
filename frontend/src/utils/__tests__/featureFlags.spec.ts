@@ -40,6 +40,22 @@ describe('FeatureFlags.subscription', () => {
   })
 })
 
+describe('FeatureFlags.videoTasks', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
+
+  it('hides missing and disabled settings, and reacts to enabling and disabling', () => {
+    const store = useAppStore()
+    const visible = makeSidebarFlag(FeatureFlags.videoTasks)
+    expect(visible()).toBe(false)
+    store.cachedPublicSettings = {} as PublicSettings
+    expect(visible()).toBe(false)
+    store.cachedPublicSettings = { video_tasks_enabled: true } as PublicSettings
+    expect(visible()).toBe(true)
+    store.cachedPublicSettings = { video_tasks_enabled: false } as PublicSettings
+    expect(visible()).toBe(false)
+  })
+})
+
 describe('resolveFeatureFlag', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

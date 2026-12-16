@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,7 +173,14 @@ func (s *OpenAIGatewayService) forwardWanVideo(ctx context.Context, c *gin.Conte
 		view.Status = "queued"
 		view.URL = ""
 		view.BilledSeconds = 0
-		return result, &OpenAIVideoCreation{UpstreamTaskID: view.upstreamID, ConnectionFingerprint: OpenAIVideoAccountFingerprint(account), WriteResponse: func() { c.JSON(http.StatusOK, view) }}, nil
+		body, err := json.Marshal(view)
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode Wan task acknowledgement: %w", err)
+		}
+		return result, &OpenAIVideoCreation{UpstreamTaskID: view.upstreamID, ConnectionFingerprint: OpenAIVideoAccountFingerprint(account), WriteResponse: func() {
+			c.Header("Content-Length", strconv.Itoa(len(body)))
+			c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+		}}, nil
 	}
 	if view.upstreamID != upstreamID {
 		return nil, nil, errors.New("wan returned a different task")

@@ -272,6 +272,18 @@ func (_u *APIKeyUpdate) AddContextTokenLimit(v int) *APIKeyUpdate {
 	return _u
 }
 
+// SetAllowedAccountIds sets the "allowed_account_ids" field.
+func (_u *APIKeyUpdate) SetAllowedAccountIds(v []int64) *APIKeyUpdate {
+	_u.mutation.SetAllowedAccountIds(v)
+	return _u
+}
+
+// AppendAllowedAccountIds appends value to the "allowed_account_ids" field.
+func (_u *APIKeyUpdate) AppendAllowedAccountIds(v []int64) *APIKeyUpdate {
+	_u.mutation.AppendAllowedAccountIds(v)
+	return _u
+}
+
 // SetQuota sets the "quota" field.
 func (_u *APIKeyUpdate) SetQuota(v float64) *APIKeyUpdate {
 	_u.mutation.ResetQuota()
@@ -740,6 +752,14 @@ func (_u *APIKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedContextTokenLimit(); ok {
 		_spec.AddField(apikey.FieldContextTokenLimit, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.AllowedAccountIds(); ok {
+		_spec.SetField(apikey.FieldAllowedAccountIds, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedAllowedAccountIds(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, apikey.FieldAllowedAccountIds, value)
+		})
+	}
 	if value, ok := _u.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)
 	}
@@ -1172,6 +1192,18 @@ func (_u *APIKeyUpdateOne) SetNillableContextTokenLimit(v *int) *APIKeyUpdateOne
 // AddContextTokenLimit adds value to the "context_token_limit" field.
 func (_u *APIKeyUpdateOne) AddContextTokenLimit(v int) *APIKeyUpdateOne {
 	_u.mutation.AddContextTokenLimit(v)
+	return _u
+}
+
+// SetAllowedAccountIds sets the "allowed_account_ids" field.
+func (_u *APIKeyUpdateOne) SetAllowedAccountIds(v []int64) *APIKeyUpdateOne {
+	_u.mutation.SetAllowedAccountIds(v)
+	return _u
+}
+
+// AppendAllowedAccountIds appends value to the "allowed_account_ids" field.
+func (_u *APIKeyUpdateOne) AppendAllowedAccountIds(v []int64) *APIKeyUpdateOne {
+	_u.mutation.AppendAllowedAccountIds(v)
 	return _u
 }
 
@@ -1672,6 +1704,14 @@ func (_u *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err erro
 	}
 	if value, ok := _u.mutation.AddedContextTokenLimit(); ok {
 		_spec.AddField(apikey.FieldContextTokenLimit, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AllowedAccountIds(); ok {
+		_spec.SetField(apikey.FieldAllowedAccountIds, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedAllowedAccountIds(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, apikey.FieldAllowedAccountIds, value)
+		})
 	}
 	if value, ok := _u.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)

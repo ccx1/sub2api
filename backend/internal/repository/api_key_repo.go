@@ -88,6 +88,7 @@ func (r *apiKeyRepository) create(ctx context.Context, key *service.APIKey) erro
 	created, err := builder.Save(ctx)
 	if err == nil {
 		key.ID = created.ID
+		key.AllowedAccountIDs = append([]int64{}, created.AllowedAccountIds...)
 		key.LastUsedAt = created.LastUsedAt
 		key.CreatedAt = created.CreatedAt
 		key.UpdatedAt = created.UpdatedAt
@@ -163,6 +164,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 			apikey.FieldReasoningEffort,
 			apikey.FieldAllowLongContext,
 			apikey.FieldContextTokenLimit,
+			apikey.FieldAllowedAccountIds,
 			apikey.FieldQuota,
 			apikey.FieldQuotaUsed,
 			apikey.FieldExpiresAt,
@@ -366,6 +368,9 @@ func (r *apiKeyRepository) update(ctx context.Context, key *service.APIKey, fiel
 	}
 	if fields.ContextTokenLimit {
 		builder.SetContextTokenLimit(key.ContextTokenLimit)
+	}
+	if fields.AllowedAccountIDs {
+		builder.SetAllowedAccountIds(append([]int64{}, key.AllowedAccountIDs...))
 	}
 
 	// Expiration time
@@ -1011,6 +1016,7 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		ReasoningEffort:   m.ReasoningEffort,
 		AllowLongContext:  m.AllowLongContext,
 		ContextTokenLimit: m.ContextTokenLimit,
+		AllowedAccountIDs: append([]int64{}, m.AllowedAccountIds...),
 		LastUsedAt:        m.LastUsedAt,
 		CreatedAt:         m.CreatedAt,
 		UpdatedAt:         m.UpdatedAt,

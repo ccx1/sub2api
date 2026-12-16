@@ -53,6 +53,8 @@ type UpstreamModelMetadataSnapshot struct {
 }
 
 type UpstreamModelCatalog struct {
+	Applied              *bool                            `json:"applied,omitempty"`
+	Changed              *bool                            `json:"changed,omitempty"`
 	Models               []string                         `json:"models"`
 	Metadata             map[string]UpstreamModelMetadata `json:"metadata,omitempty"`
 	Warnings             []UpstreamModelSyncWarning       `json:"warnings,omitempty"`
@@ -1001,6 +1003,27 @@ func listVertexGeminiPublisherModels(location string, fetchPage func(page int, l
 }
 
 func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
+	if account.UsesGeminiUpstreamBridge() {
+		if err := ValidateGeminiUpstreamProtocol(account.Platform, account.Type, account.Credentials); err != nil {
+			return nil, err
+		}
+		protocol := account.resolveGeminiUpstreamProtocol(APIProtocolGemini)
+		view := *account
+		view.Credentials = make(map[string]any, len(account.Credentials))
+		for key, value := range account.Credentials {
+			view.Credentials[key] = value
+		}
+		view.Credentials["api_protocol"] = protocol
+		view.Credentials["base_url"] = account.geminiProtocolBaseURL(protocol)
+		if protocol == APIProtocolGemini {
+			return s.buildGeminiUpstreamModelsRequest(ctx, &view)
+		}
+		if protocol == APIProtocolAnthropic {
+			return s.buildAnthropicUpstreamModelsRequest(ctx, &view)
+		}
+		return s.buildOpenAIUpstreamModelsRequest(ctx, &view)
+	}
+
 	switch {
 	case account.Platform == PlatformAntigravity:
 		return s.buildAntigravityAPIKeyModelsRequest(ctx, account)

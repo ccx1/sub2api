@@ -86,6 +86,7 @@ const (
 	RedeemTypeLotteryReward      = "lottery_reward"
 	RedeemTypeLotteryExchange    = "lottery_exchange"
 	RedeemTypeLotteryPurchase    = "lottery_purchase"
+	RedeemTypeInvoiceFee         = "invoice_fee"
 	RedeemTypeLotteryChances     = "lottery_chances"
 	RedeemTypeConcurrency        = "concurrency"
 	RedeemTypeSubscription       = "subscription"

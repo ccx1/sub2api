@@ -79,6 +79,7 @@ type apiKeyGroupConstraintKey struct{}
 
 // 只有多绑定请求带组约束，旧单组的 Simple 模式保持原范围。
 func WithAPIKeyGroupConstraint(ctx context.Context, key *APIKey) context.Context {
+	ctx = withAPIKeyAccountConstraint(ctx, key)
 	if key == nil || key.GroupID == nil {
 		return ctx
 	}
@@ -92,7 +93,10 @@ func primaryOnlyGroupFromContext(ctx context.Context) (int64, bool) {
 
 func accountAllowedByAPIKeyGroup(ctx context.Context, account *Account) bool {
 	id, restricted := primaryOnlyGroupFromContext(ctx)
-	return !restricted || account != nil && account.matchesSchedulingGroup(&id)
+	if account == nil {
+		return !restricted && !apiKeyAccountsRestricted(ctx)
+	}
+	return (!restricted || account.matchesSchedulingGroup(&id)) && apiKeyAllowsAccountID(ctx, account.ID)
 }
 
 func simpleModeAccountScope(ctx context.Context, cfg *config.Config) bool {
@@ -101,7 +105,7 @@ func simpleModeAccountScope(ctx context.Context, cfg *config.Config) bool {
 }
 
 func filterAPIKeyGroupAccounts(ctx context.Context, accounts []Account) []Account {
-	if _, restricted := primaryOnlyGroupFromContext(ctx); !restricted {
+	if !apiKeyAccountScopeRestricted(ctx) {
 		return accounts
 	}
 	out := make([]Account, 0, len(accounts))

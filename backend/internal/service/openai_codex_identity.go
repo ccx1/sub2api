@@ -63,17 +63,26 @@ func SetCodexIdentityEnforcementEnabled(enabled bool) {
 // 由 SettingService 在装配时注入；解析器内部自带 TTL 缓存，热路径不触库。
 type codexCanonicalUserAgentResolver func() string
 
+// API Key 等非 OAuth 账号沿用这批 Codex 请求适配之前的内置版本。
+const codexNonOAuthDefaultVersion = "0.146.0"
+
 var (
 	codexCanonicalUAMu       sync.RWMutex
 	codexCanonicalUAResolver codexCanonicalUserAgentResolver
+	codexNonOAuthUAResolver  codexCanonicalUserAgentResolver
 )
 
 // SetCodexCanonicalUserAgentResolver 注入规范 User-Agent 解析器。
 // 未注入或解析结果非法时回退到编译期常量 codexCLIUserAgent。
 func SetCodexCanonicalUserAgentResolver(resolver func() string) {
+	setCodexVersionResolvers(resolver, resolver)
+}
+
+func setCodexVersionResolvers(oauth, other codexCanonicalUserAgentResolver) {
 	codexCanonicalUAMu.Lock()
 	defer codexCanonicalUAMu.Unlock()
-	codexCanonicalUAResolver = resolver
+	codexCanonicalUAResolver = oauth
+	codexNonOAuthUAResolver = other
 }
 
 // CodexCanonicalUserAgent 返回当前生效的规范 Codex User-Agent。
@@ -109,16 +118,19 @@ func CodexCanonicalClientVersion() string {
 }
 
 // codexCanonicalUserAgent 返回出站规范 User-Agent。
-func codexCanonicalUserAgent() string {
+func codexCanonicalUserAgent(fallback string) string {
 	codexCanonicalUAMu.RLock()
 	resolver := codexCanonicalUAResolver
+	if fallback == codexNonOAuthDefaultVersion {
+		resolver = codexNonOAuthUAResolver
+	}
 	codexCanonicalUAMu.RUnlock()
 	if resolver != nil {
 		if ua := resolver(); strings.TrimSpace(ua) != "" {
 			return ua
 		}
 	}
-	return codexCLIUserAgent
+	return buildCodexCLIUserAgent(fallback)
 }
 
 // codexOutboundIdentity 出站身份三元组，三者必须同源自洽：
@@ -138,9 +150,17 @@ type codexOutboundIdentity struct {
 // 永久钉死在陈旧版本上，绕过版本自动同步，落回上游身份风控更严格的一侧。
 // 需要固定版本请填「Codex 客户端版本号」并关闭自动同步。
 func resolveCodexOutboundIdentity(candidateUA string) codexOutboundIdentity {
-	canonical := codexCanonicalUserAgent()
+	return resolveCodexAccountIdentity(nil, candidateUA)
+}
+
+func resolveCodexAccountIdentity(account *Account, candidateUA string) codexOutboundIdentity {
+	fallback := codexCLIVersion
+	if account != nil && !usesCodexOAuthCompat(account) {
+		fallback = codexNonOAuthDefaultVersion
+	}
+	canonical := codexCanonicalUserAgent(fallback)
 	if _, _, ok := openai.PairCodexClientIdentity(canonical); !ok {
-		canonical = codexCLIUserAgent
+		canonical = buildCodexCLIUserAgent(fallback)
 	}
 	ua := candidateUA
 	if strings.TrimSpace(ua) == "" {
@@ -149,7 +169,7 @@ func resolveCodexOutboundIdentity(candidateUA string) codexOutboundIdentity {
 	originator, pairedUA, ok := openai.PairCodexClientIdentity(ua)
 	if !ok {
 		if originator, pairedUA, ok = openai.PairCodexClientIdentity(canonical); !ok {
-			originator, pairedUA = openai.CodexCLIOriginator, codexCLIUserAgent
+			originator, pairedUA = openai.CodexCLIOriginator, buildCodexCLIUserAgent(fallback)
 		}
 	}
 	// 旧配置或账号级 UA 可能仍保存 codex-tui。该身份是 sub2api 默认出口曾经
@@ -157,7 +177,7 @@ func resolveCodexOutboundIdentity(candidateUA string) codexOutboundIdentity {
 	originator, pairedUA, _ = openai.NormalizeCodexClientIdentityToCLI(originator, pairedUA)
 	// 生效版本只有一个来源：规范身份（面板版本号 → 自动同步值 → 内置常量，见
 	// SettingService.GetOpenAICodexClientVersion）。UA 与 version 头由此同源派生。
-	version := codexClientVersionFromUA(canonical)
+	version := codexClientVersionFromUA(canonical, fallback)
 	if rebuilt := openai.SetCodexUserAgentVersion(pairedUA, version); rebuilt != "" {
 		pairedUA = rebuilt
 	}
@@ -166,22 +186,20 @@ func resolveCodexOutboundIdentity(candidateUA string) codexOutboundIdentity {
 
 // codexClientVersionFromUA 取 UA 的版本段作为生效版本；
 // 非法或低于上游门槛（低于则上游 404，issue #3901）时回退编译期常量。
-func codexClientVersionFromUA(ua string) string {
+func codexClientVersionFromUA(ua, fallback string) string {
 	version := NormalizeCodexClientVersion(openai.CodexUserAgentVersion(ua))
 	if version == "" || CompareVersions(version, codexUpstreamMinVersion) < 0 {
-		return codexCLIVersion
+		return fallback
 	}
 	return version
 }
 
-// applyOpenAIAPIKeyIdentityHeaders keeps standard OpenAI API-key requests on
-// the same canonical client identity as OAuth forwarding. Provider-specific
-// headers and explicit account overrides are applied afterward.
+// API Key 沿用原来的默认版本，保留面板和账号的显式配置。
 func applyOpenAIAPIKeyIdentityHeaders(h http.Header, account *Account, overrideUA string) {
 	if h == nil || account == nil || !account.IsOpenAIApiKey() || !codexIdentityEnforcement.Load() {
 		return
 	}
-	identity := resolveCodexOutboundIdentity(overrideUA)
+	identity := resolveCodexAccountIdentity(account, overrideUA)
 	for key := range h {
 		switch strings.ToLower(key) {
 		case "user-agent", "originator", "version":
@@ -196,10 +214,14 @@ func applyOpenAIAPIKeyIdentityHeaders(h http.Header, account *Account, overrideU
 // ensureCodexIdentityHeaders 补齐 OAuth（ChatGPT 内部接口）出站请求所需的 Codex 身份头。
 // 已有 User-Agent 与 version 保持不变，交给紧随其后的 enforceCodexIdentityHeaders 收口。
 func ensureCodexIdentityHeaders(h http.Header) {
+	ensureCodexAccountIdentityHeaders(h, nil)
+}
+
+func ensureCodexAccountIdentityHeaders(h http.Header, account *Account) {
 	if h == nil {
 		return
 	}
-	identity := resolveCodexOutboundIdentity("")
+	identity := resolveCodexAccountIdentity(account, "")
 	if strings.TrimSpace(h.Get("user-agent")) == "" {
 		h.Set("user-agent", identity.userAgent)
 	}
@@ -213,11 +235,11 @@ func ensureCodexIdentityHeaders(h http.Header) {
 }
 
 // applyOpenAICodexProbeHeaders 为合成探测请求补齐 Codex 身份和引擎指纹。
-func applyOpenAICodexProbeHeaders(h http.Header) {
+func applyOpenAICodexProbeHeaders(h http.Header, account *Account) {
 	if h == nil {
 		return
 	}
-	ensureCodexIdentityHeaders(h)
+	ensureCodexAccountIdentityHeaders(h, account)
 	h.Set("X-Codex-Window-ID", uuid.NewString())
 }
 
@@ -242,14 +264,18 @@ func enforceCodexIdentityHeaders(h http.Header) {
 // 不应被补回。需要从缺失身份头恢复的调用方应先调用 ensureCodexIdentityHeaders。
 // 必须在所有 User-Agent 改写之后调用。
 func enforceCodexIdentityHeadersWithUA(h http.Header, overrideUA string) {
+	enforceCodexAccountHeaders(h, nil, overrideUA)
+}
+
+func enforceCodexAccountHeaders(h http.Header, account *Account, overrideUA string) {
 	if h == nil || h.Get("originator") == "" {
 		return
 	}
 	if !codexIdentityEnforcement.Load() {
-		pairCodexIdentityHeaders(h)
+		pairCodexIdentityHeaders(h, account)
 		return
 	}
-	identity := resolveCodexOutboundIdentity(overrideUA)
+	identity := resolveCodexAccountIdentity(account, overrideUA)
 	h.Set("user-agent", identity.userAgent)
 	h.Set("originator", identity.originator)
 	h.Set("version", identity.version)
@@ -257,16 +283,16 @@ func enforceCodexIdentityHeadersWithUA(h http.Header, overrideUA string) {
 
 // pairCodexIdentityHeaders 是关闭强制统一后的兜底收口：保留客户端真实身份，
 // 仅保证 originator 与最终 User-Agent 首段配套、version 不低于上游门槛（issue #3901）。
-func pairCodexIdentityHeaders(h http.Header) {
+func pairCodexIdentityHeaders(h http.Header, account *Account) {
 	originator, pairedUA, ok := openai.PairCodexClientIdentity(h.Get("user-agent"))
 	if !ok {
-		identity := resolveCodexOutboundIdentity("")
+		identity := resolveCodexAccountIdentity(account, "")
 		originator, pairedUA = identity.originator, identity.userAgent
 		h.Set("version", identity.version)
 	}
 	h.Set("user-agent", pairedUA)
 	h.Set("originator", originator)
 	if v := strings.TrimSpace(h.Get("version")); v != "" && CompareVersions(v, codexUpstreamMinVersion) < 0 {
-		h.Set("version", resolveCodexOutboundIdentity("").version)
+		h.Set("version", resolveCodexAccountIdentity(account, "").version)
 	}
 }

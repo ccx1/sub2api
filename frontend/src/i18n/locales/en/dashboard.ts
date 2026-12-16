@@ -845,6 +845,8 @@ export default {
       timePricingRateHint: 'Effective rate {rate} × period multiplier {multiplier}',
       separatePricing: 'Custom pricing',
       basePriceMultiplierBasis: 'Versus default base · included in discounted price',
+      basePriceMultiplierBasisByRate: 'Versus default base · included in pool rate',
+      paidPriceByRate: 'Effective Price (Pool Rate)',
       basePriceMultiplierHint: 'Site model base price divided by the default billing base before currency conversion. Input, output and cache are compared separately; ranges cover context tiers. Your reference price already includes this base and group/personal and time rates; do not multiply it again.',
       basePriceFields: {
         input_price: 'Input', output_price: 'Output', cache_read_price: 'Cache read',

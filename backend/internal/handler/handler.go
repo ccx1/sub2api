@@ -59,6 +59,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
+	VideoTask        *VideoTaskHandler
 	Lottery          *LotteryHandler
 	SharedPool       *SharedPoolHandler
 	Auth             *AuthHandler

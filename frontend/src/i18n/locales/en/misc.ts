@@ -19,6 +19,15 @@ export default {
 
   // Version Badge
   version: {
+    checkingStatus: 'Checking installation status...',
+    checkStatus: 'Check status',
+    pendingRestart: 'Service restart required',
+    outcomeUnknown: 'Installation outcome unknown',
+    unknownHint: 'The request may still be running. Check status before trying again. If the server cannot confirm the result, ask an administrator to verify the service.',
+    restartAccepted: 'Restart request accepted. This does not confirm the service has restarted. Reload the page to check.',
+    restartUnknown: 'Restart outcome unknown. Check the service before sending another restart request.',
+    restartFailed: 'Restart request failed:',
+    reloadPage: 'Reload page',
     versionDetails: 'Version Details',
     localVersion: 'Local Version',
     officialVersion: 'Official Version · Wei-Shaw/sub2api',

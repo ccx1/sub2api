@@ -94,7 +94,7 @@
             <div class="flex items-center space-x-2">
               <code class="font-mono text-sm text-gray-900 dark:text-gray-100">{{ value }}</code>
               <button
-                v-if="row.type !== 'lottery_purchase'"
+                v-if="row.type !== 'lottery_purchase' && row.type !== 'invoice_fee'"
                 @click="copyToClipboard(value)"
                 :class="[
                   'flex items-center transition-colors',
@@ -136,6 +136,7 @@
             <span class="text-sm font-medium text-gray-900 dark:text-white">
               <template v-if="row.type === 'lottery_chances'">{{ t('redeem.drawChanceCount', { count: value }) }}</template>
               <template v-else-if="row.type === 'lottery_purchase'">{{ formatCreditValue('-' + formatBalance(Math.abs(value))) }}</template>
+              <template v-else-if="row.type === 'invoice_fee'">{{ formatCreditValue(formatBalance(value)) }}</template>
               <template v-else-if="['balance', 'shared_pool_transfer', 'lottery_reward', 'lottery_exchange'].includes(row.type)">{{ formatCreditValue(value.toFixed(2)) }}</template>
               <template v-else-if="row.type === 'subscription'">
                 {{ row.validity_days || 30 }} {{ t('admin.redeem.days') }}

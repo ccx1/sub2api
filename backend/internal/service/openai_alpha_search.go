@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -97,8 +98,25 @@ func (s *OpenAIGatewayService) ForwardAlphaSearch(ctx context.Context, c *gin.Co
 
 	if resp.StatusCode >= http.StatusBadRequest {
 		upstreamMessage := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
-		if s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMessage, respBody) ||
-			isOpenAIAlphaSearchEndpointUnsupported(account, resp.StatusCode) {
+		failover := s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMessage, respBody)
+		unsupported := isOpenAIAlphaSearchEndpointUnsupported(account, resp.StatusCode, upstreamMessage)
+		accessState := isOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMessage, respBody)
+		rejected := account.Type == AccountTypeAPIKey && resp.StatusCode == http.StatusBadRequest &&
+			!failover && !isOpenAIAlphaSearchRequestScopedError(upstreamMessage, respBody)
+		if unsupported && resp.StatusCode < http.StatusInternalServerError {
+			// 404/405 保留请求级错误原有分类；普通端点缺失不影响模型健康。
+			rejected = !accessState && !isOpenAIAlphaSearchRequestScopedError(upstreamMessage, respBody) && !isOpenAIUpstreamSessionBlocked(respBody)
+			failover = true
+		} else if unsupported && failover && !accessState {
+			rejected = true
+		}
+		if rejected {
+			return nil, &UpstreamFailoverError{
+				StatusCode: resp.StatusCode, ResponseBody: respBody,
+				ResponseHeaders: resp.Header, Reason: OpenAIAlphaSearchRejectedReason,
+			}
+		}
+		if failover {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			// alpha/search 是独立的工具端点，单次 401 不能证明账号的模型调用
 			// 凭据全局失效。若沿用通用 401 逻辑，PAT 会因没有 refresh_token
@@ -113,24 +131,10 @@ func (s *OpenAIGatewayService) ForwardAlphaSearch(ctx context.Context, c *gin.Co
 			if account.IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
 				return nil, s.newOpenAIAccountFailoverError(account, resp.StatusCode, resp.Header, respBody, upstreamMessage, shouldDisable, retryableOnSameAccount)
 			}
-			if isOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMessage, respBody) {
+			if accessState {
 				return nil, newOpenAIUpstreamFailoverError(resp.StatusCode, resp.Header, respBody, upstreamMessage, retryableOnSameAccount)
 			}
 			return nil, &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameAccount: retryableOnSameAccount}
-		}
-	}
-
-	// API key 中转可能只拒绝独立搜索端点。上面的既有分类（访问状态、transient
-	// 等）保持原有副作用；其余会被直接透传的 400，除 cyber_policy 与上下文
-	// 窗口超限这类请求级错误外，直接换号，不重试同一账号，也不把这次 400
-	// 计入账号健康；耗尽时仍透传最后一次上游响应。
-	if account.Type == AccountTypeAPIKey && resp.StatusCode == http.StatusBadRequest &&
-		!isOpenAIAlphaSearchRequestScoped400(sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody))), respBody) {
-		return nil, &UpstreamFailoverError{
-			StatusCode:      resp.StatusCode,
-			ResponseBody:    respBody,
-			ResponseHeaders: resp.Header,
-			Reason:          OpenAIAlphaSearchRejectedReason,
 		}
 	}
 
@@ -283,7 +287,7 @@ func (s *OpenAIGatewayService) buildOpenAIAlphaSearchResponsesWebSearchRequest(c
 	if turnMetadata := openAIAlphaSearchInboundHeader(c, "X-Codex-Turn-Metadata"); turnMetadata != "" {
 		req.Header.Set("X-Codex-Turn-Metadata", turnMetadata)
 	}
-	canonical := resolveCodexOutboundIdentity("")
+	canonical := resolveCodexAccountIdentity(account, "")
 	if version := openAIAlphaSearchInboundHeader(c, "Version"); version != "" {
 		req.Header.Set("Version", version)
 	} else {
@@ -311,7 +315,7 @@ func (s *OpenAIGatewayService) buildOpenAIAlphaSearchResponsesWebSearchRequest(c
 		req.Header.Set("Conversation_ID", isolated)
 	}
 	applyCodexAccountIdentityHeaders(req.Header, codexAccountIdentitySource(c, account), apiKeyID)
-	enforceCodexIdentityHeadersWithUA(req.Header, s.codexIdentityOverrideUA(account))
+	enforceCodexAccountHeaders(req.Header, account, s.codexIdentityOverrideUA(account))
 	applyOpenAIAPIKeyIdentityHeaders(req.Header, account, s.codexIdentityOverrideUA(account))
 	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	if err := s.applyOpenAICodexTicketRequest(account, extractOpenAICodexTicketModel(body), req); err != nil {
@@ -561,22 +565,27 @@ func (s *OpenAIGatewayService) ensureOpenAIAlphaSearchAuthMetadata(ctx context.C
 	return nil
 }
 
-// isOpenAIAlphaSearchEndpointUnsupported 识别「API key 上游没有实现
-// /v1/alpha/search 端点」的响应。404/405 不在通用 failover 状态集里（模型
-// 调用中的 404 通常是用户请求问题），但对这个独立工具端点而言，它几乎只
-// 意味着所选上游（官方平台或第三方中转）不提供该端点——应换号重试，而
-// 不是把 404 透传给客户端，否则混合分组里 OAuth 账号明明可以承接搜索，
-// 请求却可能死在先被选中的 API key 账号上。
-func isOpenAIAlphaSearchEndpointUnsupported(account *Account, statusCode int) bool {
+// 只识别直接修饰端点的“不支持”，避免把搜索词回显误判为上游能力缺失。
+const alphaSearchEndpointPathPattern = `["']?/?(?:v1/)?alpha/search["']?`
+
+var openAIAlphaSearchUnsupportedMessage = regexp.MustCompile(
+	`(?i)^(?:[\w -]+ )?(?:does not support|doesn't support|not supported|unsupported)[\s:]+(?:(?:the |this )?(?:endpoint|route|path|post)[\s:]+)?` +
+		alphaSearchEndpointPathPattern + `(?:$|[\s(,!?]|\.(?:\s|$))|` +
+		`^(?:(?:the |this )?(?:requested )?(?:endpoint|route|path|post)[\s:]+)?` + alphaSearchEndpointPathPattern +
+		`(?: endpoint)?[\s:]+(?:is )?(?:not supported|unsupported|not implemented)(?:$|[.,(!]|\s+\(|\s+(?:by|on|for)\b)`)
+
+func isOpenAIAlphaSearchEndpointUnsupported(account *Account, statusCode int, upstreamMessage string) bool {
 	if account == nil || account.Type != AccountTypeAPIKey {
 		return false
 	}
-	return statusCode == http.StatusNotFound || statusCode == http.StatusMethodNotAllowed
+	if statusCode == http.StatusNotFound || statusCode == http.StatusMethodNotAllowed {
+		return true
+	}
+	return statusCode >= 500 && statusCode < 600 && openAIAlphaSearchUnsupportedMessage.MatchString(strings.TrimSpace(upstreamMessage))
 }
 
-// isOpenAIAlphaSearchRequestScoped400 reports 400s that blame the request rather
-// than the account/endpoint, which main passes through without rotating.
-func isOpenAIAlphaSearchRequestScoped400(upstreamMessage string, responseBody []byte) bool {
+// 策略拒绝和上下文超限继续使用各状态码原有分类。
+func isOpenAIAlphaSearchRequestScopedError(upstreamMessage string, responseBody []byte) bool {
 	if hit, _, _ := detectOpenAICyberPolicy(responseBody); hit {
 		return true
 	}

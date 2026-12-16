@@ -222,14 +222,19 @@ func openAI409ReadableText(value gjson.Result) bool {
 
 func openAI409HasReadableIntent(body []byte) bool {
 	input := gjson.GetBytes(body, "input")
+	return openAI409InputHasReadableIntent(body, input, input.Array())
+}
+
+// input 和 items 仅限同一未改写的 body；字符串输入仍优先于 instructions。
+func openAI409InputHasReadableIntent(body []byte, input gjson.Result, items []gjson.Result) bool {
 	if input.Type == gjson.String {
 		return openAI409ReadableText(input)
 	}
 	var latestUser gjson.Result
 	summaryIntent := false
-	for _, item := range input.Array() {
-		kind, role := item.Get("type").String(), item.Get("role").String()
-		if (kind == "message" || kind == "") && role == "user" {
+	for _, item := range items {
+		kind := item.Get("type").String()
+		if (kind == "message" || kind == "") && item.Get("role").String() == "user" {
 			content := item.Get("content")
 			empty := openAI409EmptyTextPlaceholder(content)
 			if !empty || openAI409ReadableText(item.Get("summary")) {
@@ -597,6 +602,10 @@ func prepareOpenAI409APIKeyReplay(ctx context.Context, body []byte, responsesLit
 // mapping jointly to declarations/calls. The general input filter is then
 // disabled for this already-built replay. Final wire checks remain exact.
 func prepareOpenAI409OAuthReplay(ctx context.Context, c *gin.Context, body map[string]any) error {
+	return prepareOpenAI409OAuthReplayForAccount(ctx, c, body, true)
+}
+
+func prepareOpenAI409OAuthReplayForAccount(ctx context.Context, c *gin.Context, body map[string]any, compat bool) error {
 	r := openAIAgentRecoveryFromContext(ctx)
 	if r == nil || !r.omittedHistory {
 		return nil
@@ -610,10 +619,19 @@ func prepareOpenAI409OAuthReplay(ctx context.Context, c *gin.Context, body map[s
 	}
 	// ChatGPT rejects this output-only metadata. Normalize before freezing the
 	// OAuth representation; the later ordinary transform must be idempotent.
-	normalizeOpenAIOAuthResponsesCompatibilityFields(body)
 	if isInstructionsEmpty(body) {
-		body["instructions"] = defaultCodexSynthInstructions(firstNonEmptyString(body["model"]))
+		model := firstNonEmptyString(body["model"])
+		supplied := false
+		if compat {
+			// 恢复时仅识别原模型的模板，不能改写已经校验过的历史。
+			source := codexOriginalModel(ctx, firstNonEmpty(r.shadowModel, r.model))
+			supplied, _ = (codexInstructionMapping{source: source, target: model, preserve: true}).apply(body)
+		}
+		if !supplied {
+			body["instructions"] = defaultCodexSynthInstructions(model)
+		}
 	}
+	normalizeOpenAIOAuthResponsesCompatibilityFields(body)
 	extractSystemMessagesFromInput(body, false)
 	normalizeCodexTools(body)
 	reverse, _, err := aliasOpenAIOAuthReservedToolNames(body)

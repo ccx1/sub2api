@@ -742,10 +742,16 @@ const ChevronDownIcon = {
 // yet. Admin-only flags (not in public settings) stay inline below.
 const flagChannelMonitor = makeSidebarFlag(FeatureFlags.channelMonitor)
 const flagPayment = makeSidebarFlag(FeatureFlags.payment)
+const flagBillingMerged = makeSidebarFlag(FeatureFlags.billingRedeemMerged)
+const flagInvoice = makeSidebarFlag(FeatureFlags.invoice)
+const InvoiceIcon = { render: () => h(Icon, { name: 'document' }) }
+const flagSeparateOrders = () => !flagBillingMerged() && flagPayment()
+const flagSeparateRedeem = () => !flagBillingMerged()
 const flagAvailableChannels = makeSidebarFlag(FeatureFlags.availableChannels)
 const flagPelicanShowcase = makeSidebarFlag(FeatureFlags.pelicanShowcase)
 const flagSubscription = makeSidebarFlag(FeatureFlags.subscription)
 const flagSharedPool = makeSidebarFlag(FeatureFlags.sharedPool)
+const flagVideoTasks = makeSidebarFlag(FeatureFlags.videoTasks)
 
 // 购买入口文案随站点计费模式切换：仅充值 → 「充值」，仅订阅 → 「订阅」，否则「充值/订阅」。
 const purchaseNavLabel = computed(() => {
@@ -788,8 +794,11 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/pelican-showcase', label: t('nav.pelicanShowcase'), icon: GalleryIcon, featureFlag: flagPelicanShowcase },
     { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/purchase', label: purchaseNavLabel.value, icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
-    { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagPayment },
-    { path: '/redeem', label: t('nav.redeem'), icon: GiftIcon, hideInSimpleMode: true },
+    { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagSeparateOrders },
+    { path: '/redeem', label: t('nav.redeem'), icon: GiftIcon, hideInSimpleMode: true, featureFlag: flagSeparateRedeem },
+    { path: '/billing', label: t('billing.title'), icon: GiftIcon, hideInSimpleMode: true, featureFlag: flagBillingMerged },
+    { path: '/invoices', label: t('invoice.title'), icon: InvoiceIcon, hideInSimpleMode: true, featureFlag: flagInvoice },
+    { path: '/video-tasks', label: t('videoTasks.title'), icon: ChartIcon, featureFlag: flagVideoTasks },
     { path: '/lottery', label: t('lottery.title'), icon: GiftIcon, hideInSimpleMode: true },
     { path: '/affiliate', label: t('nav.affiliate'), icon: UsersIcon, hideInSimpleMode: true, featureFlag: flagAffiliateOrAgent },
     { path: '/profile', label: t('nav.profile'), icon: UserIcon },
@@ -920,6 +929,8 @@ const adminNavItems = computed((): NavItem[] => {
         { path: '/admin/orders/plans', label: t('nav.paymentPlans'), icon: CreditCardIcon },
       ],
     },
+    { path: '/admin/invoices', label: t('invoice.adminTitle'), icon: InvoiceIcon, hideInSimpleMode: true },
+    { path: '/admin/load-balancer', label: t('loadBalancer.title'), icon: ServerIcon },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
   ]

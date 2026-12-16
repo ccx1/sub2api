@@ -194,6 +194,9 @@ func applyOpenAIReasoningEffortPolicyForRequest(c *gin.Context, apiKey *service.
 	forced := ""
 	if apiKey != nil && effectiveAPIKeyPlatform(c, apiKey) == service.PlatformOpenAI {
 		forced = apiKey.ReasoningEffort
+		if forced != "" && c != nil && c.Request != nil {
+			c.Request = c.Request.WithContext(service.WithAPIKeyForcedReasoningEffort(c.Request.Context(), forced))
+		}
 	}
 	return service.ApplyAPIKeyOpenAIReasoningEffortPolicy(body, forced, maxEffort, mappings, overLimit)
 }

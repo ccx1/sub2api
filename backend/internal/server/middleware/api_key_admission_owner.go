@@ -16,12 +16,13 @@ import (
 )
 
 func nextWithAPIKeyAdmissionOwner(c *gin.Context, apiKeyService *service.APIKeyService, credential string, trustedClientIP string, key *service.APIKey, googleStyle bool) {
+	c.Request = c.Request.WithContext(service.WithAPIKeyAccountConstraint(c.Request.Context(), key))
 	var writer *apiKeyAdmissionWriter
 	// A WS connection outlives one capacity decision: install the revalidator
 	// (and its lightweight control owner) even when the handshake key is
 	// unlimited, so every turn still runs one bounded fresh authorization check.
-	// HTTP non-queue requests keep their existing shape.
-	installRevalidator := key.ConcurrencyLimit > 0 || isResponsesWebSocketRoute(c)
+	// HTTP 无 Key 并发上限也可能等待账号槽，空名单在等待中亦可被管理员收窄。
+	installRevalidator := key != nil
 	if installRevalidator {
 		revalidate := newAPIKeyQueueAuthRevalidator(apiKeyService, credential, trustedClientIP, key)
 		if isResponsesWebSocketRoute(c) && apiKeyService != nil {
@@ -181,6 +182,7 @@ func newAPIKeyAuthRevalidator(lookup func(context.Context, string) (*service.API
 // value when the revalidator is installed. It deliberately excludes everything
 // that may legitimately change without affecting this request's permissions.
 type apiKeyQueueInitialIdentity struct {
+	allowedAccountIDs []int64
 	modelMapping      map[string]string
 	forcedReasoning   string
 	allowLongContext  bool
@@ -198,6 +200,8 @@ func captureAPIKeyQueueIdentity(initial *service.APIKey) apiKeyQueueInitialIdent
 		return identity
 	}
 	identity.keyID = initial.ID
+	identity.allowedAccountIDs = slices.Clone(initial.AllowedAccountIDs)
+	slices.Sort(identity.allowedAccountIDs)
 	identity.userID = initial.UserID
 	identity.modelMapping = maps.Clone(initial.ModelMapping)
 	identity.forcedReasoning = initial.ReasoningEffort
@@ -220,6 +224,11 @@ func captureAPIKeyQueueIdentity(initial *service.APIKey) apiKeyQueueInitialIdent
 // authorization identity.
 func apiKeyQueueCoreIdentityChanged(initial apiKeyQueueInitialIdentity, latest *service.APIKey) bool {
 	if latest == nil {
+		return true
+	}
+	allowed := slices.Clone(latest.AllowedAccountIDs)
+	slices.Sort(allowed)
+	if !slices.Equal(initial.allowedAccountIDs, allowed) {
 		return true
 	}
 	if initial.contextTokenLimit != latest.ContextTokenLimit || initial.allowLongContext != latest.AllowLongContext || initial.forcedReasoning != latest.ReasoningEffort || !maps.Equal(initial.modelMapping, latest.ModelMapping) {

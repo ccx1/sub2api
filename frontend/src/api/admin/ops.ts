@@ -27,7 +27,25 @@ export type OpsUpstreamErrorEvent = {
   reported_headers?: Record<string, string>
 }
 
+export interface CodexOAuthHealth {
+  minutes: number
+  requests: number
+  streams: number
+  interrupted: number
+  retried: number
+  transform_failures: number
+  ttft_samples: number
+  ttft_avg_ms: number | null
+  compatibility?: {
+    version: string
+    status: 'passed' | 'review' | 'unavailable'
+    reason?: 'request' | 'response' | 'templates'
+    checked_at: string
+  }
+}
+
 export interface OpsDashboardOverview {
+  codex_oauth?: CodexOAuthHealth
   start_time: string
   end_time: string
   platform: string

@@ -34,6 +34,14 @@ func isMultiGroupModelListing(c *gin.Context) bool {
 }
 
 func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subscriptions *service.SubscriptionService, cfg *config.Config, key *service.APIKey, google bool) (*service.APIKey, error) {
+	if groupID, _, ok := service.VideoTaskOwnerRoute(c.Request.Context(), key); ok && groupID != nil {
+		pinned, err := keys.PinAPIKeyGroup(c.Request.Context(), key, *groupID)
+		if err != nil {
+			AbortWithError(c, http.StatusForbidden, "VIDEO_TASK_GROUP_UNAVAILABLE", "Video task group is unavailable")
+			return nil, err
+		}
+		return pinned, nil
+	}
 	multi := len(key.ConfiguredGroupIDs()) > 1
 	if !multi {
 		return key, nil

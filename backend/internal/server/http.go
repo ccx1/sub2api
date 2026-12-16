@@ -24,8 +24,15 @@ import (
 // ProviderSet 提供服务器层的依赖
 var ProviderSet = wire.NewSet(
 	ProvideRouter,
-	ProvideHTTPServer,
+	ProvideLifecycle,
+	ProvideManagedHTTPServer,
 )
+
+func ProvideManagedHTTPServer(cfg *config.Config, router *gin.Engine, lifecycle *Lifecycle) *http.Server {
+	srv := ProvideHTTPServer(cfg, router)
+	srv.Handler = lifecycle.Wrap(srv.Handler)
+	return srv
+}
 
 // ProvideRouter 提供路由器
 func ProvideRouter(

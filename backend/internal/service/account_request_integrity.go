@@ -45,7 +45,9 @@ func checkAccountRequestIntegrity(c *gin.Context, a *Account, original, forwarde
 	if mode == "off" {
 		return nil
 	}
-	err := validateMode1RequestIntegrityForAccount(a, original, forwarded)
+	turn := codexTurn(c, a)
+	err := validateCodexRequestIntegrity(a, original, forwarded, turn.snapshot())
+	turn.validation(err, mode)
 	if err == nil {
 		return nil
 	}

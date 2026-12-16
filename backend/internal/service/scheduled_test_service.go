@@ -123,6 +123,13 @@ func nextPlanRun(plan *ScheduledTestPlan, now time.Time) (time.Time, error) {
 		cfg.QualityRestoreDiagnostic = nil
 		cfg.QualityModelOutcomes, cfg.QualityModelActions, cfg.TriggerSource = nil, nil, ""
 		cfg.RandomQuestion = nil
+		cfg.PelicanQuestion, cfg.ActualPrompt = nil, ""
+		if err := validatePelicanPromptMode(cfg); err != nil {
+			return time.Time{}, err
+		}
+		if cfg.PromptMode == PelicanPromptModeRandom {
+			cfg.Prompt = ""
+		}
 		if cfg.QuestionKind == QualityRandomQuestionKind {
 			if cfg.Quality == nil {
 				return time.Time{}, fmt.Errorf("random questions require a quality rule")
@@ -132,7 +139,7 @@ func nextPlanRun(plan *ScheduledTestPlan, now time.Time) (time.Time, error) {
 		if err := normalizeQualityPlanModels(plan); err != nil {
 			return time.Time{}, err
 		}
-		if (cfg.QuestionKind != QualityRandomQuestionKind && strings.TrimSpace(cfg.Prompt) == "") || len(cfg.Prompt) > 32000 || strings.TrimSpace(plan.ModelID) == "" || len(plan.ModelID) > 100 {
+		if (cfg.QuestionKind != QualityRandomQuestionKind && cfg.PromptMode != PelicanPromptModeRandom && strings.TrimSpace(cfg.Prompt) == "") || len(cfg.Prompt) > 32000 || strings.TrimSpace(plan.ModelID) == "" || len(plan.ModelID) > 100 {
 			return time.Time{}, fmt.Errorf("pelican prompt and model are required (maximum 32000/100 bytes)")
 		}
 		if err := validateQualityPolicy(plan); err != nil {

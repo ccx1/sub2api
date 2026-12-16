@@ -1,5 +1,5 @@
 <template>
-  <AppLayout>
+  <component :is="embedded ? 'div' : AppLayout">
     <div class="mx-auto max-w-2xl space-y-6">
       <!-- Current Balance Card -->
       <div class="card overflow-hidden">
@@ -369,10 +369,11 @@
         </div>
       </div>
     </div>
-  </AppLayout>
+  </component>
 </template>
 
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { formatCreditValue } from '@/utils/creditDisplay'
 import { formatBalance } from '@/features/lottery/money'
 import { ref, computed, onMounted } from 'vue'
@@ -422,7 +423,7 @@ const isBalanceType = (type: string) => {
 }
 
 const isBalanceSource = (type: string) => {
-  return type === 'shared_pool_transfer' || type === 'lottery_reward' || type === 'lottery_exchange' || type === 'lottery_purchase'
+  return ['shared_pool_transfer', 'lottery_reward', 'lottery_exchange', 'lottery_purchase', 'invoice_fee'].includes(type)
 }
 
 const isSubscriptionType = (type: string) => {
@@ -442,6 +443,8 @@ const getHistoryItemTitle = (item: RedeemHistoryItem) => {
     return t('redeem.lotteryExchange')
   } else if (item.type === 'lottery_purchase') {
     return t('redeem.lotteryPurchase')
+  } else if (item.type === 'invoice_fee') {
+    return t(item.value < 0 ? 'invoice.fee' : 'invoice.refunded')
   } else if (item.type === 'lottery_chances') {
     return t('redeem.lotteryChancesRedeemed')
   } else if (item.type === 'balance') {
@@ -462,6 +465,7 @@ const formatHistoryValue = (item: RedeemHistoryItem) => {
   if (item.type === 'lottery_chances') return `+${t('redeem.drawChanceCount', { count: item.value })}`
   if (isBalanceType(item.type)) {
     if (item.type === 'lottery_purchase') return '-' + formatCreditValue(formatBalance(Math.abs(item.value)))
+    if (item.type === 'invoice_fee') return (item.value < 0 ? '-' : '+') + formatCreditValue(formatBalance(Math.abs(item.value)))
     const sign = item.value >= 0 ? '+' : ''
     return sign + formatCreditValue(item.value.toFixed(2))
   } else if (isSubscriptionType(item.type)) {

@@ -7,6 +7,9 @@ import (
 
 // PelicanTestConfig stores intelligence test inputs; a missing kind preserves legacy HTML plans.
 type PelicanTestConfig struct {
+	PromptMode               string                    `json:"prompt_mode,omitempty"`
+	PelicanQuestion          *PelicanQuestion          `json:"pelican_question,omitempty"`
+	ActualPrompt             string                    `json:"actual_prompt,omitempty"`
 	QualityRestoreDiagnostic *QualityRestoreDiagnostic `json:"quality_restore_diagnostic,omitempty"`
 	RandomQuestion           *QualityRandomQuestion    `json:"random_question,omitempty"`
 	ModelIDs                 []string                  `json:"model_ids,omitempty"`

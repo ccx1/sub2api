@@ -122,6 +122,15 @@ describe('RedeemView refresh after redemption', () => {
     wrapper.unmount()
   })
 
+  it.each([-0.01234567, 0.01234567])('shows an invoice adjustment with its sign and precision (%s)', async value => {
+    getHistory.mockResolvedValue({ items: [{ id: 20, code: 'INV-F-20', type: 'invoice_fee', value, used_at: '2026-12-15T00:00:00Z' }], total: 1 })
+    const wrapper = mount(RedeemView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain(value < 0 ? 'invoice.fee' : 'invoice.refunded')
+    expect(wrapper.text()).toContain(value < 0 ? '-$0.01234567' : '+$0.01234567')
+    wrapper.unmount()
+  })
+
   it.each([-1.25, -0.00000001])('shows a chance purchase as a balance deduction (%s USD)', async value => {
     getHistory.mockResolvedValue({ items: [{ id: 18, code: 'LOTTERY-P-18', type: 'lottery_purchase', value, notes: '余额兑换抽奖次数：7 次', used_at: '2026-11-27T00:00:00Z' }], total: 1 })
     const wrapper = mount(RedeemView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } } })

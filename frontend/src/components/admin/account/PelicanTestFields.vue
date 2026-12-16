@@ -2,7 +2,12 @@
   <div class="space-y-3">
     <label class="block text-xs">{{ t('admin.accounts.pelicanTest.question') }}</label>
     <Select :model-value="modelValue.question_kind || 'pelican'" :options="questionOptions" @update:model-value="selectQuestion" />
-    <TextArea :model-value="modelValue.prompt" :label="t('admin.accounts.pelicanTest.promptLabel')" :rows="3" @update:model-value="update('prompt', $event)" />
+    <template v-if="!modelValue.question_kind || modelValue.question_kind === 'pelican'">
+      <label class="block text-xs">{{ t('pelicanQuestionBank.mode') }}</label>
+      <Select :model-value="modelValue.prompt_mode || 'custom'" :options="promptModes" data-test="pelican-prompt-mode" @update:model-value="selectMode" />
+      <p v-if="modelValue.prompt_mode === 'random'" class="input-hint">{{ t('pelicanQuestionBank.roundHint') }}</p>
+    </template>
+    <TextArea v-if="modelValue.prompt_mode !== 'random'" :model-value="modelValue.prompt" :label="t('admin.accounts.pelicanTest.promptLabel')" :rows="3" @update:model-value="update('prompt', $event)" />
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>
         <label class="mb-1 block text-xs text-gray-600 dark:text-gray-400">{{ t('admin.accounts.pelicanTest.reasoning') }}</label>
@@ -25,9 +30,14 @@ const emit = defineEmits<{ 'update:modelValue': [value: PelicanTestConfig] }>()
 const { t } = useI18n()
 const reasoningOptions = computed(() => ['low', 'medium', 'high'].map(value => ({ value, label: t(`admin.accounts.pelicanTest.reasoning${value[0].toUpperCase()}${value.slice(1)}`) })))
 const questionOptions = computed(() => ['candy', 'pelican'].map(value => ({ value, label: t(`admin.accounts.pelicanTest.${value}Question`) })))
+const promptModes = computed(() => [{ value: 'custom', label: t('pelicanQuestionBank.customMode') }, { value: 'random', label: t('pelicanQuestionBank.randomMode') }])
 function selectQuestion(value: string | number | boolean | null) {
   if (value !== 'candy' && value !== 'pelican') return
-  emit('update:modelValue', { ...props.modelValue, question_kind: value, prompt: questionPrompt(value) })
+  emit('update:modelValue', { ...props.modelValue, question_kind: value, prompt_mode: 'custom', prompt: questionPrompt(value), pelican_question: undefined, actual_prompt: undefined })
+}
+function selectMode(value: string | number | boolean | null) {
+  if (value !== 'custom' && value !== 'random') return
+  emit('update:modelValue', { ...props.modelValue, prompt_mode: value, prompt: value === 'random' ? '' : questionPrompt('pelican'), pelican_question: undefined, actual_prompt: undefined })
 }
 function update(key: keyof PelicanTestConfig, value: string | number | boolean | null) {
   emit('update:modelValue', { ...props.modelValue, [key]: value })

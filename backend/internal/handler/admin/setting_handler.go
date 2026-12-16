@@ -442,9 +442,11 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		GrokDefaultBaseURLMode:         settings.GrokDefaultBaseURLMode,
 
 		AvailableChannelsEnabled: settings.AvailableChannelsEnabled,
+		VideoTasksEnabled:        settings.VideoTasksEnabled,
 		PelicanShowcaseEnabled:   settings.PelicanShowcaseEnabled,
 		PelicanShowcase:          settings.PelicanShowcase,
 		SubscriptionEnabled:      settings.SubscriptionEnabled,
+		BillingRedeemMerged:      settings.BillingRedeemMerged,
 		SharedPoolEnabled:        settings.SharedPoolEnabled,
 
 		ModelPlazaEnabled:       settings.ModelPlazaEnabled,

@@ -168,11 +168,11 @@ func decode[T any](raw []byte) (T, error) {
 }
 
 func snapshot(p Prize) PrizeSnapshot {
-	return PrizeSnapshot{ID: p.ID, Name: p.Name, Type: p.Type, Amount: p.Amount, GroupID: p.GroupID, GroupName: p.GroupName, Days: p.Days, CouponTemplateID: p.CouponTemplateID, CouponName: p.CouponName, FragmentCount: p.FragmentCount, FragmentID: p.FragmentID, FragmentName: p.FragmentName, Description: p.Description}
+	return PrizeSnapshot{IsGrandPrize: p.IsGrandPrize && p.Type != PrizeNone, ID: p.ID, Name: p.Name, Type: p.Type, Amount: p.Amount, GroupID: p.GroupID, GroupName: p.GroupName, Days: p.Days, CouponTemplateID: p.CouponTemplateID, CouponName: p.CouponName, FragmentCount: p.FragmentCount, FragmentID: p.FragmentID, FragmentName: p.FragmentName, Description: p.Description}
 }
 
 func rewardPrize(p PrizeSnapshot) Prize {
-	return Prize{ID: p.ID, Name: p.Name, Type: p.Type, Amount: p.Amount, GroupID: p.GroupID, GroupName: p.GroupName, Days: p.Days, CouponTemplateID: p.CouponTemplateID, CouponName: p.CouponName, FragmentCount: p.FragmentCount, FragmentID: p.FragmentID, FragmentName: p.FragmentName, Description: p.Description}
+	return Prize{IsGrandPrize: p.IsGrandPrize && p.Type != PrizeNone, ID: p.ID, Name: p.Name, Type: p.Type, Amount: p.Amount, GroupID: p.GroupID, GroupName: p.GroupName, Days: p.Days, CouponTemplateID: p.CouponTemplateID, CouponName: p.CouponName, FragmentCount: p.FragmentCount, FragmentID: p.FragmentID, FragmentName: p.FragmentName, Description: p.Description}
 }
 
 func maskAccount(email string) string {

@@ -50,6 +50,7 @@ declare module 'vue-router' {
      * @default false
      */
     requiresPayment?: boolean
+    requiresInvoice?: boolean
 
     /**
      * 是否要求风控中心功能开关已启用
@@ -68,6 +69,9 @@ declare module 'vue-router' {
      * @default false
      */
     requiresSharedPool?: boolean
+
+    /** 视频任务面板默认关闭，仅显式开启后允许访问。 */
+    requiresVideoTasks?: boolean
 
     /**
      * i18n key for the page title

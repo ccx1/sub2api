@@ -42,6 +42,10 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 		return nil, err
 	}
 
+	// 概览可能来自共享缓存，实例级指标不能复用到分组查询。
+	view := *overview
+	overview = &view
+	overview.CodexOAuth = nil
 	// Best-effort system health + jobs; dashboard metrics should still render if these are missing.
 	if metrics, err := s.opsRepo.GetLatestSystemMetrics(ctx, 1); err == nil {
 		// Attach config-derived limits so the UI can show "current / max" for connection pools.
@@ -66,6 +70,9 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 	}
 
 	overview.HealthScore = computeDashboardHealthScore(time.Now().UTC(), overview)
+	if filter.GroupID == nil && (filter.Platform == "" || filter.Platform == PlatformOpenAI) {
+		overview.CodexOAuth = codexGatewayMonitor.snapshot(time.Now())
+	}
 
 	return overview, nil
 }

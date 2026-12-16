@@ -44,10 +44,11 @@ type OpsOutputTPS struct {
 }
 
 type OpsDashboardOverview struct {
-	StartTime time.Time `json:"start_time"`
-	EndTime   time.Time `json:"end_time"`
-	Platform  string    `json:"platform"`
-	GroupID   *int64    `json:"group_id"`
+	CodexOAuth *codexGatewayHealth `json:"codex_oauth,omitempty"`
+	StartTime  time.Time           `json:"start_time"`
+	EndTime    time.Time           `json:"end_time"`
+	Platform   string              `json:"platform"`
+	GroupID    *int64              `json:"group_id"`
 
 	// HealthScore is a backend-computed overall health score (0-100).
 	// It is derived from the monitored metrics in this overview, plus best-effort system metrics/job heartbeats.

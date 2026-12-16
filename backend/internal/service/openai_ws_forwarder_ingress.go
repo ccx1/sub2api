@@ -608,6 +608,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return admissionErr
 	}
 	account = latest
+	if usesCodexOAuthCompat(account) {
+		hooks = codexWSMonitorHooks(ctx, c, account, hooks)
+		defer func() { codexTurn(c, account).finish(ctx, nil, returnErr) }()
+	}
 	if account.IsPrismBrowserEnabledForModel(extractOpenAICodexTicketModel(firstClientMessage)) {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "Prism accounts require HTTP/SSE", nil)
 	}
@@ -1064,6 +1068,12 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", setErr)
 			}
 			normalized = next
+		}
+		mapping := codexInstructionMapping{source: originalModel, target: upstreamModel}
+		if mapped, mapErr := mapping.mapWSFrame(c, account, normalized); mapErr != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", mapErr)
+		} else {
+			normalized = mapped
 		}
 		if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, upstreamModel, hooks); policyErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
@@ -2669,6 +2679,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			return false
 		}
 		turnRetry++
+		codexTurn(c, account).retry("ws_retry")
 		logOpenAIWSModeInfo(
 			"ingress_ws_turn_retry account_id=%d turn=%d retry=%d reason=%s conn_id=%s",
 			account.ID,
@@ -2857,17 +2868,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			shouldKeepPreviousResponseID := false
 			strictReason := ""
 			var strictErr error
+			comparable := codexWSComparisonPayload(account, currentPayload)
 			if lastTurnStrictState != nil {
 				shouldKeepPreviousResponseID, strictReason, strictErr = shouldKeepIngressPreviousResponseIDWithStrictState(
 					lastTurnStrictState,
-					currentPayload,
+					comparable,
 					lastTurnResponseID,
 					hasFunctionCallOutput,
 				)
 			} else {
 				shouldKeepPreviousResponseID, strictReason, strictErr = shouldKeepIngressPreviousResponseID(
-					lastTurnPayload,
-					currentPayload,
+					codexWSComparisonPayload(account, lastTurnPayload),
+					comparable,
 					lastTurnResponseID,
 					hasFunctionCallOutput,
 				)
@@ -3246,7 +3258,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			lastTurnReplayInput = combineOpenAIWSReplayItems(lastTurnReplayInput, result.wsReplayInput)
 			lastTurnReplayInputExists = true
 		}
-		nextStrictState, strictStateErr := buildOpenAIWSIngressPreviousTurnStrictState(currentPayload)
+		nextStrictState, strictStateErr := buildOpenAIWSIngressPreviousTurnStrictState(codexWSComparisonPayload(account, currentPayload))
 		if strictStateErr != nil {
 			lastTurnStrictState = nil
 			// strict 状态不可用时保留整份上一轮 payload 供慢路径比较。

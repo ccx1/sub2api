@@ -209,9 +209,44 @@ func (s *GatewayService) isThinkingBlockSignatureError(respBody []byte) bool {
 	return false
 }
 
+// isBareUpstreamRequestFailedBody 识别中转型上游在自身后端不可用/受限时回的
+// 裸 400：{"error":{"code":"upstream_error","message":"Upstream request failed"}}。
+// 这种响应不带任何诊断字段，说明失败属于账号级而非请求本身有错，同一份请求
+// 换一个账号通常能成功。必须精确匹配 error.code=upstream_error，避免把真正的
+// 参数错误（invalid_request_error）也当成可切换而在所有账号上循环重试。
+func isBareUpstreamRequestFailedBody(respBody []byte) bool {
+	if !gjson.ValidBytes(respBody) {
+		return false
+	}
+	root := gjson.ParseBytes(respBody).Map()
+	if len(root) != 1 {
+		return false
+	}
+	fields := root["error"].Map()
+	if !strings.EqualFold(strings.TrimSpace(fields["code"].String()), "upstream_error") ||
+		!strings.EqualFold(strings.TrimSpace(fields["message"].String()), "upstream request failed") {
+		return false
+	}
+	for key, value := range fields {
+		switch key {
+		case "code", "message":
+		case "type":
+			if !strings.EqualFold(strings.TrimSpace(value.String()), "invalid_request_error") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (s *GatewayService) shouldFailoverOn400(respBody []byte) bool {
 	// 只对"可能是兼容性差异导致"的 400 允许切换，避免无意义重试。
 	// 默认保守：无法识别则不切换。
+	if isBareUpstreamRequestFailedBody(respBody) {
+		return true
+	}
 	msg := strings.ToLower(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
 	if msg == "" {
 		return false

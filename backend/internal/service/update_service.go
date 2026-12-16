@@ -64,6 +64,9 @@ type GitHubReleaseClient interface {
 // UpdateService handles software updates
 type UpdateService struct {
 	installMu       sync.Mutex
+	stateMu         sync.RWMutex
+	operation       string
+	inProgress      bool
 	restartRequired bool
 	cache           UpdateCache
 	githubClient    GitHubReleaseClient
@@ -159,9 +162,10 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 // PerformUpdate downloads and applies the update
 // Uses atomic file replacement pattern for safe in-place updates
 func (s *UpdateService) PerformUpdate(ctx context.Context) error {
-	if err := s.checkRestartRequired(); err != nil {
+	if err := s.beginOperation("update"); err != nil {
 		return err
 	}
+	defer s.finishOperation()
 
 	info, err := s.CheckUpdate(ctx, true)
 	if err != nil {
@@ -178,8 +182,8 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 // Check before release lookups so pending restarts take precedence over network
 // failures and version checks. Mutations must also recheck under installMu.
 func (s *UpdateService) checkRestartRequired() error {
-	s.installMu.Lock()
-	defer s.installMu.Unlock()
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
 	if s.restartRequired {
 		return ErrSystemRestartRequired
 	}
@@ -192,8 +196,8 @@ func (s *UpdateService) checkRestartRequired() error {
 func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []Asset) error {
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
-	if s.restartRequired {
-		return ErrSystemRestartRequired
+	if err := s.checkRestartRequired(); err != nil {
+		return err
 	}
 
 	// Find matching archive and checksum for current platform
@@ -294,16 +298,20 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 	// Success - backup file is kept for rollback capability
 	// It will be cleaned up on next successful update
 	// On Linux, os.Executable now points at the renamed backup until restart.
-	s.restartRequired = true
+	s.requireRestart()
 	return nil
 }
 
 // Rollback restores the previous version
 func (s *UpdateService) Rollback() error {
+	if err := s.beginOperation("rollback"); err != nil {
+		return err
+	}
+	defer s.finishOperation()
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
-	if s.restartRequired {
-		return ErrSystemRestartRequired
+	if err := s.checkRestartRequired(); err != nil {
+		return err
 	}
 
 	exePath, err := os.Executable()
@@ -325,7 +333,7 @@ func (s *UpdateService) Rollback() error {
 		return fmt.Errorf("rollback failed: %w", err)
 	}
 
-	s.restartRequired = true
+	s.requireRestart()
 	return nil
 }
 
@@ -353,9 +361,10 @@ func (s *UpdateService) ListRollbackVersions(ctx context.Context) ([]RollbackVer
 // The target must be one of the versions returned by ListRollbackVersions;
 // anything else (including the current version) is rejected.
 func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) error {
-	if err := s.checkRestartRequired(); err != nil {
+	if err := s.beginOperation("rollback"); err != nil {
 		return err
 	}
+	defer s.finishOperation()
 
 	target := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if target == "" {

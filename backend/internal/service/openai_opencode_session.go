@@ -163,7 +163,7 @@ func applyOpenCodeUpstreamUserAgent(account *Account, targetURL string, headers 
 	userAgent := ""
 	switch {
 	case isOfficialCommandCodeHost(targetURL):
-		userAgent = CodexCanonicalUserAgent()
+		userAgent = resolveCodexAccountIdentity(account, "").userAgent
 	case account != nil && account.IsOpenCodeGo(), isOfficialOpenCodeHost(targetURL):
 		userAgent = openCodeUpstreamUserAgent
 	default:

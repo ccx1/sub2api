@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/cyberevidence"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"golang.org/x/sync/singleflight"
@@ -403,6 +404,7 @@ type ContentModerationDecision struct {
 }
 
 type ContentModerationLog struct {
+	EvidenceStatus    string                       `json:"evidence_status,omitempty"`
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
 	RequestID         string                       `json:"request_id"`
@@ -524,6 +526,7 @@ type ContentModerationHashCache interface {
 }
 
 type ContentModerationService struct {
+	cyberEvidence            *cyberevidence.Service
 	accountRepo              AccountRepository
 	configUpdateMu           sync.Mutex
 	settingRepo              SettingRepository
@@ -673,6 +676,9 @@ func (s *ContentModerationService) Stop() {
 		s.workers.Wait()
 	}
 	s.waitRuntimeRefresh()
+	if s.cyberEvidence != nil {
+		s.cyberEvidence.Close()
+	}
 }
 
 // waitRuntimeRefresh waits for an in-flight runtime snapshot refresh, which
@@ -3479,6 +3485,7 @@ func maskSecretTail(secret string) string {
 
 // CyberPolicyRecordInput 是一次 cyber_policy 硬阻断的风控记录入参。
 type CyberPolicyRecordInput struct {
+	Evidence        cyberevidence.Prepared
 	LogOnly         bool // Trusted platform user: retain evidence without penalties or notifications.
 	RequestID       string
 	UserID          int64
@@ -3501,6 +3508,7 @@ type CyberPolicyRecordInput struct {
 // 受 risk_control_enabled 总开关和内容审核 group/model scope 约束，
 // 不受内容审核 Enabled/Mode/sample 约束。
 func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, in CyberPolicyRecordInput) {
+	defer in.Evidence.Release()
 	if s == nil || s.repo == nil {
 		return
 	}
@@ -3526,6 +3534,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	}
 	if HasRecoveredContextPrivacy(ctx) {
 		in.UpstreamMessage, in.UpstreamBody = "[Recovered context withheld]", ""
+		in.Evidence = cyberevidence.Prepared{Status: "privacy_withheld"}
 	}
 	errBody := strings.TrimSpace(in.UpstreamMessage)
 	if b := strings.TrimSpace(in.UpstreamBody); b != "" {
@@ -3535,7 +3544,12 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	if in.UpstreamInTok > 0 || in.UpstreamOutTok > 0 {
 		errBody = fmt.Sprintf("%s\nupstream_usage=in:%d,out:%d", errBody, in.UpstreamInTok, in.UpstreamOutTok)
 	}
+	evidenceStatus := strings.TrimSpace(in.Evidence.Status)
+	if evidenceStatus == "" {
+		evidenceStatus = "unavailable"
+	}
 	log := &ContentModerationLog{
+		EvidenceStatus:  evidenceStatus,
 		RequestID:       in.RequestID,
 		UserID:          userID,
 		UserEmail:       in.UserEmail,
@@ -3568,6 +3582,9 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	if err := s.repo.CreateLog(ctx, log); err != nil {
 		logPersisted = false
 		slog.Warn("content_moderation.cyber_create_log_failed", "user_id", in.UserID, "error", err)
+	}
+	if logPersisted && s.cyberEvidence != nil {
+		s.cyberEvidence.Enqueue(log.ID, in.Evidence)
 	}
 	emailSent := false
 	if !in.LogOnly && s.emailService != nil && strings.TrimSpace(log.UserEmail) != "" {

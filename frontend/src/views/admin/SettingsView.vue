@@ -7804,6 +7804,23 @@
                 />
               </div>
             </div>
+            <div class="flex items-start justify-between gap-4 border-t border-gray-100 pt-5 dark:border-dark-700">
+              <div class="min-w-0">
+                <p id="billing-redeem-merged-label" class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.features.billingRedeemMerge.title') }}
+                </p>
+                <p id="billing-redeem-merged-hint" class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.features.billingRedeemMerge.hint') }}
+                </p>
+              </div>
+              <Toggle
+                :model-value="form.billing_redeem_merged === true"
+                @update:model-value="form.billing_redeem_merged = $event"
+                data-testid="billing-redeem-merged"
+                aria-labelledby="billing-redeem-merged-label"
+                aria-describedby="billing-redeem-merged-hint"
+              />
+            </div>
           </div>
         </div>
 
@@ -7832,6 +7849,25 @@
         </div>
 
         <VM2APIFeatureSettings id="settings-section-features-vm2api" tabindex="-1" />
+
+        <div class="card">
+          <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+            <h2 id="settings-section-features-video-tasks" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
+              {{ t('videoTasks.settingsTitle') }}
+            </h2>
+          </div>
+          <div class="flex items-center justify-between gap-4 p-6">
+            <div>
+              <label id="video-tasks-enabled-label" class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                {{ t('videoTasks.settingsEnabled') }}
+              </label>
+              <p id="video-tasks-enabled-hint" class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('videoTasks.settingsHint') }}
+              </p>
+            </div>
+            <Toggle v-model="form.video_tasks_enabled" data-testid="video-tasks-enabled" aria-labelledby="video-tasks-enabled-label" aria-describedby="video-tasks-enabled-hint" />
+          </div>
+        </div>
 
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
@@ -10238,6 +10274,8 @@ type SettingsForm = Omit<
   prism_browser_enabled: boolean;
   excel_bps_enabled: boolean;
   grok_video_source_url_enabled: boolean;
+  video_tasks_enabled: boolean;
+  billing_redeem_merged: boolean;
   openai_request_timezone_enabled: boolean;
   prism_browser_base_url: string;
   prism_browser_api_key_configured: boolean;
@@ -10616,7 +10654,9 @@ const form = reactive<SettingsForm>({
   pelican_showcase_config: defaultPelicanShowcaseConfig(),
   // Subscription feature switch (user sidebar "My Subscriptions" entry)
   subscription_enabled: true,
+  billing_redeem_merged: false,
   shared_pool_enabled: true,
+  video_tasks_enabled: false,
   // Model Plaza feature switches + description
   model_plaza_enabled: false,
   model_plaza_require_auth: false,
@@ -11651,6 +11691,8 @@ async function loadSettings() {
         (form as Record<string, unknown>)[key] = value;
       }
     }
+    form.billing_redeem_merged = settings.billing_redeem_merged === true;
+    form.video_tasks_enabled = settings.video_tasks_enabled === true;
     const storedHarvestMode = settings.openai_codex_ticket_harvest_proxy_mode;
     legacyCodexTicketHarvestProxyPool.value = storedHarvestMode === "pool";
     form.openai_codex_ticket_harvest_proxy_mode =
@@ -12510,7 +12552,9 @@ async function saveSettings() {
       pelican_showcase_config: sanitizePelicanShowcaseConfig(form.pelican_showcase_config),
       // Subscription feature switch
       subscription_enabled: form.subscription_enabled,
+      billing_redeem_merged: form.billing_redeem_merged,
       shared_pool_enabled: form.shared_pool_enabled,
+      video_tasks_enabled: form.video_tasks_enabled,
       // Model Plaza feature switches + description
       model_plaza_enabled: form.model_plaza_enabled,
       model_plaza_require_auth: form.model_plaza_require_auth,
@@ -12591,6 +12635,8 @@ async function saveSettings() {
         (form as Record<string, unknown>)[key] = value;
       }
     }
+    form.billing_redeem_merged = updated.billing_redeem_merged === true;
+    form.video_tasks_enabled = updated.video_tasks_enabled === true;
     if (updated.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
     }

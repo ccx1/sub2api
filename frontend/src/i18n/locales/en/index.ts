@@ -1,5 +1,9 @@
 import vm2api from './vm2api'
 import lottery from './lottery'
+import billing from './billing'
+import invoice from './invoice'
+import loadBalancer from './loadBalancer'
+import videoTasks from './videoTasks'
 import { defaultCreditDisplayMessages } from '@/utils/creditDisplay'
 import usageApi from './usageApi'
 import ranxiManagement from './ranxiManagement'
@@ -7,6 +11,9 @@ import moderationAccounts from './moderationAccounts'
 import accountRuntime from './accountRuntime'
 import ipAudit from './ipAudit'
 import apiKeyModelPolicy from './apiKeyModelPolicy'
+import apiKeyAccountPolicy from './apiKeyAccountPolicy'
+import batchUpstreamWhitelist from './batchUpstreamWhitelist'
+import pelicanQuestionBank from './pelicanQuestionBank'
 import qualityOps from './qualityOps'
 import qualityAdmission from './qualityAdmission'
 import accountOps from './accountOps'
@@ -48,12 +55,19 @@ export default {
   coupon,
   creditDisplay: defaultCreditDisplayMessages('en'),
   lottery,
+  billing,
+  invoice,
+  loadBalancer,
+  videoTasks,
   usageApi,
   ranxiManagement,
   moderationAccounts,
   accountRuntime,
   ipAudit,
   apiKeyModelPolicy,
+  apiKeyAccountPolicy,
+  batchUpstreamWhitelist,
+  pelicanQuestionBank,
   twoFAAdmission,
   vm2api,
   qualityOps,

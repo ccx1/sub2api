@@ -233,6 +233,7 @@ type SystemSettings struct {
 
 	// Available Channels feature (user-facing aggregate view)
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	VideoTasksEnabled        bool `json:"video_tasks_enabled"`
 
 	// Pelican showcase (user-facing gallery of scheduled Pelican HTML results)
 	PelicanShowcaseEnabled bool                  `json:"pelican_showcase_enabled"`
@@ -243,6 +244,7 @@ type SystemSettings struct {
 	// usage billing-type filter, /subscriptions route). Pairs with PaymentBalanceDisabled
 	// to form the admin-facing "site billing mode" selector.
 	SubscriptionEnabled bool `json:"subscription_enabled"`
+	BillingRedeemMerged bool `json:"billing_redeem_merged"`
 
 	// Shared account pool user entry switch (see SettingKeySharedPoolEnabled)
 	SharedPoolEnabled bool `json:"shared_pool_enabled"`
@@ -464,12 +466,15 @@ type PublicSettings struct {
 
 	// Available Channels feature (user-facing aggregate view)
 	AvailableChannelsEnabled bool `json:"available_channels_enabled"`
+	VideoTasksEnabled        bool `json:"video_tasks_enabled"`
 
 	// Pelican showcase feature (user-facing gallery; limits stay admin-only)
 	PelicanShowcaseEnabled bool `json:"pelican_showcase_enabled"`
 
 	// Subscription feature switch (see SystemSettings.SubscriptionEnabled)
 	SubscriptionEnabled bool `json:"subscription_enabled"`
+	BillingRedeemMerged bool `json:"billing_redeem_merged"`
+	InvoiceEnabled      bool `json:"invoice_enabled"`
 
 	// Shared account pool user entry switch (see SettingKeySharedPoolEnabled)
 	SharedPoolEnabled bool `json:"shared_pool_enabled"`

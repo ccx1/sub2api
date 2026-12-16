@@ -261,7 +261,8 @@ func (s *APIKeyService) SelectRequestGroup(ctx context.Context, key *APIKey, mod
 		if len(models) > 0 {
 			model = models[0]
 		}
-		probeCtx := WithAgentBillingTerms(ctx, candidate.key.AgentPricing)
+		probeCtx := WithAPIKeyGroupConstraint(ctx, candidate.key)
+		probeCtx = WithAgentBillingTerms(probeCtx, candidate.key.AgentPricing)
 		availability, err := s.groupRouter.ProbeAPIKeyGroup(probeCtx, candidate.key.Group, model, kind)
 		if err != nil {
 			lastErr = err

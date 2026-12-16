@@ -563,9 +563,13 @@ func (s *SettingService) GetOpenAICodexUserAgent(ctx context.Context) string {
 // 上游会按客户端身份进行风控分层，陈旧版本可能被优先丢弃，故该值需保持跟随官方发布；
 // 自动同步让运维不必为了跟版本而发新版本。
 func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string {
-	fallback := codexCLIVersion
+	return firstNonEmpty(s.configuredCodexClientVersion(ctx), codexCLIVersion)
+}
+
+// 缓存只存面板或同步值，空值由出站账号决定兜底，避免不同账号共用错误版本。
+func (s *SettingService) configuredCodexClientVersion(ctx context.Context) string {
 	if s == nil || s.settingRepo == nil {
-		return fallback
+		return ""
 	}
 	if cached, ok := s.openAICodexVersionCache.Load().(*cachedOpenAICodexClientVersion); ok && cached != nil {
 		if time.Now().UnixNano() < cached.expiresAt {
@@ -591,17 +595,13 @@ func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string
 		if err != nil {
 			slog.Warn("failed to get openai codex client version setting", "error", err)
 			s.openAICodexVersionCache.Store(&cachedOpenAICodexClientVersion{
-				version:   fallback,
 				expiresAt: time.Now().Add(openAICodexClientVersionErrorTTL).UnixNano(),
 			})
-			return fallback, nil
+			return "", nil
 		}
 		version := NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersion])
 		if version == "" {
 			version = NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersionSynced])
-		}
-		if version == "" {
-			version = fallback
 		}
 		s.openAICodexVersionCache.Store(&cachedOpenAICodexClientVersion{
 			version:   version,
@@ -612,7 +612,7 @@ func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string
 	if version, ok := result.(string); ok && version != "" {
 		return version
 	}
-	return fallback
+	return ""
 }
 
 // InvalidateOpenAICodexClientVersionCache 丢弃版本号缓存，下次读取回源。
@@ -728,10 +728,11 @@ func (s *SettingService) InvalidateClaudeCodeClientVersionCache() {
 // 版本上并绕过自动同步——而陈旧身份正是上游风控更严格的那一侧。
 // 需要固定版本请填「Codex 客户端版本号」并关闭自动同步。
 func (s *SettingService) GetOpenAICodexCanonicalUserAgent(ctx context.Context) string {
-	if s == nil {
-		return codexCLIUserAgent
-	}
-	version := s.GetOpenAICodexClientVersion(ctx)
+	return s.codexCanonicalUserAgentWithDefault(ctx, codexCLIVersion)
+}
+
+func (s *SettingService) codexCanonicalUserAgentWithDefault(ctx context.Context, fallback string) string {
+	version := firstNonEmpty(s.configuredCodexClientVersion(ctx), fallback)
 	ua := s.GetOpenAICodexUserAgent(ctx)
 	if _, pairedUA, ok := openai.PairCodexClientIdentity(ua); ok {
 		if rebuilt := openai.SetCodexUserAgentVersion(pairedUA, version); rebuilt != "" {

@@ -168,6 +168,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		ctx = WithAstraManagedTicket(ctx)
 	}
 	stageMode1Request(c, account, body)
+	diagnostic := startCodexHTTPDiagnostic(ctx, c, account, body)
+	defer func() { diagnostic.finish(ctx, result, resultErr) }()
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	// A failed account attempt must not leave a bypass reason on a later BPS response.
@@ -175,6 +177,17 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	c.Writer.Header().Del("X-Codex2API-Upstream")
 	if shouldForwardOpenAIResponsesViaChatCompletions(account, body) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
+	}
+	// 兼容账号按原策略忽略 Codex 目录的 none 占位值；Key 固定值仍需模型校验。
+	codexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+	forcedEffort, _ := ctx.Value(apiKeyForcedEffortContextKey{}).(string)
+	filterBeforeValidation := account.IsOpenAIApiKey() && codexClient && forcedEffort == "" && GetOpenAIClientTransport(c) != OpenAIClientTransportWS
+	if filterBeforeValidation {
+		filtered, err := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
+		if err != nil {
+			return nil, err
+		}
+		body = filtered
 	}
 	if account.IsOpenAI() {
 		requested := gjson.GetBytes(body, "model").String()
@@ -197,11 +210,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		body = normalized
 	}
-	filteredBody, filterErr := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
-	if filterErr != nil {
-		return nil, filterErr
+	if !filterBeforeValidation {
+		filtered, err := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
+		if err != nil {
+			return nil, err
+		}
+		body = filtered
 	}
-	body = filteredBody
 	clearGrokResponsesClientToolMapping(c)
 	clearOpenAIResponsesClientToolMapping(c)
 	clearOpenAIResponsesNamespaceNames(c)
@@ -458,7 +473,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	compatMessagesBridge := isOpenAICompatMessagesBridgeBody(body)
 	setOpenAICompatMessagesBridgeContext(c, compatMessagesBridge)
 
-	isCodexCLI := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.cfg != nil && s.cfg.Gateway.ForceCodexCLI)
+	isCodexCLI := codexClient || (s.cfg != nil && s.cfg.Gateway.ForceCodexCLI)
 	codexImageGenerationExplicitToolPolicy := codexImageGenerationExplicitToolPolicyAllow
 	if isCodexCLI {
 		codexImageGenerationExplicitToolPolicy = account.CodexImageGenerationExplicitToolPolicy()
@@ -641,12 +656,33 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if isCompactRequest {
 		if compactModel := s.resolveOpenAICompactFallbackModel(account, requestedModel); compactModel != "" {
 			upstreamModel = compactModel
+			diagnostic.selectedModel(compactModel)
 		}
 	}
 	instructions := gjson.GetBytes(body, "instructions")
 	instructionsEmpty := !instructions.Exists() || instructions.Type != gjson.String || strings.TrimSpace(instructions.String()) == ""
+	baseSupplied := false
+	diagnostic.template(upstreamModel, "")
 	if instructionsEmpty && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses {
-		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
+		if usesCodexOAuthCompat(account) {
+			decoded, decodeErr := ensureReqBody()
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			mapping := codexHTTPInstructions(ctx, account, codexInstructionMapping{source: requestedModel, target: upstreamModel})
+			// 已解码的 OAuth 请求统一在同一份结构上修改，避免补默认指令后再解码整段历史。
+			disablePatch()
+			var changed bool
+			baseSupplied, changed = mapping.apply(decoded)
+			if changed {
+				diagnostic.template(upstreamModel, "converted")
+				markDecodedModified()
+			}
+		}
+		if !baseSupplied {
+			diagnostic.template(upstreamModel, "generated")
+			markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
+		}
 	}
 	if billingModel != requestedModel {
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Model mapping applied: %s -> %s (account: %s, isCodexCLI: %v)", requestedModel, billingModel, account.Name, isCodexCLI)
@@ -762,7 +798,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		readableReplay := false
 		recovery := openAIAgentRecoveryFromContext(ctx)
 		if recovery != nil && recovery.omittedHistory {
-			if err := prepareOpenAI409OAuthReplay(ctx, c, decoded); err != nil {
+			if err := prepareOpenAI409OAuthReplayForAccount(ctx, c, decoded, usesCodexOAuthCompat(account)); err != nil {
 				return nil, err
 			}
 			readableReplay = true
@@ -777,7 +813,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		options := codexOAuthTransformOptions{
 			IsCodexCLI:                          isCodexCLI,
 			IsCompact:                           isCompactRequest,
-			SkipDefaultInstructions:             compatMessagesBridge || readableReplay,
+			SkipDefaultInstructions:             compatMessagesBridge || readableReplay || baseSupplied,
+			legacyProtocol:                      !usesCodexOAuthCompat(account),
 			PreserveToolCallIDs:                 compatMessagesBridge,
 			OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
 			ResponsesLite:                       responsesLite,
@@ -789,6 +826,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			markDecodedModified()
 		}
 		if codexResult.Error != nil {
+			diagnostic.update(func(info *codexTurnInfo) { info.transformFailed = true })
 			if codexResult.Error == errCodexHistoryInputChanged {
 				return nil, openAIAgentRecoveryRefusal(ctx, "input_integrity")
 			}
@@ -1193,6 +1231,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	wsRetryLoop:
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			wsAttempts = attempt
+			if attempt > 1 {
+				diagnostic.retry("ws_retry")
+			}
+			diagnostic.update(func(i *codexTurnInfo) { i.transport = "websocket" })
 			c.Set(openAIStreamEncryptedRejectionContextKey, []byte(nil))
 			_ = takeOpenAIStreamInvalidEncryptedContent(c)
 			wsResult, wsErr = s.forwardOpenAIWSV2(
@@ -1454,6 +1496,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				upstreamCtx, releaseUpstreamCtx, startTime.Add(firstOutputTimeout),
 			)
 		}
+		if diagnostic.snapshot().transport == "websocket" {
+			diagnostic.retry("http_fallback")
+			diagnostic.update(func(i *codexTurnInfo) { i.transport = "http" })
+		}
 		syncOpenAIResponsesInstructionsEcho(c, body)
 		// WS/SSE 握手失败后回退到 HTTP 时，buildUpstreamRequest 和发送前
 		// 的票据注入都必须复用握手已领取的票，不能让内层构造再领取一张。
@@ -1545,6 +1591,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			) {
 				connectionResetRetryUsed = true
 				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once on the same account after upstream connection reset before any client output (account: %s): %v", account.Name, err)
+				diagnostic.retry("connection_reset")
 				continue
 			}
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
@@ -1574,6 +1621,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				if err := s.recoverAgentIdentityTask(ctx, account, expectedTaskID); err != nil {
 					return nil, fmt.Errorf("agent identity task recovery failed: %w", err)
 				}
+				diagnostic.retry("task_recovery")
 				continue
 			}
 			respBody = s.redactAgentIdentitySensitiveBody(ctx, account, respBody)
@@ -1583,12 +1631,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				if retry, retryErr := recoverInvalidEncryptedContentHTTP(resp, respBody); retryErr != nil {
 					return nil, retryErr
 				} else if retry {
+					diagnostic.retry("history_recovery")
 					continue
 				}
 				if next, clean, changed := s.prepareOpenAI400HistoryRecovery(ctx, c, account, body, nativeHTTPAttempts); changed {
 					ctx, body = next, clean
 					c.Request = c.Request.WithContext(next)
 					requestView, reqBody = newOpenAIRequestView(body), nil
+					diagnostic.retry("history_recovery")
 					continue
 				}
 				// The explicit error code takes precedence over arbitrary message
@@ -1605,6 +1655,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				requestView = newOpenAIRequestView(body)
 				reqBody = nil
 				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying non-WSv2 request after %s (account: %s)", reason, account.Name)
+				diagnostic.retry("rejected_field")
 				continue
 			}
 			if retryBody, fallbackModel, retry := s.prepareOpenAICompactFallbackRetry(
@@ -1718,6 +1769,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 						_ = resp.Body.Close()
 					}
 					logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once on the same account after upstream stream connection reset before any client output (account: %s): %v", account.Name, err)
+					diagnostic.retry("connection_reset")
 					continue
 				}
 				if errors.Is(err, errGatewayContextRejection) {
@@ -1741,6 +1793,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					if retry, retryErr := recoverInvalidEncryptedContentHTTP(resp, encryptedSignal.payload); retryErr != nil {
 						return nil, retryErr
 					} else if retry {
+						diagnostic.retry("history_recovery")
 						continue
 					}
 					// Cancellation can revoke recovery after the scanner's signal.
@@ -2215,7 +2268,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		if isOpenAIResponsesCompactPath(c) {
 			req.Header.Set("accept", "application/json")
 			if req.Header.Get("version") == "" {
-				req.Header.Set("version", CodexCanonicalClientVersion())
+				req.Header.Set("version", resolveCodexAccountIdentity(account, "").version)
 			}
 			if harvestSession == "" {
 				compactSession := resolveOpenAICompactSessionID(c)
@@ -2248,20 +2301,21 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	// 若开启 ForceCodexCLI，则强制将上游 User-Agent 伪装为规范 Codex 身份。
 	// 用于网关未透传/改写 User-Agent 时，仍能命中 Codex 侧识别逻辑。
 	if s.cfg != nil && s.cfg.Gateway.ForceCodexCLI {
-		req.Header.Set("user-agent", CodexCanonicalUserAgent())
+		req.Header.Set("user-agent", resolveCodexAccountIdentity(account, "").userAgent)
 	}
 
 	// 账号 namespace 不改变客户端身份基数，但确保 scheduler failover 后不会把
 	// 同一组 Codex IDs 发送给另一份 OAuth 凭据。可选指纹收敛随后仍可覆盖这些值。
 	if s.harvestPinnedSessionForModel(ctx, account, extractOpenAICodexTicketModel(body)) == "" {
 		applyCodexAccountIdentityHeaders(req.Header, codexAccountIdentitySource(c, account), getAPIKeyIDFromContext(c))
+		setCodexHTTPConversationHeaders(req.Header, c, account)
 		applyStagedCodexFingerprintHeaders(c, account, req.Header)
 	}
 
 	// 终态收口：强制统一 OAuth 出站身份（User-Agent / originator / version 同源自洽）。
 	// 客户端自报身份不参与构造，浏览器型 UA 也因此不会再到达上游（原浏览器 UA 兜底已被吸收）。
 	if account.UsesOpenAICodexProtocol() {
-		enforceCodexIdentityHeadersWithUA(req.Header, s.codexIdentityOverrideUA(account))
+		enforceCodexAccountHeaders(req.Header, account, s.codexIdentityOverrideUA(account))
 	}
 
 	// Ensure required headers exist

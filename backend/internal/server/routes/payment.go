@@ -42,6 +42,11 @@ func RegisterPaymentRoutes(
 	authenticated.Use(middleware.BackendModeUserGuard(settingService))
 	// 面板全局按用户限流
 	authenticated.Use(panelRateLimiter.Global())
+	invoices := authenticated.Group("/invoices", handler.RequireInvoiceSettings(settingService))
+	invoices.GET("/settings", handler.UserInvoiceSettings)
+	invoices.GET("/orders", paymentHandler.InvoiceOrders)
+	invoices.GET("", paymentHandler.UserInvoices)
+	invoices.POST("", paymentHandler.ApplyInvoice)
 	{
 		authenticated.GET("/coupons", paymentHandler.ListMyCoupons)
 		authenticated.GET("/coupons/usage", paymentHandler.ListMyCouponUsage)
@@ -100,6 +105,11 @@ func RegisterPaymentRoutes(
 	adminGroup.Use(panelRateLimiter.Global())
 	adminGroup.Use(gin.HandlerFunc(auditLog))
 	adminGroup.Use(middleware.AdminComplianceGuard(settingService))
+	invoiceAdmin := adminGroup.Group("/invoices")
+	invoiceAdmin.GET("/settings", admin.GetInvoiceSettings(settingService))
+	invoiceAdmin.PUT("/settings", admin.SaveInvoiceSettings(settingService))
+	invoiceAdmin.GET("", adminPaymentHandler.ListInvoices)
+	invoiceAdmin.POST("/:id/decision", adminPaymentHandler.DecideInvoice)
 	coupons := adminGroup.Group("/coupons")
 	coupons.GET("/templates", adminPaymentHandler.ListCouponTemplates)
 	coupons.POST("/templates", adminPaymentHandler.SaveCouponTemplate)

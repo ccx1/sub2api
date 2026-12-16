@@ -13,6 +13,7 @@ import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
+import { isBillingRoute, isLegacyRedeemNavigation, resolveBillingRedirect } from './legacyRedeemRedirect'
 import { resolveRouteDocumentTitle } from './title'
 
 /**
@@ -268,8 +269,20 @@ const routes: RouteRecordRaw[] = [
       requiresAdmin: false,
       title: 'Redeem Code',
       titleKey: 'redeem.title',
-      descriptionKey: 'redeem.description'
-    }
+      descriptionKey: 'redeem.description',
+    },
+  },
+  {
+    path: '/invoices', name: 'Invoices', component: () => import('@/views/user/InvoicesView.vue'),
+    meta: { requiresAuth: true, requiresInvoice: true, titleKey: 'invoice.title' }
+  },
+  {
+    path: '/billing', name: 'Billing', component: () => import('@/views/user/BillingView.vue'),
+    meta: { requiresAuth: true, titleKey: 'billing.title' },
+  },
+  {
+    path: '/video-tasks', name: 'VideoTasks', component: () => import('@/views/user/VideoTasksView.vue'),
+    meta: { requiresAuth: true, requiresVideoTasks: true, titleKey: 'videoTasks.title', descriptionKey: 'videoTasks.description' },
   },
   {
     path: '/lottery',
@@ -821,6 +834,10 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/load-balancer', name: 'AdminLoadBalancer', component: () => import('@/views/admin/LoadBalancerView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'loadBalancer.title' },
+  },
+  {
     path: '/admin/settings',
     name: 'AdminSettings',
     component: () => import('@/views/admin/SettingsView.vue'),
@@ -919,6 +936,10 @@ const routes: RouteRecordRaw[] = [
 
 
   // ==================== Payment Admin Routes ====================
+  {
+    path: '/admin/invoices', name: 'AdminInvoices', component: () => import('@/views/admin/orders/InvoicesView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'invoice.adminTitle' }
+  },
   {
     path: '/admin/orders/dashboard',
     name: 'AdminPaymentDashboard',
@@ -1172,12 +1193,23 @@ router.beforeEach(async (to, _from, next) => {
   // 公共设置可能尚未加载（App.vue 的 onMounted 异步拉取晚于首次导航，且纯静态部署
   // 无 __APP_CONFIG__ 注入）。此时 cachedPublicSettings 为空会把 payment/risk_control
   // 误判为“未启用”而错误拦截，故这里先确保设置加载完成。
-  if ((to.meta.requiresPayment || to.meta.requiresRiskControl || to.meta.requiresSubscription) && !appStore.publicSettingsLoaded) {
+  if ((to.meta.requiresPayment || to.meta.requiresInvoice || to.meta.requiresRiskControl || to.meta.requiresSubscription || to.meta.requiresVideoTasks || isBillingRoute(to.path)) && !appStore.publicSettingsLoaded) {
     try {
       await appStore.fetchPublicSettings()
     } catch (error) {
       console.warn('Failed to load public settings in route guard', error)
     }
+  }
+
+  if (to.meta.requiresInvoice && appStore.cachedPublicSettings?.invoice_enabled !== true) {
+    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    return
+  }
+
+  // 视频任务是 opt-in 开关：旧响应、未配置或读取失败均保持关闭。
+  if (to.meta.requiresVideoTasks && appStore.cachedPublicSettings?.video_tasks_enabled !== true) {
+    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    return
   }
 
   // Only an explicit value from successfully loaded settings can disable a route.
@@ -1225,15 +1257,23 @@ router.beforeEach(async (to, _from, next) => {
     const restrictedPaths = [
       '/admin/subscriptions',
       '/admin/redeem',
+      '/invoices',
+      '/admin/invoices',
       '/subscriptions',
-      '/redeem'
+      '/billing'
     ]
 
-    if (restrictedPaths.some((path) => to.path.startsWith(path))) {
+    if (restrictedPaths.some((path) => to.path.toLowerCase().startsWith(path)) || isLegacyRedeemNavigation(to)) {
       // 简易模式下访问受限页面,重定向到仪表板
       next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
       return
     }
+  }
+
+  const billingRedirect = resolveBillingRedirect(to, appStore.cachedPublicSettings)
+  if (billingRedirect) {
+    next(billingRedirect)
+    return
   }
 
   // Backend mode: admins get full access; observers may use account management and their own usage.

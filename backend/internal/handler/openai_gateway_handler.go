@@ -40,6 +40,7 @@ import (
 
 // OpenAIGatewayHandler handles OpenAI API gateway requests
 type OpenAIGatewayHandler struct {
+	videoTasks                 service.VideoTaskRepository
 	compositeResolver          *service.CompositeRouteResolver
 	gatewayService             *service.OpenAIGatewayService
 	billingCacheService        *service.BillingCacheService
@@ -67,8 +68,9 @@ type openAIWSTurnChannelMappingSnapshot struct {
 }
 
 type openAIWSCyberTurnContext struct {
-	body     []byte
-	identity service.CyberSessionIdentityResolution
+	body       []byte
+	clientBody []byte
+	identity   service.CyberSessionIdentityResolution
 }
 
 type openAIWSCyberIdentityBinding struct {
@@ -3258,6 +3260,22 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 	// 门只存在于调度栈的局部 ctx，必须经选号结果重放到本函数的 ctx 上。
 	ctx := service.ContextWithSelectionProfitGate(c.Request.Context(), selection)
 	account := selection.Account
+	checkPolicy := func(release func(), latest *service.Account) bool {
+		err := h.concurrencyHelper.RevalidateTurnAuth(ctx)
+		if err == nil && service.APIKeyAccountAllowed(ctx, latest) {
+			return true
+		}
+		if release != nil {
+			release()
+		}
+		if err != nil {
+			status, errType, code, message := concurrencyErrorResponse(err, "account")
+			writeError(status, errType, code, message)
+		} else {
+			writeError(http.StatusForbidden, "permission_error", "API_KEY_ACCOUNT_FORBIDDEN", "Account is outside the API key policy")
+		}
+		return false
+	}
 	if selection.Acquired {
 		latest, vetoed, reason := h.gatewayService.ProfitControlVetoLatest(ctx, account)
 		if vetoed {
@@ -3266,6 +3284,9 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 			}
 			reqLog.Debug("openai.account_slot_profit_vetoed", zap.Int64("account_id", account.ID), zap.String("reason", reason))
 			return nil, openAISlotAcquireProfitVetoed
+		}
+		if !checkPolicy(selection.ReleaseFunc, latest) {
+			return nil, openAISlotAcquireFailed
 		}
 		account = latest
 		selection.Account = latest
@@ -3305,6 +3326,9 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 			}
 			reqLog.Debug("openai.account_slot_profit_vetoed", zap.Int64("account_id", account.ID), zap.String("reason", reason))
 			return nil, openAISlotAcquireProfitVetoed
+		}
+		if !checkPolicy(fastReleaseFunc, latest) {
+			return nil, openAISlotAcquireFailed
 		}
 		account = latest
 		selection.Account = latest
@@ -3361,6 +3385,9 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 		}
 		reqLog.Debug("openai.account_slot_profit_vetoed", zap.Int64("account_id", account.ID), zap.String("reason", reason))
 		return nil, openAISlotAcquireProfitVetoed
+	}
+	if !checkPolicy(accountReleaseFunc, latest) {
+		return nil, openAISlotAcquireFailed
 	}
 	account = latest
 	selection.Account = latest
@@ -3640,15 +3667,15 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	cyberBlockPendingAfterFailover := false
 	var cyberTurnBodiesMu sync.Mutex
 	cyberTurnBodies := map[int]openAIWSCyberTurnContext{1: {
-		body:     append([]byte(nil), firstMessage...),
-		identity: firstIdentityDecision.effective,
+		body:       append([]byte(nil), firstMessage...),
+		clientBody: append([]byte(nil), firstMessage...),
+		identity:   firstIdentityDecision.effective,
 	}}
-	setCyberTurnBody := func(turn int, payload []byte, identity service.CyberSessionIdentityResolution) {
+	setCyberTurnBody := func(turn int, state openAIWSCyberTurnContext) {
+		state.body = append([]byte(nil), state.body...)
+		state.clientBody = append([]byte(nil), state.clientBody...)
 		cyberTurnBodiesMu.Lock()
-		cyberTurnBodies[turn] = openAIWSCyberTurnContext{
-			body:     append([]byte(nil), payload...),
-			identity: identity,
-		}
+		cyberTurnBodies[turn] = state
 		cyberTurnBodiesMu.Unlock()
 	}
 	takeCyberTurnBody := func(turn int) openAIWSCyberTurnContext {
@@ -4199,7 +4226,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					return newOpenAIWSLocalAdmissionCloseError(cyberSessionBlockedClientMsg)
 				}
 				if turn == 1 {
-					setCyberTurnBody(turn, payload, firstIdentityDecision.effective)
+					setCyberTurnBody(turn, openAIWSCyberTurnContext{body: payload, clientBody: clientPayload, identity: firstIdentityDecision.effective})
 					return nil
 				}
 				if !gjson.ValidBytes(payload) {
@@ -4227,7 +4254,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, cyberBlockKey)
 					return newOpenAIWSLocalAdmissionCloseError(cyberSessionBlockedClientMsg)
 				}
-				setCyberTurnBody(turn, payload, identityDecision.effective)
+				setCyberTurnBody(turn, openAIWSCyberTurnContext{body: payload, clientBody: clientPayload, identity: identityDecision.effective})
 				// 分组级模型白名单：后续 turn 不再用建连时的快照终审——最新权限由
 				// 本轮准入的 revalidator 对下面捕获的当前模型候选集判定，白名单
 				// 放宽与收紧都在同一处生效。pre-parse 阶段已从原始帧捕获了实际
@@ -4471,7 +4498,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if cyberTurnContext.identity.Metadata.Status != "" {
 					cyberIdentityOverride = &cyberTurnContext.identity
 				}
-				h.recordCyberPolicyIfMarkedWithIdentity(c, apiKey, billingAccount, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash, cyberIdentityOverride)
+				h.recordCyberPolicyIfMarkedWithIdentity(c, apiKey, billingAccount, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash, cyberIdentityOverride, cyberTurnContext.clientBody)
 				cyberBlockedThisConn, cyberBlockPendingAfterFailover = advanceOpenAIWSCyberBlockState(
 					cyberBlockedThisConn,
 					cyberBlockPendingAfterFailover,
@@ -4634,7 +4661,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				cyberTurn := takeCyberTurnBody(turn)
 				firstIdentityDecision.effective = cyberTurn.identity
-				setCyberTurnBody(1, clean, cyberTurn.identity)
+				setCyberTurnBody(1, openAIWSCyberTurnContext{body: clean, clientBody: cyberTurn.clientBody, identity: cyberTurn.identity})
 				permissions := openAIWSQueueTurnPermissions(currentModel, clean)
 				permissions.Models = service.APIKeyModelCandidates(apiKey, permissions.Models)
 				ctx = service.WithAPIKeyQueueRequestPermissions(next, permissions)
@@ -6121,7 +6148,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	h.recordCyberPolicyIfMarkedWithIdentity(c, apiKey, account, subscription, model, forwardErrored, cyberBlockBody, channelFields, requestPayloadHash, nil)
 }
 
-func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedWithIdentity(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, cyberBlockBody []byte, channelFields service.ChannelUsageFields, requestPayloadHash string, identityOverride *service.CyberSessionIdentityResolution) {
+func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedWithIdentity(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, cyberBlockBody []byte, channelFields service.ChannelUsageFields, requestPayloadHash string, identityOverride *service.CyberSessionIdentityResolution, clientPayload ...[]byte) {
 	mark := service.GetOpsCyberPolicy(c)
 	if mark == nil {
 		return
@@ -6215,6 +6242,14 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedWithIdentity(c *gin.Cont
 		IdentityInherited: identity.Inherited,
 	}
 	cyberLogOnly := h.cyberPolicyLogOnly(c, apiKey)
+	evidenceBody := cyberBlockBody
+	if len(clientPayload) > 0 {
+		evidenceBody = clientPayload[0]
+	}
+	evidence := cmSvc.PrepareCyberPolicyEvidence(requestCtx, service.CyberPolicyEvidenceInput{
+		Body: evidenceBody, Reason: mark.Message, SessionID: sessionID, UpstreamStatus: mark.UpstreamStatus,
+	})
+	privacyWithheld := service.HasRecoveredContextPrivacy(requestCtx)
 	if gwSvc != nil && apiKey != nil && !cyberLogOnly {
 		blockCtx, cancelTranscript := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		gwSvc.MarkCyberSessionTranscriptBlocked(blockCtx, apiKeyID, cyberBlockBody, clientIPStr, userAgent)
@@ -6226,10 +6261,15 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarkedWithIdentity(c *gin.Cont
 		}
 	}
 	go func() {
+		defer evidence.Release()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if privacyWithheld {
+			ctx = service.WithRecoveredContextPrivacy(ctx)
+		}
 		if cmSvc != nil {
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
+				Evidence:        evidence,
 				LogOnly:         cyberLogOnly,
 				RequestID:       requestID,
 				UserID:          userID,

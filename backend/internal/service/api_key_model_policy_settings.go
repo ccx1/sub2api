@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -11,6 +12,7 @@ import (
 // AdminUpdateAPIKeySettingsInput contains only administrator-managed settings.
 // Nil means preserve; an empty map or empty effort explicitly clears the setting.
 type AdminUpdateAPIKeySettingsInput struct {
+	AllowedAccountIDs   *[]int64
 	GroupID             *int64
 	ModelMapping        *map[string]string
 	ReasoningEffort     *string
@@ -31,6 +33,9 @@ func (s *adminServiceImpl) invalidateAdminAPIKeySettingsCaches(ctx context.Conte
 
 // Validate rejects ambiguous aliases before any group or quota mutations occur.
 func (in AdminUpdateAPIKeySettingsInput) Validate() error {
+	if err := validateAPIKeyAccountIDs(in.AllowedAccountIDs); err != nil {
+		return err
+	}
 	if in.ContextTokenLimit != nil && (*in.ContextTokenLimit < 0 || *in.ContextTokenLimit > 2_147_483_647) {
 		return infraerrors.BadRequest("INVALID_API_KEY_CONTEXT_TOKEN_LIMIT", "context_token_limit must be an integer between 0 and 2147483647")
 	}
@@ -61,4 +66,47 @@ func validAPIKeyModelID(model string) bool {
 	return len(model) > 0 && len(model) <= 200 && strings.IndexFunc(model, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}) == -1
+}
+
+func validateAPIKeyAccountIDs(input *[]int64) error {
+	if input == nil {
+		return nil
+	}
+	if len(*input) > 200 {
+		return infraerrors.BadRequest("INVALID_API_KEY_ACCOUNT_IDS", "allowed_account_ids supports at most 200 entries")
+	}
+	seen := make(map[int64]bool, len(*input))
+	for _, id := range *input {
+		if id <= 0 || seen[id] {
+			return infraerrors.BadRequest("INVALID_API_KEY_ACCOUNT_IDS", "allowed_account_ids must contain distinct positive IDs")
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// 已删除的既有账号不自动移除，避免最后一项消失后扩大为普通调度。
+func (s *adminServiceImpl) validateNewAPIKeyAccounts(ctx context.Context, existing, selected []int64) error {
+	var added []int64
+	for _, id := range selected {
+		if !slices.Contains(existing, id) {
+			added = append(added, id)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	if s.accountRepo == nil {
+		return infraerrors.ServiceUnavailable("API_KEY_ACCOUNT_LOOKUP_UNAVAILABLE", "account repository is unavailable")
+	}
+	accounts, err := s.accountRepo.GetByIDs(ctx, added)
+	if err != nil {
+		return err
+	}
+	for _, id := range added {
+		if !slices.ContainsFunc(accounts, func(account *Account) bool { return account != nil && account.ID == id }) {
+			return infraerrors.BadRequest("INVALID_API_KEY_ACCOUNT_IDS", "one or more selected accounts do not exist")
+		}
+	}
+	return nil
 }

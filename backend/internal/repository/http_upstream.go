@@ -245,19 +245,22 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 
 	// 执行请求
 	client := s.httpClientForUpstreamRequest(entry.client, req)
-	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
+	req = ensureUpstreamResponseBodyState(req)
+	client = httpClientWithGrokAccessDeniedFallback(client, observeUpstreamResponseBodies, s.wrapUpstreamRequestCompression)
 	client = s.poolGuardClient(client, req, accountID)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		return doWithOpenAIPreRequestRetry(client, next, proxyURL, profile, s.upstreamDrainTimeout())
 	})
 	if err != nil {
-		s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
+		if req.Context().Err() == nil {
+			s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
+		}
 		// 请求失败，立即减少计数
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 		return nil, err
 	}
-	s.recordOpenAIHTTP2Success(profile, entry.protocolMode, entry.proxyKey)
+	s.trackOpenAIHTTP2ReadFailures(resp, req, profile, entry)
 
 	// 包装响应体，在关闭时自动减少计数并更新时间戳
 	// 这确保了流式响应（如 SSE）在完全读取前不会被淘汰
@@ -320,18 +323,23 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	}
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
-	client = httpClientWithGrokAccessDeniedFallback(client, s.wrapUpstreamRequestCompression)
+	req = ensureUpstreamResponseBodyState(req)
+	client = httpClientWithGrokAccessDeniedFallback(client, observeUpstreamResponseBodies, s.wrapUpstreamRequestCompression)
 	client = s.poolGuardClient(client, req, accountID)
 	resp, err := service.DoWithConfiguredUpstreamRetry(req, func(next *http.Request) (*http.Response, error) {
 		return doWithOpenAIPreRequestRetry(client, next, proxyURL, upstreamProfile, s.upstreamDrainTimeout())
 	})
 	if err != nil {
+		if req.Context().Err() == nil {
+			s.recordOpenAIHTTP2Failure(upstreamProfile, entry.protocolMode, entry.proxyKey, err)
+		}
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 		slog.Debug("tls_fingerprint_request_failed", "account_id", accountID, "error", err)
 		return nil, err
 	}
 
+	s.trackOpenAIHTTP2ReadFailures(resp, req, upstreamProfile, entry)
 	resp.Body = wrapTrackedBody(resp.Body, func() {
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
@@ -350,6 +358,7 @@ func (s *httpUpstreamService) upstreamDrainTimeout() time.Duration {
 // doUpstreamRequest owns cancellation for one attempt, without cancelling the
 // caller's context (which may be detached for billing or reused for retries).
 func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...time.Duration) (result *http.Response, resultErr error) {
+	req = ensureUpstreamResponseBodyState(req)
 	req, timingTrace := requesttiming.StartTransport(req)
 	defer func() { timingTrace.Response(result, resultErr) }()
 	_, observeCapture := requestcapture.FromContext(req.Context()).ObserveHTTPRequest(req, requestcapture.AccountFromContext(req.Context()))
@@ -368,6 +377,7 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		cancel()
 		return resp, err
 	}
+	observeUpstreamResponseBody(req, resp)
 	if !service.HTTPUpstreamPayloadPreserved(req.Context()) {
 		decompressResponseBody(resp)
 	}
@@ -1197,6 +1207,7 @@ func isOpenAIHTTP2CompatibilityError(err error) bool {
 	markers := []string{
 		"alpn",
 		"no application protocol",
+		"client connection lost",
 		"protocol error",
 		"stream error",
 		"goaway",
@@ -1253,7 +1264,11 @@ func (s *httpUpstreamService) recordOpenAIHTTP2Failure(profile service.HTTPUpstr
 		return
 	}
 	state := s.getOrCreateOpenAIHTTP2FallbackState(proxyKey)
-	activated, until := state.recordFailure(time.Now(), settings.fallbackErrorThreshold, settings.fallbackWindow, settings.fallbackTTL)
+	threshold := settings.fallbackErrorThreshold
+	if strings.Contains(strings.ToLower(err.Error()), "http2: client connection lost") {
+		threshold = 1
+	}
+	activated, until := state.recordFailure(time.Now(), threshold, settings.fallbackWindow, settings.fallbackTTL)
 	if activated {
 		slog.Warn("openai_http2_proxy_fallback_activated",
 			"proxy", safeUpstreamPoolID(proxyKey),

@@ -38,6 +38,8 @@ type APIKey struct {
 	Status       string
 	IPWhitelist  []string
 	IPBlacklist  []string
+	// 账号名单仅由管理员维护，空名单沿用普通调度。
+	AllowedAccountIDs []int64 `json:"-"`
 	// 仅管理员可修改；映射只执行一次，空配置沿用现有请求语义。
 	ModelMapping      map[string]string
 	ReasoningEffort   string

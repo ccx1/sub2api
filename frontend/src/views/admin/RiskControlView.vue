@@ -395,6 +395,7 @@
                         @click="openInputDetail(row)"
                       >
                         <span class="min-w-0 flex-1 truncate">{{ inputSummaryText(row) }}</span>
+                        <span v-if="row.action === 'cyber_policy'" class="shrink-0 text-xs">{{ evidenceStatusLabel(row.evidence_status) }}</span>
                         <Icon name="eye" size="xs" class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-primary-500 dark:text-gray-500" />
                       </button>
                     </td>
@@ -968,6 +969,7 @@
                 </div>
                 <Toggle v-model="configForm.cyber_policy_exclude_from_ban_count" />
               </div>
+              <CyberEvidenceSettings />
               <div>
                 <label class="input-label">{{ t('admin.riskControl.banThreshold') }}</label>
                 <input v-model.number="configForm.ban_threshold" type="number" min="1" max="1000" class="input" />
@@ -1224,6 +1226,7 @@
         @close="closeInputDetail"
       >
         <div v-if="inputDetailRow" class="space-y-5">
+          <CyberEvidencePanel v-if="inputDetailRow.action === 'cyber_policy'" :key="inputDetailRow.id" :log-id="inputDetailRow.id" @deleted="inputDetailRow.evidence_status = 'deleted'" />
           <div class="text-sm break-words" data-test="audit-engine-meta">
             <span class="font-medium">{{ t('admin.riskControl.auditSource') }}: </span>
             <template v-if="inputDetailRow.engine_meta">
@@ -1272,6 +1275,10 @@
               </span>
             </div>
             <pre class="mt-4 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-gray-950 p-4 text-sm leading-6 text-gray-100 shadow-inner dark:bg-black/50">{{ inputDetailText }}</pre>
+            <template v-if="inputDetailRow.action === 'cyber_policy' && inputDetailRow.error">
+              <p class="mt-4 text-sm font-medium">{{ t('admin.riskControl.evidence.reason') }}</p>
+              <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm">{{ inputDetailRow.error }}</pre>
+            </template>
           </div>
         </div>
 
@@ -1287,6 +1294,8 @@
 
 <script setup lang="ts">
 import ModerationUpstreamAccountSelector from '@/components/admin/moderation/ModerationUpstreamAccountSelector.vue'
+import CyberEvidencePanel from '@/components/admin/CyberEvidencePanel.vue'
+import CyberEvidenceSettings from '@/components/admin/CyberEvidenceSettings.vue'
 import KeyRiskPanel from '@/features/ip-audit/KeyRiskPanel.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -1368,7 +1377,7 @@ const riskThresholdDefaults: Record<string, number> = {
 }
 const riskThresholdCategories = Object.keys(riskThresholdDefaults)
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 const defaultBlockMessage = () => t('admin.riskControl.defaultBlockMessage')
 
@@ -1830,7 +1839,7 @@ const riskThresholdRows = computed<RiskThresholdRow[]>(() => (
 
 const inputDetailText = computed(() => {
   if (!inputDetailRow.value) return '-'
-  return inputDetailRow.value.input_excerpt || inputDetailRow.value.error || '-'
+  return inputSummaryText(inputDetailRow.value)
 })
 
 const queueUsagePercent = computed(() => `${Math.min(100, Math.max(0, status.value?.queue_usage_percent ?? 0)).toFixed(1)}%`)
@@ -2146,7 +2155,13 @@ function canUnbanRow(row: ContentModerationLog): boolean {
 }
 
 function inputSummaryText(row: ContentModerationLog): string {
+  if (row.action === 'cyber_policy') return row.input_excerpt || t('admin.riskControl.evidence.noInputSummary')
   return row.input_excerpt || row.error || '-'
+}
+
+function evidenceStatusLabel(status?: string): string {
+  const key = `admin.riskControl.evidence.status.${status || 'historical_unavailable'}`
+  return te(key) ? t(key) : t('admin.riskControl.evidence.status.unavailable')
 }
 
 function openInputDetail(row: ContentModerationLog) {

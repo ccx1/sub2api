@@ -837,6 +837,100 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  it.each([undefined, false, true])('loads billing merge setting %s and defaults old responses to separate menus', async (merged) => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, billing_redeem_merged: merged });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll('button').find((button) => button.text() === 'admin.settings.tabs.features')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>('[data-testid="billing-redeem-merged"]').element.checked).toBe(merged === true);
+    wrapper.unmount();
+  });
+
+  it.each([undefined, false, true])('loads the video task switch %s with an off default', async enabled => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_tasks_enabled: enabled });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('#settings-tab-features').trigger('click');
+    expect(wrapper.get<HTMLInputElement>('[data-testid="video-tasks-enabled"]').element.checked).toBe(enabled === true);
+    wrapper.unmount();
+  });
+
+  it.each([true, false])('saves the video task switch %s and reloads the saved value', async enabled => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_tasks_enabled: !enabled });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('#settings-tab-features').trigger('click');
+    await wrapper.get('[data-testid="video-tasks-enabled"]').setValue(enabled);
+    expect(fetchPublicSettings).not.toHaveBeenCalled();
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ video_tasks_enabled: enabled }));
+    expect(fetchPublicSettings).toHaveBeenCalledWith(true);
+    wrapper.unmount();
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_tasks_enabled: enabled });
+    const reloaded = mountView();
+    await flushPromises();
+    await reloaded.get('#settings-tab-features').trigger('click');
+    expect(reloaded.get<HTMLInputElement>('[data-testid="video-tasks-enabled"]').element.checked).toBe(enabled);
+    reloaded.unmount();
+  });
+
+  it('keeps effective video task visibility unchanged when saving fails', async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_tasks_enabled: true });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('#settings-tab-features').trigger('click');
+    await wrapper.get('[data-testid="video-tasks-enabled"]').setValue(false);
+    updateSettings.mockRejectedValueOnce(new Error('save failed'));
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(fetchPublicSettings).not.toHaveBeenCalled();
+    expect(adminSettingsFetch).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it.each([true, false])('saves and reloads billing merge setting %s through the settings API', async (merged) => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, billing_redeem_merged: !merged });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll('button').find((button) => button.text() === 'admin.settings.tabs.features')!.trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="billing-redeem-merged"]').setValue(merged);
+    expect(fetchPublicSettings).not.toHaveBeenCalled();
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ billing_redeem_merged: merged }));
+    expect(fetchPublicSettings).toHaveBeenCalledWith(true);
+    wrapper.unmount();
+
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, billing_redeem_merged: merged });
+    const reloaded = mountView();
+    await flushPromises();
+    await reloaded.findAll('button').find((button) => button.text() === 'admin.settings.tabs.features')!.trigger('click');
+    await flushPromises();
+    expect(reloaded.get<HTMLInputElement>('[data-testid="billing-redeem-merged"]').element.checked).toBe(merged);
+    reloaded.unmount();
+  });
+
+  it('does not refresh effective billing menus when saving the merge setting fails', async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, billing_redeem_merged: true });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll('button').find((button) => button.text() === 'admin.settings.tabs.features')!.trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="billing-redeem-merged"]').setValue(false);
+    updateSettings.mockRejectedValueOnce(new Error('save failed'));
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ billing_redeem_merged: false }));
+    expect(fetchPublicSettings).not.toHaveBeenCalled();
+    expect(adminSettingsFetch).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('saves credit display in general settings, reloads it and preserves the saved unit on failure', async () => {
     setCreditDisplaySettings();
     setCreditDisplayAudience('admin');

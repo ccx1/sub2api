@@ -917,6 +917,9 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 		if err != nil {
 			var imageErr *OpenAIImagesUpstreamError
 			if errors.As(err, &imageErr) {
+				if imageErr.UpstreamRequestID == "" {
+					imageErr.UpstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
+				}
 				// HTTP 200 仅表示已开始流；终态错误仍供审计和处理器识别。
 				setOpsUpstreamError(c, resp.StatusCode, imageErr.Message, "")
 				MarkOpsStreamErrorValue(c, OpsStreamError{

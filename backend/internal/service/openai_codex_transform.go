@@ -105,6 +105,7 @@ type codexOAuthTransformOptions struct {
 	OmitPromotedSystemMessagesFromInput bool
 	PreserveReadableReplay              bool
 	protectedHistory                    *codexHTTPHistory
+	legacyProtocol                      bool // 非 OAuth 的兼容协议保留原处理
 	// ResponsesLite selects where an injected hosted tool is declared.
 	ResponsesLite bool
 }
@@ -167,7 +168,6 @@ var openAIChatGPTInternalUnsupportedFields = []string{
 	"metadata",
 	"prompt_cache_retention",
 	"safety_identifier",
-	"stream_options",
 	"truncation",
 	"stop_sequences",
 }
@@ -190,6 +190,13 @@ func applyCodexOAuthTransform(reqBody map[string]any, isCodexCLI bool, isCompact
 
 func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuthTransformOptions) codexTransformResult {
 	result := codexTransformResult{}
+	// 在兼容层移除消息分类标记之前识别客户端已有的基础指令。
+	if !opts.legacyProtocol && !opts.SkipDefaultInstructions && isInstructionsEmpty(reqBody) && codexInputHasBaseInstructions(reqBody) {
+		opts.SkipDefaultInstructions = true
+	}
+	if normalizeCodexStreamOptions(reqBody, opts.IsCompact || opts.legacyProtocol) {
+		result.Modified = true
+	}
 	if normalizeOpenAIOAuthResponsesCompatibilityFields(reqBody) {
 		result.Modified = true
 	}

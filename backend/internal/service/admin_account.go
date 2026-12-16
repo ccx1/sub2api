@@ -514,6 +514,9 @@ func normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(platform, accountType
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if err := ValidateGeminiUpstreamProtocol(input.Platform, input.Type, input.Credentials); err != nil {
+		return nil, err
+	}
 	delete(accountExtra, "pool_error_guard_state")
 	if err := NormalizeUpstreamCostGuardExtra(accountExtra); err != nil {
 		return nil, err
@@ -1001,6 +1004,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	// 放在 credentials 分支之外：只改账号类型（不带 credentials）的更新同样要拦，
 	// 否则 api_key 账号改成 OAuth 后会把带变量的覆写值留在 OAuth 账号上。
+	if err := ValidateGeminiUpstreamProtocol(account.Platform, account.Type, account.Credentials); err != nil {
+		return nil, err
+	}
 	if err := ValidateHeaderOverrideVariableUsage(account.Type, account.Credentials); err != nil {
 		return nil, err
 	}
@@ -1749,6 +1755,18 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 	targetsByID := make(map[int64]*Account, len(cachedTargets))
 	for _, account := range cachedTargets {
+		if account != nil && input.Credentials != nil {
+			merged := maps.Clone(account.Credentials)
+			if merged == nil {
+				merged = map[string]any{}
+			}
+			for key, value := range input.Credentials {
+				merged[key] = value
+			}
+			if err := ValidateGeminiUpstreamProtocol(account.Platform, account.Type, merged); err != nil {
+				return nil, err
+			}
+		}
 		if account != nil && account.IsSIWCEnabled() && len(input.Credentials) > 0 {
 			if err := s.validateSIWCAccountPatch(ctx, account, input.Extra, input.Credentials); err != nil {
 				return nil, err

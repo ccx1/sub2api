@@ -39,20 +39,26 @@ type openAIRecoveryToolCounts struct {
 }
 
 func inspectOpenAIWSCompletedTools(body []byte) (openAIRecoveryToolCounts, string) {
+	return inspectOpenAIWSCompletedToolInput(gjson.GetBytes(body, "input").Array())
+}
+
+func inspectOpenAIWSCompletedToolInput(items []gjson.Result) (openAIRecoveryToolCounts, string) {
 	d := openAIRecoveryToolCounts{observed: true}
 	calls, results := map[string]string{}, map[string]string{}
-	for _, item := range gjson.GetBytes(body, "input").Array() {
+	for _, item := range items {
 		// External input neither needs nor supplies a completed invocation.
 		if isStandaloneResponseInput(item) {
 			continue
 		}
-		kind, id := item.Get("type").String(), item.Get("call_id").String()
+		kind := item.Get("type").String()
 		switch kind {
 		case "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "tool_search_call", "tool_search_output":
-			if id == "" || item.Get("call_id").Type != gjson.String {
+			callID := item.Get("call_id")
+			id := callID.String()
+			if id == "" || callID.Type != gjson.String {
 				d.invalid++
 			}
-			if item.Get("status").Exists() && item.Get("status").String() != "completed" {
+			if status := item.Get("status"); status.Exists() && status.String() != "completed" {
 				d.incomplete++
 			}
 			if strings.HasSuffix(kind, "_output") {
@@ -60,7 +66,8 @@ func inspectOpenAIWSCompletedTools(body []byte) (openAIRecoveryToolCounts, strin
 				if results[id] != "" {
 					d.duplicate++
 				}
-				hasOutput := item.Get("output").Exists() && item.Get("output").Type != gjson.Null
+				output := item.Get("output")
+				hasOutput := output.Exists() && output.Type != gjson.Null
 				if !hasOutput && (kind != "tool_search_output" || !item.Get("tools").IsArray()) {
 					d.invalid++
 				}

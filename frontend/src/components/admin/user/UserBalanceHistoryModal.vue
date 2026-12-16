@@ -140,7 +140,7 @@
                 v-else
                 class="font-mono text-xs text-gray-400 dark:text-dark-500"
               >
-                {{ item.code.slice(0, 8) }}...
+                {{ item.type === 'invoice_fee' ? item.code : item.code.slice(0, 8) + '...' }}
               </p>
             </div>
           </div>
@@ -173,6 +173,7 @@
 
 <script setup lang="ts">
 import { formatCreditValue } from '@/utils/creditDisplay'
+import { formatBalance } from '@/features/lottery/money'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI, type BalanceHistoryItem } from '@/api/admin'
@@ -205,6 +206,7 @@ const typeOptions = computed(() => [
   { value: 'balance', label: t('admin.users.typeBalance') },
   { value: 'affiliate_balance', label: t('admin.users.typeAffiliateBalance') },
   { value: 'admin_balance', label: t('admin.users.typeAdminBalance') },
+  { value: 'invoice_fee', label: t('invoice.fee') },
   { value: 'concurrency', label: t('admin.users.typeConcurrency') },
   { value: 'admin_concurrency', label: t('admin.users.typeAdminConcurrency') },
   { value: 'subscription', label: t('admin.users.typeSubscription') }
@@ -247,7 +249,7 @@ const loadHistory = async (page: number) => {
 const isAdminType = (type: string) => type === 'admin_balance' || type === 'admin_concurrency'
 
 // Helper: check if balance type (includes admin_balance)
-const isBalanceType = (type: string) => type === 'balance' || type === 'admin_balance' || type === 'affiliate_balance'
+const isBalanceType = (type: string) => ['balance', 'admin_balance', 'affiliate_balance', 'invoice_fee'].includes(type)
 
 // Helper: check if subscription type
 const isSubscriptionType = (type: string) => type === 'subscription'
@@ -301,6 +303,8 @@ const getValueColor = (item: BalanceHistoryItem) => {
 // Item title
 const getItemTitle = (item: BalanceHistoryItem) => {
   switch (item.type) {
+    case 'invoice_fee':
+      return t(item.value < 0 ? 'invoice.fee' : 'invoice.refunded')
     case 'balance':
       return t('redeem.balanceAddedRedeem')
     case 'affiliate_balance':
@@ -322,6 +326,7 @@ const getItemTitle = (item: BalanceHistoryItem) => {
 
 // Format display value
 const formatValue = (item: BalanceHistoryItem) => {
+  if (item.type === 'invoice_fee') return formatCreditValue((item.value > 0 ? '+' : '') + formatBalance(item.value))
   if (item.type === 'lottery_chances') return `+${t('redeem.drawChanceCount', { count: item.value })}`
   if (isBalanceType(item.type)) {
     const sign = item.value >= 0 ? '+' : ''

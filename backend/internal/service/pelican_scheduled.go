@@ -74,6 +74,15 @@ func (s *ScheduledTestRunnerService) runPelicanPlan(ctx context.Context, plan *S
 		logger.LegacyPrintf("service.scheduled_test_runner", "pelican plan=%d invalid config: %v", plan.ID, err)
 		return
 	}
+	roundTime := now
+	if plan.NextRunAt != nil {
+		roundTime = plan.NextRunAt.UTC().Truncate(time.Microsecond)
+	}
+	bank, err := s.accountTestSvc.pelicanBankForPlan(ctx, plan.PelicanConfig, roundTime)
+	if err != nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "pelican plan=%d question bank unavailable: %v", plan.ID, err)
+		return
+	}
 	// Persisted lease prevents duplicate execution across ticks and server replicas.
 	// It also recovers automatically after a process crash.
 	until := now.Add(15 * time.Minute).Truncate(time.Microsecond)
@@ -85,6 +94,10 @@ func (s *ScheduledTestRunnerService) runPelicanPlan(ctx context.Context, plan *S
 		return
 	}
 	snapshot := *plan.PelicanConfig
+	if snapshot.PromptMode == PelicanPromptModeRandom {
+		snapshot = *bank.freeze(plan.PelicanConfig, "scheduled:"+roundTime.UTC().Format(time.RFC3339Nano))
+	}
+	snapshot.ActualPrompt = intelligenceTestPrompt(&snapshot)
 	snapshot.QualityRestoreDiagnostic = nil
 	snapshot.TriggerSource = plan.TriggerSource
 	if snapshot.TriggerSource == "" {

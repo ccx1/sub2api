@@ -6,6 +6,7 @@ export default {
     reload: '重新加载配置', retry: '重试', refresh: '刷新', search: '搜索', loading: '加载中…', failed: '操作失败，请重试',
     status: '状态', actions: '操作', all: '全部', id: '编号', time: '时间', unlimited: '不限' },
   admin: {
+    grandPrize: '标记为大奖', grandPrizeHint: '仅在抽中后的结果弹窗突出展示，不改变奖池排列、中奖概率或库存。',
     couponTemplate: '优惠券模板', chooseCoupon: '选择优惠券模板', couponUnavailable: '不可继续发放',
     couponsFailed: '优惠券模板加载失败', noCouponTemplates: '暂无券模板，请先在充值优惠券中创建',
     couponHint: '每次中奖发放 1 张券，有效期从发放时开始。遵守模板总量和每人累计上限；停发或达到上限时整次抽奖回滚，不扣次数，十连抽也不会部分发放。',
@@ -87,6 +88,7 @@ export default {
     }
   },
   user: {
+    grandPrize: '大奖', grandPrizeResult: '恭喜抽中大奖', grandPrizeCount: '本次抽中 {count} 个大奖',
     couponPrize: '{name} · 1 张', couponDelivered: '优惠券已存入账户，可在充值时使用', myCoupons: '查看我的优惠券',
     guaranteed: '保底中奖',
     prizePool: '奖池', viewPrizePool: '查看奖池', prizePoolEmpty: '暂无可展示的奖品', previousPrizes: '上一页奖品', nextPrizes: '下一页奖品',

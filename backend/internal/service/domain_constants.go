@@ -192,6 +192,7 @@ const (
 	RedeemTypeLotteryReward      = domain.RedeemTypeLotteryReward
 	RedeemTypeLotteryExchange    = domain.RedeemTypeLotteryExchange
 	RedeemTypeLotteryPurchase    = domain.RedeemTypeLotteryPurchase
+	RedeemTypeInvoiceFee         = domain.RedeemTypeInvoiceFee
 	RedeemTypeLotteryChances     = domain.RedeemTypeLotteryChances
 )
 
@@ -570,6 +571,7 @@ const (
 	// user-facing aggregate view. When false: user endpoint returns an empty list and the
 	// sidebar entry is hidden. Defaults to false (opt-in feature).
 	SettingKeyAvailableChannelsEnabled = "available_channels_enabled"
+	SettingKeyVideoTasksEnabled        = "video_tasks_enabled"
 
 	// SettingKeyPelicanShowcaseEnabled is a DB-backed soft switch for the user-facing
 	// Pelican gallery (scheduled Pelican HTML results of selected groups). When false the

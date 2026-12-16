@@ -50,6 +50,10 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(
 		body = normalizedBody
 	}
 
+	if account.UsesGeminiUpstreamBridge() {
+		return s.forwardGeminiCompatible(ctx, c, account, body, APIProtocolResponses)
+	}
+
 	resolvedBody, resolvedInputItems, shouldStore, prevID, err := s.resolveGeminiResponsesPreviousHistory(ctx, c, body)
 	if err != nil {
 		if errors.Is(err, ErrGeminiResponsesStateNotFound) {

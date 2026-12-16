@@ -118,8 +118,11 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
 
 		AvailableChannelsEnabled: settings.AvailableChannelsEnabled,
+		VideoTasksEnabled:        settings.VideoTasksEnabled,
 		PelicanShowcaseEnabled:   settings.PelicanShowcaseEnabled,
 		SubscriptionEnabled:      settings.SubscriptionEnabled,
+		BillingRedeemMerged:      settings.BillingRedeemMerged,
+		InvoiceEnabled:           settings.InvoiceEnabled,
 		SharedPoolEnabled:        settings.SharedPoolEnabled,
 
 		ModelPlazaEnabled:       settings.ModelPlazaEnabled,

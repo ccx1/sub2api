@@ -37,6 +37,7 @@ func RegisterAdminRoutes(
 	registerOpenAIReauthAdminRoutes(admin, h)
 	registerAdminSharedPoolRoutes(admin, h.SharedPool)
 	registerLotteryAdminRoutes(admin, h)
+	registerLoadBalancerRoutes(admin, h, stepUpAuth)
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
@@ -229,6 +230,11 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 		risk.POST("/api-keys/test", h.Admin.ContentModeration.TestAPIKeys)
 		risk.GET("/status", h.Admin.ContentModeration.GetStatus)
 		risk.GET("/logs", h.Admin.ContentModeration.ListLogs)
+		risk.GET("/evidence/config", h.Admin.ContentModeration.GetCyberEvidenceConfig)
+		risk.PUT("/evidence/config", h.Admin.ContentModeration.UpdateCyberEvidenceConfig)
+		risk.GET("/logs/:id/evidence", h.Admin.ContentModeration.GetCyberEvidence)
+		risk.GET("/logs/:id/evidence/export", h.Admin.ContentModeration.ExportCyberEvidence)
+		risk.DELETE("/logs/:id/evidence", h.Admin.ContentModeration.DeleteCyberEvidence)
 		risk.POST("/users/:user_id/unban", h.Admin.ContentModeration.UnbanUser)
 		risk.DELETE("/hashes", h.Admin.ContentModeration.DeleteFlaggedHash)
 		risk.DELETE("/hashes/all", h.Admin.ContentModeration.ClearFlaggedHashes)
@@ -436,6 +442,9 @@ func registerGroupRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 
 func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
 	accounts := admin.Group("/accounts")
+	accounts.GET("/pelican-question-bank", h.Admin.Account.GetPelicanQuestionBank)
+	accounts.PUT("/pelican-question-bank", gin.HandlerFunc(stepUpAuth), h.Admin.Account.UpdatePelicanQuestionBank)
+	accounts.GET("/pelican-question", h.Admin.Account.NewPelicanQuestion)
 	accounts.GET("/:id/vm2api", h.Admin.Setting.GetVM2APIAccountBinding)
 	accounts.POST("/:id/vm2api/reconcile", h.Admin.Setting.RetryVM2APIAccount)
 	if h.Admin.OpenAIExcelOAuth != nil {

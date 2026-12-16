@@ -97,6 +97,11 @@ type APIKey struct {
 	Group *Group `json:"group,omitempty"`
 }
 
+type AdminAPIKey struct {
+	APIKey
+	AllowedAccountIDs []int64 `json:"allowed_account_ids"`
+}
+
 type Group struct {
 	SecurityPolicyEnabled      bool    `json:"security_policy_enabled"`
 	SecurityPolicyMode         string  `json:"security_policy_mode"`

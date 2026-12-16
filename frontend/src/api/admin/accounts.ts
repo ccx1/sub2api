@@ -799,6 +799,9 @@ export async function getModelReasoning(id: number, modelId: string): Promise<Ac
 }
 
 export interface SyncUpstreamModelsResult {
+	/** 仅持久化成功的白名单同步返回；旧服务缺字段不能当作成功保存。 */
+	applied?: boolean
+	changed?: boolean
   models: string[]
   metadata?: Record<string, UpstreamModelMetadata>
   warnings?: UpstreamModelSyncWarning[]

@@ -66,10 +66,33 @@ describe('settings feature search', () => {
     }
   })
 
+  it('finds the billing merge switch in both languages at the site type card', () => {
+    for (const [locale, messages] of [['zh', zh], ['en', en]] as const) {
+      const entries = buildFeatureSearchEntries(withSettingsSearch([
+        { path: '/admin/settings', label: 'Settings' },
+      ], key => translate(messages, key), locale))
+      const query = translate(messages, 'admin.settings.features.billingRedeemMerge.title')
+      expect(searchFeatures(entries, query).some(item =>
+        item.path === '/admin/settings?tab=features#settings-section-features-site-billing-mode',
+      )).toBe(true)
+    }
+  })
+
   it('validates locations and prefers the target card tab over a conflicting query', () => {
     expect(settingsLocation('security', '#settings-section-features-risk-control').tab).toBe('features')
     expect(settingsLocation(['features'], '#unknown')).toEqual({ tab: 'general', anchor: undefined, linked: false })
     expect(settingsLocation('email', '')).toEqual({ tab: 'email', anchor: undefined, linked: true })
     expect(settingsLocation(undefined, '#gateway')).toEqual({ tab: 'gateway', anchor: undefined, linked: true })
   })
+
+  it('finds the video task switch while its business entry is hidden', () => {
+    for (const [locale, messages, query] of [['zh', zh, '视频任务'], ['en', en, 'video task']] as const) {
+      const entries = buildFeatureSearchEntries(withSettingsSearch([
+        { path: '/admin/settings', label: 'Settings' }
+      ], key => translate(messages, key), locale))
+      expect(searchFeatures(entries, query).some(item => item.path === '/admin/settings?tab=features#settings-section-features-video-tasks')).toBe(true)
+      expect(entries.some(item => item.path === '/video-tasks')).toBe(false)
+    }
+  })
+
 })

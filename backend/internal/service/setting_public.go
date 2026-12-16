@@ -238,8 +238,11 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyChannelMonitorShowQuota,
 		SettingKeyChannelMonitorHideUserRanking,
 		SettingKeyAvailableChannelsEnabled,
+		SettingKeyVideoTasksEnabled,
 		SettingKeyPelicanShowcaseEnabled,
 		SettingKeySubscriptionEnabled,
+		SettingKeyBillingRedeemMerged,
+		SettingKeyInvoice,
 		SettingKeySharedPoolEnabled,
 		SettingKeyModelPlazaEnabled,
 		SettingKeyModelPlazaRequireAuth,
@@ -382,9 +385,12 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		ChannelMonitorHideUserRanking:        isTrueSettingValue(settings[SettingKeyChannelMonitorHideUserRanking]),
 
 		AvailableChannelsEnabled: settings[SettingKeyAvailableChannelsEnabled] == "true",
+		VideoTasksEnabled:        settings[SettingKeyVideoTasksEnabled] == "true",
 		PelicanShowcaseEnabled:   settings[SettingKeyPelicanShowcaseEnabled] == "true",
 
 		SubscriptionEnabled: !isFalseSettingValue(settings[SettingKeySubscriptionEnabled]),
+		BillingRedeemMerged: settings[SettingKeyBillingRedeemMerged] == "true",
+		InvoiceEnabled:      invoiceEnabled(settings[SettingKeyInvoice]),
 		SharedPoolEnabled:   !isFalseSettingValue(settings[SettingKeySharedPoolEnabled]),
 
 		ModelPlazaEnabled:       settings[SettingKeyModelPlazaEnabled] == "true",
@@ -699,8 +705,11 @@ type PublicSettingsInjectionPayload struct {
 	ChannelMonitorHideUserRanking bool `json:"channel_monitor_hide_user_ranking"`
 	ChannelMonitorShowQuota       bool `json:"channel_monitor_show_quota"`
 	AvailableChannelsEnabled      bool `json:"available_channels_enabled"`
+	VideoTasksEnabled             bool `json:"video_tasks_enabled"`
 	PelicanShowcaseEnabled        bool `json:"pelican_showcase_enabled"`
 	SubscriptionEnabled           bool `json:"subscription_enabled"`
+	BillingRedeemMerged           bool `json:"billing_redeem_merged"`
+	InvoiceEnabled                bool `json:"invoice_enabled"`
 	SharedPoolEnabled             bool `json:"shared_pool_enabled"`
 	ModelPlazaEnabled             bool `json:"model_plaza_enabled"`
 	ModelPlazaRequireAuth         bool `json:"model_plaza_require_auth"`
@@ -796,8 +805,11 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		ChannelMonitorShowQuota:              settings.ChannelMonitorShowQuota,
 		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
 		AvailableChannelsEnabled:             settings.AvailableChannelsEnabled,
+		VideoTasksEnabled:                    settings.VideoTasksEnabled,
 		PelicanShowcaseEnabled:               settings.PelicanShowcaseEnabled,
 		SubscriptionEnabled:                  settings.SubscriptionEnabled,
+		BillingRedeemMerged:                  settings.BillingRedeemMerged,
+		InvoiceEnabled:                       settings.InvoiceEnabled,
 		SharedPoolEnabled:                    settings.SharedPoolEnabled,
 		ModelPlazaEnabled:                    settings.ModelPlazaEnabled,
 		ModelPlazaRequireAuth:                settings.ModelPlazaRequireAuth,

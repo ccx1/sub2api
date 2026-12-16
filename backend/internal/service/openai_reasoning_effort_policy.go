@@ -483,6 +483,11 @@ func ApplyOpenAIReasoningEffortPolicyFromContext(ctx context.Context, body []byt
 	return ApplyAPIKeyOpenAIReasoningEffortPolicy(body, forced, policy.maxEffort, policy.mappings, policy.overLimit)
 }
 
+// WithAPIKeyForcedReasoningEffort 保留 Key 固定值的来源，避免当作客户端占位值清理。
+func WithAPIKeyForcedReasoningEffort(ctx context.Context, forced string) context.Context {
+	return context.WithValue(ctx, apiKeyForcedEffortContextKey{}, forced)
+}
+
 func mapReasoningEffort(raw string, mappings []ReasoningEffortMapping, requestModel string) (string, bool) {
 	value := strings.TrimSpace(raw)
 	canonical := normalizeReasoningEffortMappingSource(value)

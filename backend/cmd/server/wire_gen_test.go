@@ -66,6 +66,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		&service.OpsScheduledReportService{},
 		opsSystemLogSinkSvc,
 		nil, // opsService
+		nil, // contentModerationService
 		nil, // opsIngressRejectAggregator
 		nil, // apiKeyService
 		nil, // concurrencyService

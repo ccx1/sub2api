@@ -5,13 +5,15 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
 type pelicanTestRequest struct {
-	ModelID         string `json:"model_id" binding:"required,max=100"`
-	Prompt          string `json:"prompt" binding:"required,max=33000"`
-	ReasoningEffort string `json:"reasoning_effort" binding:"omitempty,oneof=minimal low medium high xhigh"`
+	ModelID         string                   `json:"model_id" binding:"required,max=100"`
+	Prompt          string                   `json:"prompt" binding:"max=33000"`
+	PelicanQuestion *service.PelicanQuestion `json:"pelican_question"`
+	ReasoningEffort string                   `json:"reasoning_effort" binding:"omitempty,oneof=minimal low medium high xhigh"`
 }
 
 // PelicanTest 通过独立入口启用生成提示词，普通连通性测试保留原有行为。
@@ -27,6 +29,14 @@ func (h *AccountHandler) PelicanTest(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
+	}
+	if req.PelicanQuestion != nil {
+		cfg, err := h.accountTestService.ResolveManualPelicanQuestion(c.Request.Context(), req.PelicanQuestion)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		req.Prompt = cfg.ActualPrompt
 	}
 	if strings.TrimSpace(req.ModelID) == "" || strings.TrimSpace(req.Prompt) == "" {
 		response.BadRequest(c, "Model and prompt are required")

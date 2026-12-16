@@ -707,8 +707,6 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 	// Apply/update rate limiter.
 	s.emailLimiter.SetLimit(emailCfg.Alert.RateLimitPerHour)
 
-	subject := fmt.Sprintf("[Ops Alert][%s] %s", strings.TrimSpace(rule.Severity), strings.TrimSpace(rule.Name))
-	baseBody := buildOpsAlertEmailBody(rule, event)
 	window := OpsDashboardFilter{StartTime: event.CreatedAt.Add(-time.Duration(rule.WindowMinutes) * time.Minute), EndTime: event.CreatedAt}
 	if len(windows) > 0 {
 		window = windows[0]
@@ -720,18 +718,6 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 		window.StartTime = window.EndTime.Add(-5 * time.Minute)
 	}
 	loadInsights := newOpsAlertErrorInsightsLoader(ctx, s.opsService, window)
-	loadPlatforms := sync.OnceValue(func() opsAlertPlatformResult {
-		reader, ok := s.opsRepo.(interface {
-			GetAlertPlatformStats(context.Context, OpsDashboardFilter) ([]OpsAlertPlatformStats, error)
-		})
-		if !ok {
-			return opsAlertPlatformResult{}
-		}
-		query, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		rows, err := reader.GetAlertPlatformStats(query, window)
-		return opsAlertPlatformResult{rows: rows, available: err == nil}
-	})
 
 	anySent := false
 	for _, to := range emailCfg.Alert.Recipients {
@@ -742,18 +728,15 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 		if !s.emailLimiter.Allow(time.Now().UTC()) {
 			continue
 		}
-		locale := notificationEmailDefaultLocale
-		if s.emailService.notificationEmailService != nil {
-			locale = s.emailService.notificationEmailService.ResolveRecipientLocale(ctx, 0, addr)
-		}
-		headline, platformSummary := loadPlatforms().summary(rule, window, locale)
-		summary := platformSummary + opsAlertErrorInsightsHTML(loadInsights(), window, locale)
-		body := summary + baseBody
+		locale := notificationEmailLocaleChinese
+		insights := loadInsights()
+		headline, summary := opsAlertDigest(rule, event, window, insights)
 		variables := opsAlertEmailVariables(rule, event)
 		variables["platform_headline"] = headline
 		if s.emailService.notificationEmailService != nil {
 			if err := s.emailService.notificationEmailService.Send(ctx, NotificationEmailSendInput{
 				Event:            NotificationEmailEventOpsAlert,
+				Locale:           locale,
 				RecipientEmail:   addr,
 				RecipientName:    emailRecipientName(addr),
 				SourceType:       "ops_alert",
@@ -767,7 +750,15 @@ func (s *OpsAlertEvaluatorService) maybeSendAlertEmail(ctx context.Context, runt
 				continue
 			}
 		}
-		if err := s.emailService.SendEmailAlternative(ctx, addr, subject, body, notificationEmailPlainText(body)); err != nil {
+		if insights != nil {
+			variables["site_name"] = opsAlertMetadataLabel(insights.SiteName)
+		}
+		tmpl := notificationEmailOfficialTemplates[NotificationEmailEventOpsAlert][locale]
+		rendered, err := renderNotificationEmail(NotificationEmailEventOpsAlert, tmpl.Subject, tmpl.HTML, variables, map[string]string{"platform_summary": summary})
+		if err != nil {
+			continue
+		}
+		if err := s.emailService.SendEmailAlternative(ctx, addr, rendered.Subject, rendered.HTML, notificationEmailPlainText(rendered.HTML)); err != nil {
 			// Ignore per-recipient failures; continue best-effort.
 			continue
 		}

@@ -137,6 +137,10 @@ export default {
           retentionDaysHint: '1–90 days',
           independentNote: 'Showcased results are separate copies. They are not affected by the test history limits (keep N results, remove after 7 days) and stay visible after a test plan is deleted, until cleaned up by the rules here.',
         },
+        billingRedeemMerge: {
+          title: 'Merge orders and redemption',
+          hint: 'When enabled, the sidebar shows only Billing & Redemption and hides My Orders. When disabled, My Orders and Redeem Code remain separate. Off by default; changes apply after saving.',
+        },
         siteBillingMode: {
           title: 'Site Billing Mode',
           description: 'Controls which purchase options users see. Defaults to "Recharge & Subscription".',

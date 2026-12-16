@@ -66,11 +66,12 @@ function validatePurchase(config: Config): string {
 export function newPrize(): Prize {
   return { id: crypto.randomUUID(), name: '', type: 'balance', amount: 1, group_id: null,
     group_name: '', days: 0, fragment_count: 0, description: '', probability: 0,
-    stock: null, enabled: true, display_only: false, hide_from_pool: false, display_probability: null }
+    stock: null, enabled: true, display_only: false, hide_from_pool: false, display_probability: null, is_grand_prize: false }
 }
 
 export function normalizePrize(value: Prize): Prize {
   const prize = { ...value, name: value.name.trim(), description: value.description.trim(), hide_from_pool: value.hide_from_pool ?? false }
+  prize.is_grand_prize = prize.type !== 'none' && value.is_grand_prize === true
   if (prize.type !== 'balance') prize.amount = 0
   if (prize.type !== 'subscription') { prize.group_id = null; prize.group_name = ''; prize.days = 0 }
   if (prize.type !== 'coupon') { delete prize.coupon_template_id; delete prize.coupon_name }

@@ -373,6 +373,7 @@ type UpdateSettingsRequest struct {
 
 	// Available Channels feature switch (user-facing)
 	AvailableChannelsEnabled *bool `json:"available_channels_enabled"`
+	VideoTasksEnabled        *bool `json:"video_tasks_enabled"`
 
 	// Pelican showcase switch + gallery limits (user-facing)
 	PelicanShowcaseEnabled *bool                          `json:"pelican_showcase_enabled"`
@@ -380,6 +381,7 @@ type UpdateSettingsRequest struct {
 
 	// Subscription feature switch (user-facing subscription surface; see SettingKeySubscriptionEnabled)
 	SubscriptionEnabled *bool `json:"subscription_enabled"`
+	BillingRedeemMerged *bool `json:"billing_redeem_merged"`
 
 	// Shared account pool user entry switch (see SettingKeySharedPoolEnabled)
 	SharedPoolEnabled *bool `json:"shared_pool_enabled"`
@@ -2366,6 +2368,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.AvailableChannelsEnabled
 		}(),
+		VideoTasksEnabled: keepOptionalFeature(req.VideoTasksEnabled, previousSettings.VideoTasksEnabled),
 		PelicanShowcaseEnabled: func() bool {
 			if req.PelicanShowcaseEnabled != nil {
 				return *req.PelicanShowcaseEnabled
@@ -2378,6 +2381,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.PelicanShowcase
 		}(),
+		BillingRedeemMerged: boolValueOrDefault(req.BillingRedeemMerged, previousSettings.BillingRedeemMerged),
 		SubscriptionEnabled: func() bool {
 			if req.SubscriptionEnabled != nil {
 				return *req.SubscriptionEnabled
@@ -2910,9 +2914,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		GrokDefaultBaseURLMode:         updatedSettings.GrokDefaultBaseURLMode,
 
 		AvailableChannelsEnabled: updatedSettings.AvailableChannelsEnabled,
+		VideoTasksEnabled:        updatedSettings.VideoTasksEnabled,
 		PelicanShowcaseEnabled:   updatedSettings.PelicanShowcaseEnabled,
 		PelicanShowcase:          updatedSettings.PelicanShowcase,
 		SubscriptionEnabled:      updatedSettings.SubscriptionEnabled,
+		BillingRedeemMerged:      updatedSettings.BillingRedeemMerged,
 		SharedPoolEnabled:        updatedSettings.SharedPoolEnabled,
 
 		ModelPlazaEnabled:       updatedSettings.ModelPlazaEnabled,

@@ -24,6 +24,27 @@ describe('lottery HTTP contract through the real client', () => {
   beforeEach(() => { requests = []; localStorage.setItem('auth_token', 'isolated-test-token') })
   afterEach(() => { apiClient.defaults.adapter = originalAdapter; localStorage.removeItem('auth_token') })
 
+  it.each([true, false])('round-trips an explicit grand-prize marker %s in administrator settings', async marker => {
+    const config = { version: 8, prizes: [{ id: 'grand', type: 'custom', is_grand_prize: marker }] } as unknown as Config
+    apiClient.defaults.adapter = respond({ code: 0, data: config })
+    const saved = await adminLotteryAPI.saveConfig(config, 'grand-save')
+    expect(saved.prizes[0].is_grand_prize).toBe(marker)
+    expect(JSON.parse(requests[0].data).prizes[0].is_grand_prize).toBe(marker)
+    expect(requests[0].url).toBe('/admin/lottery/config')
+    expect(requests[0].method).toBe('put')
+    expect(requests[0].headers.get('Idempotency-Key')).toBe('grand-save')
+  })
+
+  it('retains the winning snapshot marker through draw and paginated history responses', async () => {
+    const record = { id: 81, prize: { id: 'grand', type: 'custom', is_grand_prize: true }, status: 'pending' }
+    apiClient.defaults.adapter = respond({ code: 0, data: { id: 'grand-batch', count: 1, results: [record] } })
+    expect((await lotteryAPI.draw(1, 'grand-draw')).results[0].prize.is_grand_prize).toBe(true)
+    expect(JSON.parse(requests[0].data)).toEqual({ count: 1 })
+    apiClient.defaults.adapter = respond({ code: 0, data: { items: [record], total: 1, page: 1 } })
+    expect((await lotteryAPI.getRecords()).items[0].prize.is_grand_prize).toBe(true)
+    expect(requests[1].url).toBe('/lottery/records')
+  })
+
   it('uses the same batch key and count on retries and unwraps the server result', async () => {
     apiClient.defaults.adapter = respond({ code: 0, message: 'success', data: { id: 'persisted-batch', count: 10, results: [] } })
     const result = await lotteryAPI.draw(10, 'stable-batch-key')

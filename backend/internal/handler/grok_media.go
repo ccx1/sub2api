@@ -77,6 +77,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			noAccountCode, noAccountMessage = "qwen_video_unavailable", "No eligible Qwen video account"
 		}
 	}
+	if _, taskPlatform, panel := service.VideoTaskOwnerRoute(c.Request.Context(), apiKey); panel && endpoint.IsOpenAIVideo() && taskPlatform == service.PlatformQwen {
+		platform = service.PlatformQwen
+		noAccountCode, noAccountMessage = "qwen_video_unavailable", "No eligible Qwen video account"
+	}
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
 		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
@@ -437,6 +441,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			return
 		}
 		account = selection.Account
+		if !pinVideoPanelAccount(requestCtx, account) {
+			h.errorResponse(c, http.StatusNotFound, "not_found", "Video task unavailable")
+			return
+		}
 		if endpoint.IsOpenAIVideo() && videoConnectionFingerprint != "" && videoConnectionFingerprint != service.OpenAIVideoAccountFingerprint(account) {
 			h.errorResponse(c, http.StatusConflict, "video_connection_changed", "Video account connection changed after task creation")
 			return
@@ -624,6 +632,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			}
 			if videoCreation != nil {
 				videoCreation.WriteResponse()
+			}
+			if h.videoTasks != nil {
+				c.Writer.Flush()
+				h.rememberVideoTask(c, endpoint, apiKey, account, result.ResponseID,
+					clientRequestedModel(c, requestModel), videoCreateStartedAt, requestInfo)
 			}
 		}
 		// Status poll OR content download can observe official done+video.url.

@@ -47,6 +47,8 @@ const (
 	FieldAllowLongContext = "allow_long_context"
 	// FieldContextTokenLimit holds the string denoting the context_token_limit field in the database.
 	FieldContextTokenLimit = "context_token_limit"
+	// FieldAllowedAccountIds holds the string denoting the allowed_account_ids field in the database.
+	FieldAllowedAccountIds = "allowed_account_ids"
 	// FieldQuota holds the string denoting the quota field in the database.
 	FieldQuota = "quota"
 	// FieldQuotaUsed holds the string denoting the quota_used field in the database.
@@ -121,6 +123,7 @@ var Columns = []string{
 	FieldReasoningEffort,
 	FieldAllowLongContext,
 	FieldContextTokenLimit,
+	FieldAllowedAccountIds,
 	FieldQuota,
 	FieldQuotaUsed,
 	FieldExpiresAt,
@@ -179,6 +182,8 @@ var (
 	DefaultContextTokenLimit int
 	// ContextTokenLimitValidator is a validator for the "context_token_limit" field. It is called by the builders before save.
 	ContextTokenLimitValidator func(int) error
+	// DefaultAllowedAccountIds holds the default value on creation for the "allowed_account_ids" field.
+	DefaultAllowedAccountIds []int64
 	// DefaultQuota holds the default value on creation for the "quota" field.
 	DefaultQuota float64
 	// DefaultQuotaUsed holds the default value on creation for the "quota_used" field.

@@ -1,5 +1,21 @@
 export default {
     ops: {
+      codexOAuth: {
+        title: 'Codex OAuth 网关',
+        window: '当前实例 · 全部分组 · 最近 {minutes} 分钟 · {count} 次转发',
+        ttft: '平均首字延迟',
+        samples: '{count} 个样本',
+        interrupted: '上游断流率',
+        retried: '重试请求占比',
+        failures: '转换异常率',
+        pending: '暂无版本检查结果',
+        passed: '兼容检查通过',
+        review: '兼容性待复核',
+        unavailable: '检查暂不可用',
+        request: '请求字段',
+        response: '响应事件',
+        templates: '模型模板'
+      },
       balanceError: {
         user: '用户余额不足',
         userHint: '本站用户余额未达到请求要求。请充值该用户余额后重试。',

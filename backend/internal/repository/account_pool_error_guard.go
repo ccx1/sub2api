@@ -30,14 +30,18 @@ type poolGuardAccount struct {
 }
 
 type accountPoolErrorGuard struct {
-	db       *sql.DB
-	store    *poolguard.Store
-	accounts service.AccountRepository
-	mu       sync.Mutex
-	gaps     map[int64]bool
-	cache    map[int64]poolGuardCacheEntry
-	slots    chan struct{}
-	cursor   int64
+	db          *sql.DB
+	store       *poolguard.Store
+	accounts    service.AccountRepository
+	mu          sync.Mutex
+	gaps        map[poolguard.Gap]bool
+	gapOverflow bool
+	publishing  bool
+	publication string
+	settlements map[string]poolGuardSettlement
+	cache       map[int64]poolGuardCacheEntry
+	slots       chan struct{}
+	cursor      int64
 }
 
 type poolGuardCacheEntry struct {
@@ -46,7 +50,7 @@ type poolGuardCacheEntry struct {
 }
 
 func newAccountPoolErrorGuard(db *sql.DB, rdb *redis.Client, database string, accounts service.AccountRepository) *accountPoolErrorGuard {
-	return &accountPoolErrorGuard{db: db, store: poolguard.NewStore(rdb, database), accounts: accounts, gaps: map[int64]bool{}, cache: map[int64]poolGuardCacheEntry{}, slots: make(chan struct{}, 32)}
+	return &accountPoolErrorGuard{db: db, store: poolguard.NewStore(rdb, database), accounts: accounts, gaps: map[poolguard.Gap]bool{}, cache: map[int64]poolGuardCacheEntry{}, slots: make(chan struct{}, 32)}
 }
 
 func (g *accountPoolErrorGuard) loadForRequest(ctx context.Context, id int64) (poolGuardAccount, error) {
@@ -99,30 +103,82 @@ func (g *accountPoolErrorGuard) begin(ctx context.Context, id int64, requests ..
 	if g == nil || g.db == nil || id <= 0 {
 		return nil
 	}
+	// This acknowledgement must precede either collector rejection. It does
+	// not share slots or serialization with the potentially blocked publisher.
+	event := uuid.NewString()
+	admitCtx, stopAdmission := context.WithTimeout(ctx, 150*time.Millisecond)
+	err := g.store.Admit(admitCtx, id, event)
+	stopAdmission()
+	if err != nil {
+		// Requests still proceed. Before any shared acknowledgement, a broken
+		// Redis connection can only retain uncertainty locally for later flush.
+		g.gap(id, "")
+		return nil
+	}
+	dropped := func() func(poolguard.Outcome) {
+		return g.observation(ctx, id, "", event, func(poolguard.Outcome) {
+			g.settleAdmission(id, event, true)
+		})
+	}
 	select {
 	case g.slots <- struct{}{}:
 	default:
-		g.gap(id)
-		return nil
+		g.gap(id, "")
+		return dropped()
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	a, err := g.loadForRequest(loadCtx, id)
 	cancel()
 	<-g.slots
 	if err != nil {
-		g.gap(id)
-		return nil
+		g.gap(id, "")
+		return dropped()
 	}
 	if !a.policy.Enabled {
+		g.settleAdmission(id, event, false)
 		return nil
 	}
 	if len(requests) > 0 && !a.matchesRequest(requests[0]) {
-		g.gap(id)
+		g.loseObservation(id, a.version, event)
 		return nil
 	}
-	event := uuid.NewString()
-	var once sync.Once
-	return func(out poolguard.Outcome) { once.Do(func() { g.record(id, a, event, out) }) }
+	return g.observation(ctx, id, a.version, event, func(out poolguard.Outcome) {
+		select {
+		case g.slots <- struct{}{}:
+		default:
+			g.loseObservation(id, a.version, event)
+			return
+		}
+		defer func() { <-g.slots }()
+		writeCtx, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer stop()
+		if !g.flushGaps(writeCtx) {
+			g.loseObservation(id, a.version, event)
+			return
+		}
+		if err := g.store.PrepareRecord(writeCtx, id, a.version, event); err != nil {
+			g.loseObservation(id, a.version, event)
+			return
+		}
+		if err := g.store.Record(writeCtx, id, a.version, event, out.Failed, false, a.policy.WindowMinutes); err != nil {
+			g.loseObservation(id, a.version, event)
+			return
+		}
+		if !g.settleAdmission(id, event, false) {
+			return
+		}
+		e, err := g.store.Snapshot(writeCtx, id, a.version, a.policy.WindowMinutes)
+		if err != nil {
+			g.gap(id, a.version)
+			return
+		}
+		if !a.policy.Breached(e) {
+			return
+		}
+		if err = g.pause(writeCtx, id, a, e); err != nil {
+			slog.Warn("pool error-rate pause failed", "account_id", id)
+		}
+	})
 }
 
 func (a poolGuardAccount) matchesRequest(req *http.Request) bool {
@@ -150,50 +206,6 @@ func (a poolGuardAccount) matchesRequest(req *http.Request) bool {
 	}
 	origin, err := url.Parse(a.origin)
 	return err == nil && strings.EqualFold(origin.Scheme, req.URL.Scheme) && strings.EqualFold(origin.Host, req.URL.Host)
-}
-
-func (g *accountPoolErrorGuard) record(id int64, a poolGuardAccount, event string, out poolguard.Outcome) {
-	if !out.Known {
-		if out.Incomplete {
-			g.gap(id)
-		}
-		return
-	}
-	select {
-	case g.slots <- struct{}{}:
-	default:
-		g.gap(id)
-		return
-	}
-	defer func() { <-g.slots }()
-	ctx, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer stop()
-	g.mu.Lock()
-	gap := g.gaps[id]
-	delete(g.gaps, id)
-	g.mu.Unlock()
-	if err := g.store.Record(ctx, id, a.version, event, out.Failed, gap, a.policy.WindowMinutes); err != nil {
-		g.gap(id)
-		return
-	}
-	e, err := g.store.Snapshot(ctx, id, a.version, a.policy.WindowMinutes)
-	if err != nil {
-		g.gap(id)
-		return
-	}
-	if a.policy.Breached(e) {
-		if err = g.pause(ctx, id, a, e); err != nil {
-			slog.Warn("pool error-rate pause failed", "account_id", id)
-		}
-	}
-}
-
-func (g *accountPoolErrorGuard) gap(id int64) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.gaps) < 4096 {
-		g.gaps[id] = true
-	}
 }
 
 func (g *accountPoolErrorGuard) pause(ctx context.Context, id int64, a poolGuardAccount, e poolguard.Evidence) error {
@@ -234,6 +246,9 @@ func (g *accountPoolErrorGuard) pause(ctx context.Context, id int64, a poolGuard
 func (g *accountPoolErrorGuard) evaluate(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
+	if !g.flushGaps(ctx) {
+		return
+	}
 	rows, err := g.db.QueryContext(ctx, `SELECT id FROM accounts WHERE id>$1 AND `+poolGuardEligibleSQL+` AND credentials->'pool_error_guard'->'enabled'='true'::jsonb ORDER BY id LIMIT 200`, g.cursor)
 	if err != nil {
 		return
@@ -262,16 +277,7 @@ func (g *accountPoolErrorGuard) evaluate(parent context.Context) {
 		if loadErr != nil || !a.policy.Enabled {
 			continue
 		}
-		g.mu.Lock()
-		gap := g.gaps[id]
-		delete(g.gaps, id)
-		g.mu.Unlock()
-		if gap {
-			if err := g.store.Record(ctx, id, a.version, "", false, true, a.policy.WindowMinutes); err != nil {
-				g.gap(id)
-				continue
-			}
-		}
+
 		e, snapshotErr := g.store.Snapshot(ctx, id, a.version, a.policy.WindowMinutes)
 		if snapshotErr == nil && a.policy.Breached(e) {
 			_ = g.pause(ctx, id, a, e)

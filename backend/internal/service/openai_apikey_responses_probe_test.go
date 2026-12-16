@@ -17,6 +17,15 @@ import (
 )
 
 func TestProbeOpenAIAPIKeyResponsesSupportUsesCodexProbeHeaders(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "disabled"}[enabled], func(t *testing.T) {
+			useCodexWireProjectionForTest(t, enabled)
+			checkAPIKeyResponsesProbeHeaders(t)
+		})
+	}
+}
+
+func checkAPIKeyResponsesProbeHeaders(t *testing.T) {
 	updateCalls := make(chan map[string]any, 1)
 	account := Account{
 		ID:          96,

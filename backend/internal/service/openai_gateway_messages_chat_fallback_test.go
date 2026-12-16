@@ -483,9 +483,9 @@ func TestForwardAsAnthropic_ResponsesSupportedAccountStillUsesResponsesEndpoint(
 	require.NotNil(t, result.ReasoningEffort)
 	require.Equal(t, "medium", *result.ReasoningEffort)
 	require.False(t, gjson.GetBytes(upstream.lastBody, "messages").Exists())
-	require.Equal(t, CodexCanonicalUserAgent(), upstream.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, buildCodexCLIUserAgent(codexNonOAuthDefaultVersion), upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, resolveCodexOutboundIdentity("").originator, upstream.lastReq.Header.Get("originator"))
-	require.Equal(t, CodexCanonicalClientVersion(), upstream.lastReq.Header.Get("version"))
+	require.Equal(t, codexNonOAuthDefaultVersion, upstream.lastReq.Header.Get("version"))
 	require.Empty(t, upstream.lastReq.Header.Get("OpenAI-Beta"))
 	require.Equal(t, "ok", gjson.Get(rec.Body.String(), "content.0.text").String())
 }
